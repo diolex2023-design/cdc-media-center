@@ -1,0 +1,93 @@
+import crypto from 'crypto';
+
+const EPHEMERAL_FALLBACK_KEY = crypto.randomBytes(32);
+
+function getSecretKey(): Buffer {
+  const envKey = process.env.CDC_ENCRYPTION_KEY;
+  if (envKey && envKey.trim().length >= 8) {
+    return crypto.createHash('sha256').update(envKey.trim()).digest();
+  }
+  return EPHEMERAL_FALLBACK_KEY;
+}
+
+export function hashPassword(password: string): string {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(password, salt, 64).toString('hex');
+  return `${salt}:${derived}`;
+}
+
+export function verifyPassword(password: string, storedHash: string): boolean {
+  const parts = storedHash.split(':');
+  if (parts.length !== 2) return false;
+  const [salt, keyHex] = parts;
+  const derived = crypto.scryptSync(password, salt, 64);
+  const keyBuf = Buffer.from(keyHex, 'hex');
+  if (derived.length !== keyBuf.length) return false;
+  return crypto.timingSafeEqual(derived, keyBuf);
+}
+
+export function encryptSecret(plaintext: string): string {
+  const key = getSecretKey();
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  const encrypted = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `${iv.toString('hex')}:${tag.toString('hex')}:${encrypted.toString('hex')}`;
+}
+
+export function decryptSecret(payload: string): string {
+  try {
+    const parts = payload.split(':');
+    if (parts.length !== 3) return '';
+    const [ivHex, tagHex, encHex] = parts;
+    const key = getSecretKey();
+    const decipher = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(ivHex, 'hex'));
+    decipher.setAuthTag(Buffer.from(tagHex, 'hex'));
+    const decrypted = Buffer.concat([
+      decipher.update(Buffer.from(encHex, 'hex')),
+      decipher.final(),
+    ]);
+    return decrypted.toString('utf8');
+  } catch {
+    return '';
+  }
+}
+
+export interface SignedTokenPayload {
+  sub: string;
+  email: string;
+  exp: number;
+  jti: string;
+}
+
+export function signSessionToken(userId: string, email: string, ttlHours = 24): string {
+  const payload: SignedTokenPayload = {
+    sub: userId,
+    email,
+    exp: Date.now() + ttlHours * 3600 * 1000,
+    jti: crypto.randomUUID(),
+  };
+  const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const sig = crypto.createHmac('sha256', getSecretKey()).update(encoded).digest('base64url');
+  return `${encoded}.${sig}`;
+}
+
+export function verifySessionToken(token: string): SignedTokenPayload | null {
+  try {
+    const parts = token.split('.');
+    if (parts.length !== 2) return null;
+    const [encoded, sig] = parts;
+    const expectedSig = crypto
+      .createHmac('sha256', getSecretKey())
+      .update(encoded)
+      .digest('base64url');
+    const a = Buffer.from(sig);
+    const b = Buffer.from(expectedSig);
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+    const parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')) as SignedTokenPayload;
+    if (!parsed.sub || !parsed.exp || Date.now() > parsed.exp) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}

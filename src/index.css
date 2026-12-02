@@ -1,0 +1,562 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Outfit", system-ui, sans-serif;
+  --font-sans: "Plus Jakarta Sans", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+}
+
+:root {
+  --bg-canvas: #070B12;
+  --bg-panel: #0E1420;
+  --bg-deck: #151D2E;
+  --border-hairline: #1E2942;
+  --accent-cyan: #06B6D4;
+  --accent-emerald: #10B981;
+}
+
+html[data-ui-theme="minimalist"] {
+  --font-display: "Plus Jakarta Sans", system-ui, sans-serif;
+  --bg-canvas: #090A0D;
+  --bg-panel: #12151B;
+  --bg-deck: #181C24;
+  --border-hairline: #222733;
+  --accent-cyan: #FFFFFF;
+  --accent-emerald: #22C55E;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  font-family: var(--font-sans);
+  background-color: var(--bg-canvas);
+}
+
+html[data-ui-theme="minimalist"] body {
+  background-color: #090A0D !important;
+  color: #F4F6FA;
+}
+
+.obs-transparent-root {
+  background: transparent !important;
+  background-color: transparent !important;
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.font-serif-crest {
+  font-family: "Playfair Display", "Cormorant Garamond", Georgia, serif;
+}
+
+.font-mono-tabular {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------------- CONCEPTO MINIMALISTA GLOBAL TOKEN OVERRIDES ---------------- */
+html[data-ui-theme="minimalist"] * {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  box-shadow: none !important;
+}
+
+html[data-ui-theme="minimalist"] button,
+html[data-ui-theme="minimalist"] a,
+html[data-ui-theme="minimalist"] input,
+html[data-ui-theme="minimalist"] select,
+html[data-ui-theme="minimalist"] textarea {
+  transition-duration: 100ms;
+  transition-timing-function: ease-out;
+}
+
+/* Base surfaces */
+html[data-ui-theme="minimalist"] .bg-\[\#070B12\],
+html[data-ui-theme="minimalist"] .bg-\[\#0B0F17\],
+html[data-ui-theme="minimalist"] .bg-\[\#081635\] {
+  background-color: #090A0D !important;
+}
+
+html[data-ui-theme="minimalist"] .bg-\[\#0E1420\],
+html[data-ui-theme="minimalist"] .bg-\[\#0E1420\]\/70,
+html[data-ui-theme="minimalist"] .bg-\[\#0E1420\]\/90,
+html[data-ui-theme="minimalist"] .bg-\[\#121826\],
+html[data-ui-theme="minimalist"] .bg-\[\#02203C\],
+html[data-ui-theme="minimalist"] .bg-\[\#02203C\]\/95 {
+  background-color: #12151B !important;
+}
+
+html[data-ui-theme="minimalist"] aside.bg-\[\#0E1420\],
+html[data-ui-theme="minimalist"] header.bg-\[\#0E1420\] {
+  background-color: #0D0F13 !important;
+}
+
+html[data-ui-theme="minimalist"] .bg-\[\#151D2E\],
+html[data-ui-theme="minimalist"] .bg-\[\#151D2E\]\/80,
+html[data-ui-theme="minimalist"] .bg-\[\#182032\],
+html[data-ui-theme="minimalist"] .bg-\[\#052444\],
+html[data-ui-theme="minimalist"] .bg-\[\#052444\]\/95,
+html[data-ui-theme="minimalist"] .bg-\[\#032C4F\],
+html[data-ui-theme="minimalist"] .bg-\[\#0F427E\]\/90 {
+  background-color: #181C24 !important;
+}
+
+html[data-ui-theme="minimalist"] .hover\:bg-\[\#151D2E\]:hover,
+html[data-ui-theme="minimalist"] .hover\:bg-\[\#182032\]:hover,
+html[data-ui-theme="minimalist"] .hover\:bg-\[\#032C4F\]:hover {
+  background-color: #222733 !important;
+}
+
+/* Hairline borders & dividers */
+html[data-ui-theme="minimalist"] .border-\[\#1E2942\],
+html[data-ui-theme="minimalist"] .border-\[\#1E2942\]\/80,
+html[data-ui-theme="minimalist"] .border-\[\#263248\],
+html[data-ui-theme="minimalist"] .border-\[\#1A4F8B\],
+html[data-ui-theme="minimalist"] .divide-\[\#1E2942\] > :not(:last-child) {
+  border-color: #222733 !important;
+}
+
+/* Ink contrast */
+html[data-ui-theme="minimalist"] .text-white,
+html[data-ui-theme="minimalist"] .text-slate-100 {
+  color: #F4F6FA !important;
+}
+
+html[data-ui-theme="minimalist"] .text-slate-200 {
+  color: #D1D5DB !important;
+}
+
+html[data-ui-theme="minimalist"] .text-slate-300,
+html[data-ui-theme="minimalist"] .text-slate-400,
+html[data-ui-theme="minimalist"] .text-slate-500 {
+  color: #8B93A7 !important;
+}
+
+/* Primary monochromatic white action accents (replacing cyan/blue) */
+html[data-ui-theme="minimalist"] .bg-cyan-500,
+html[data-ui-theme="minimalist"] .bg-cyan-400,
+html[data-ui-theme="minimalist"] .bg-cyan-600 {
+  background-color: #FFFFFF !important;
+  color: #090A0D !important;
+}
+
+html[data-ui-theme="minimalist"] .bg-cyan-500 *,
+html[data-ui-theme="minimalist"] .bg-cyan-400 *,
+html[data-ui-theme="minimalist"] .bg-cyan-600 * {
+  color: #090A0D !important;
+}
+
+html[data-ui-theme="minimalist"] .hover\:bg-cyan-400:hover,
+html[data-ui-theme="minimalist"] .hover\:bg-cyan-500:hover {
+  background-color: #D1D5DB !important;
+  color: #090A0D !important;
+}
+
+html[data-ui-theme="minimalist"] .bg-cyan-500\/15,
+html[data-ui-theme="minimalist"] .bg-cyan-500\/10,
+html[data-ui-theme="minimalist"] .bg-cyan-500\/20,
+html[data-ui-theme="minimalist"] .hover\:bg-cyan-500\/20:hover {
+  background-color: #222733 !important;
+}
+
+html[data-ui-theme="minimalist"] .text-cyan-300,
+html[data-ui-theme="minimalist"] .text-cyan-400,
+html[data-ui-theme="minimalist"] .text-cyan-200,
+html[data-ui-theme="minimalist"] .text-cyan-100,
+html[data-ui-theme="minimalist"] .group:hover .group-hover\:text-cyan-300,
+html[data-ui-theme="minimalist"] .hover\:text-cyan-300:hover,
+html[data-ui-theme="minimalist"] .hover\:text-cyan-200:hover {
+  color: #F4F6FA !important;
+}
+
+html[data-ui-theme="minimalist"] .border-cyan-500,
+html[data-ui-theme="minimalist"] .border-cyan-500\/35,
+html[data-ui-theme="minimalist"] .border-cyan-500\/40,
+html[data-ui-theme="minimalist"] .border-cyan-500\/50,
+html[data-ui-theme="minimalist"] .hover\:border-cyan-500\/40:hover,
+html[data-ui-theme="minimalist"] .hover\:border-cyan-500\/50:hover,
+html[data-ui-theme="minimalist"] .focus\:border-cyan-500:focus {
+  border-color: #323A4A !important;
+}
+
+html[data-ui-theme="minimalist"] .border-cyan-500,
+html[data-ui-theme="minimalist"] .focus\:border-cyan-500:focus {
+  border-color: #FFFFFF !important;
+}
+
+/* Monochrome secondary accent suppression for non-live chrome */
+html[data-ui-theme="minimalist"] .bg-amber-500\/10,
+html[data-ui-theme="minimalist"] .bg-amber-500\/15,
+html[data-ui-theme="minimalist"] .bg-indigo-500\/10,
+html[data-ui-theme="minimalist"] .bg-violet-500\/15 {
+  background-color: #181C24 !important;
+}
+
+html[data-ui-theme="minimalist"] .border-amber-500\/40,
+html[data-ui-theme="minimalist"] .border-amber-500\/50,
+html[data-ui-theme="minimalist"] .border-indigo-500\/40,
+html[data-ui-theme="minimalist"] .border-violet-500\/40 {
+  border-color: #323A4A !important;
+}
+
+html[data-ui-theme="minimalist"] .text-amber-300,
+html[data-ui-theme="minimalist"] .text-amber-400,
+html[data-ui-theme="minimalist"] .text-indigo-300,
+html[data-ui-theme="minimalist"] .text-violet-300 {
+  color: #D1D5DB !important;
+}
+
+/* Reserve exact #22C55E (live LED) and #EF4444 (blackout/error LED) */
+html[data-ui-theme="minimalist"] .bg-emerald-400,
+html[data-ui-theme="minimalist"] .bg-emerald-500 {
+  background-color: #22C55E !important;
+}
+
+html[data-ui-theme="minimalist"] .bg-emerald-500\/15,
+html[data-ui-theme="minimalist"] .bg-emerald-500\/10 {
+  background-color: #0D2618 !important;
+}
+
+html[data-ui-theme="minimalist"] .text-emerald-400,
+html[data-ui-theme="minimalist"] .text-emerald-300 {
+  color: #86EFAC !important;
+}
+
+html[data-ui-theme="minimalist"] .bg-red-500,
+html[data-ui-theme="minimalist"] .bg-red-600 {
+  background-color: #EF4444 !important;
+}
+
+html[data-ui-theme="minimalist"] .bg-red-500\/10,
+html[data-ui-theme="minimalist"] .bg-red-500\/15,
+html[data-ui-theme="minimalist"] .bg-red-500\/20 {
+  background-color: #2A1014 !important;
+}
+
+html[data-ui-theme="minimalist"] .text-red-400,
+html[data-ui-theme="minimalist"] .text-red-300,
+html[data-ui-theme="minimalist"] .text-red-200 {
+  color: #FCA5A5 !important;
+}
+
+html[data-ui-theme="minimalist"] .border-red-500,
+html[data-ui-theme="minimalist"] .border-red-500\/40,
+html[data-ui-theme="minimalist"] .border-red-500\/50 {
+  border-color: #EF4444 !important;
+}
+
+/* Minimalist scrollbars */
+html[data-ui-theme="minimalist"] ::-webkit-scrollbar-track {
+  background: #090A0D;
+}
+
+html[data-ui-theme="minimalist"] ::-webkit-scrollbar-thumb {
+  background: #222733;
+}
+
+html[data-ui-theme="minimalist"] ::-webkit-scrollbar-thumb:hover {
+  background: #323A4A;
+}
+
+/* ---------------- CONCEPTO COLORIDA GLOBAL TOKEN OVERRIDES ---------------- */
+html[data-ui-theme="colorful"] {
+  --font-display: "Outfit", system-ui, sans-serif;
+  --bg-canvas: #080C1C;
+  --bg-panel: #131B3A;
+  --bg-deck: #1A244D;
+  --border-hairline: #283566;
+  --accent-cyan: #06B6D4;
+  --accent-emerald: #10B981;
+}
+
+html[data-ui-theme="colorful"] body {
+  background-color: #080C1C !important;
+  color: #F8FAFC;
+}
+
+html[data-ui-theme="colorful"] * {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+html[data-ui-theme="colorful"] button,
+html[data-ui-theme="colorful"] a,
+html[data-ui-theme="colorful"] input,
+html[data-ui-theme="colorful"] select,
+html[data-ui-theme="colorful"] textarea {
+  transition-duration: 100ms;
+  transition-timing-function: ease-out;
+}
+
+html[data-ui-theme="colorful"] .bg-\[\#070B12\],
+html[data-ui-theme="colorful"] .bg-\[\#0B0F17\],
+html[data-ui-theme="colorful"] .bg-\[\#081635\] {
+  background-color: #080C1C !important;
+}
+
+html[data-ui-theme="colorful"] aside.bg-\[\#0E1420\],
+html[data-ui-theme="colorful"] header.bg-\[\#0E1420\] {
+  background-color: #0D132B !important;
+}
+
+html[data-ui-theme="colorful"] .bg-\[\#0E1420\],
+html[data-ui-theme="colorful"] .bg-\[\#0E1420\]\/70,
+html[data-ui-theme="colorful"] .bg-\[\#0E1420\]\/90,
+html[data-ui-theme="colorful"] .bg-\[\#121826\],
+html[data-ui-theme="colorful"] .bg-\[\#02203C\],
+html[data-ui-theme="colorful"] .bg-\[\#02203C\]\/95 {
+  background-color: #131B3A !important;
+}
+
+html[data-ui-theme="colorful"] .bg-\[\#151D2E\],
+html[data-ui-theme="colorful"] .bg-\[\#151D2E\]\/80,
+html[data-ui-theme="colorful"] .bg-\[\#182032\],
+html[data-ui-theme="colorful"] .bg-\[\#052444\],
+html[data-ui-theme="colorful"] .bg-\[\#052444\]\/95,
+html[data-ui-theme="colorful"] .bg-\[\#032C4F\] {
+  background-color: #1A244D !important;
+}
+
+html[data-ui-theme="colorful"] .hover\:bg-\[\#151D2E\]:hover,
+html[data-ui-theme="colorful"] .hover\:bg-\[\#182032\]:hover,
+html[data-ui-theme="colorful"] .hover\:bg-\[\#032C4F\]:hover {
+  background-color: #222E5E !important;
+}
+
+html[data-ui-theme="colorful"] .border-\[\#1E2942\],
+html[data-ui-theme="colorful"] .border-\[\#1E2942\]\/80,
+html[data-ui-theme="colorful"] .border-\[\#263248\],
+html[data-ui-theme="colorful"] .border-\[\#1A4F8B\],
+html[data-ui-theme="colorful"] .divide-\[\#1E2942\] > :not(:last-child) {
+  border-color: #283566 !important;
+}
+
+html[data-ui-theme="colorful"] .text-white,
+html[data-ui-theme="colorful"] .text-slate-100 {
+  color: #F8FAFC !important;
+}
+
+html[data-ui-theme="colorful"] .text-slate-300,
+html[data-ui-theme="colorful"] .text-slate-400,
+html[data-ui-theme="colorful"] .text-slate-500 {
+  color: #9AA8D6 !important;
+}
+
+/* Primary Cyan & Tinted Containers */
+html[data-ui-theme="colorful"] .bg-cyan-500 {
+  background-color: #06B6D4 !important;
+  color: #080C1C !important;
+}
+
+html[data-ui-theme="colorful"] .bg-cyan-500\/15,
+html[data-ui-theme="colorful"] .bg-cyan-500\/10 {
+  background-color: #0C3547 !important;
+}
+
+html[data-ui-theme="colorful"] .text-cyan-300,
+html[data-ui-theme="colorful"] .text-cyan-100 {
+  color: #CFFAFE !important;
+}
+
+/* Secondary Violet */
+html[data-ui-theme="colorful"] .bg-violet-500\/15,
+html[data-ui-theme="colorful"] .bg-indigo-500\/10 {
+  background-color: #281B4D !important;
+}
+
+html[data-ui-theme="colorful"] .text-violet-300,
+html[data-ui-theme="colorful"] .text-indigo-300 {
+  color: #EDE9FE !important;
+}
+
+/* Success Emerald */
+html[data-ui-theme="colorful"] .bg-emerald-400,
+html[data-ui-theme="colorful"] .bg-emerald-500 {
+  background-color: #10B981 !important;
+}
+
+html[data-ui-theme="colorful"] .bg-emerald-500\/15,
+html[data-ui-theme="colorful"] .bg-emerald-500\/10 {
+  background-color: #093829 !important;
+}
+
+html[data-ui-theme="colorful"] .text-emerald-400,
+html[data-ui-theme="colorful"] .text-emerald-300 {
+  color: #A7F3D0 !important;
+}
+
+/* Warning Amber */
+html[data-ui-theme="colorful"] .bg-amber-500\/15,
+html[data-ui-theme="colorful"] .bg-amber-500\/10 {
+  background-color: #382506 !important;
+}
+
+html[data-ui-theme="colorful"] .text-amber-300,
+html[data-ui-theme="colorful"] .text-amber-400 {
+  color: #F59E0B !important;
+}
+
+/* Error Crimson Rose (#F43F5E) */
+html[data-ui-theme="colorful"] .bg-red-500,
+html[data-ui-theme="colorful"] .bg-red-600 {
+  background-color: #F43F5E !important;
+}
+
+html[data-ui-theme="colorful"] .bg-red-500\/10,
+html[data-ui-theme="colorful"] .bg-red-500\/15,
+html[data-ui-theme="colorful"] .bg-red-500\/20 {
+  background-color: #421020 !important;
+}
+
+html[data-ui-theme="colorful"] .text-red-400,
+html[data-ui-theme="colorful"] .text-red-300,
+html[data-ui-theme="colorful"] .text-red-200 {
+  color: #FFE4E6 !important;
+}
+
+html[data-ui-theme="colorful"] .border-red-500,
+html[data-ui-theme="colorful"] .border-red-500\/40,
+html[data-ui-theme="colorful"] .border-red-500\/50 {
+  border-color: #F43F5E !important;
+}
+
+html[data-ui-theme="colorful"] ::-webkit-scrollbar-track {
+  background: #080C1C;
+}
+
+html[data-ui-theme="colorful"] ::-webkit-scrollbar-thumb {
+  background: #283566;
+}
+
+html[data-ui-theme="colorful"] ::-webkit-scrollbar-thumb:hover {
+  background: #3B4D8C;
+}
+
+/* Google Sign-In Official Styling */
+.gsi-material-button {
+  -moz-user-select: none;
+  -webkit-user-select: none;
+  -ms-user-select: none;
+  background-color: #ffffff;
+  border: 1px solid #747775;
+  border-radius: 6px;
+  box-sizing: border-box;
+  color: #1f1f1f;
+  cursor: pointer;
+  font-family: 'Plus Jakarta Sans', system-ui, sans-serif;
+  font-size: 14px;
+  font-weight: 500;
+  height: 40px;
+  letter-spacing: 0.25px;
+  outline: none;
+  overflow: hidden;
+  padding: 0 14px;
+  position: relative;
+  text-align: center;
+  transition: background-color 0.18s ease, box-shadow 0.18s ease;
+  vertical-align: middle;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.gsi-material-button:hover:not(:disabled) {
+  background-color: #f8fafc;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+}
+
+.gsi-material-button:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.gsi-material-button-content-wrapper {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.gsi-material-button-icon {
+  height: 18px;
+  width: 18px;
+  min-width: 18px;
+}
+
+/* Broadcast subtle scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: #070B12;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #1E2942;
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #334155;
+}
+
+/* Stage private message marquee - Seamless continuous right-to-left loop */
+@keyframes cdc-stage-marquee-seamless {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+.stage-marquee-viewport {
+  overflow: hidden !important;
+  position: relative !important;
+  width: 100% !important;
+  display: flex !important;
+}
+
+.stage-marquee-track {
+  display: flex !important;
+  width: max-content !important;
+  white-space: nowrap !important;
+  animation-name: cdc-stage-marquee-seamless !important;
+  animation-duration: var(--marquee-speed, 10s) !important;
+  animation-timing-function: linear !important;
+  animation-iteration-count: infinite !important;
+  animation-play-state: running !important;
+  will-change: transform;
+}
+
+/* Teleprompter stage marquee must never pause on hover */
+.stage-marquee-viewport:hover .stage-marquee-track,
+.stage-marquee-track:hover {
+  animation-play-state: running !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *:not(.stage-marquee-track):not(.stage-marquee-item) {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+  /* Explicitly preserve and bind stage broadcast marquee animation duration */
+  .stage-marquee-track,
+  .stage-marquee-track * {
+    animation-name: cdc-stage-marquee-seamless !important;
+    animation-duration: var(--marquee-speed, 10s) !important;
+    animation-timing-function: linear !important;
+    animation-iteration-count: infinite !important;
+    animation-play-state: running !important;
+    white-space: nowrap !important;
+  }
+}
