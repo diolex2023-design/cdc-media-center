@@ -133,25 +133,35 @@ export const EventsModule: React.FC<{ onOperateEvent: (eventId?: string) => void
     payload: Record<string, unknown> = {}
   ) => {
     if (!selected) return;
+    setEventError('');
     const nextItems = [
       ...(selected.items || []),
       { item_type: itemType, reference_id: refId, title, subtitle, payload, duration_sec: 240 },
     ];
-    await apiFetch(`/api/events/${selected.id}`, {
-      method: 'PUT',
-      body: JSON.stringify({ ...selected, items: nextItems }),
-    });
-    load();
+    try {
+      await apiFetch(`/api/events/${selected.id}`, {
+        method: 'PUT',
+        body: JSON.stringify({ ...selected, items: nextItems }),
+      });
+      await load(selected.id);
+    } catch (err: any) {
+      setEventError(err?.message || 'No se pudo agregar el recurso al evento.');
+    }
   };
 
   const removeItemFromEvent = async (idx: number) => {
     if (!selected) return;
+    setEventError('');
     const nextItems = (selected.items || []).filter((_: any, i: number) => i !== idx);
-    await apiFetch(`/api/events/${selected.id}`, {
-      method: 'PUT',
-      body: JSON.stringify({ ...selected, items: nextItems }),
-    });
-    load();
+    try {
+      await apiFetch(`/api/events/${selected.id}`, {
+        method: 'PUT',
+        body: JSON.stringify({ ...selected, items: nextItems }),
+      });
+      await load(selected.id);
+    } catch (err: any) {
+      setEventError(err?.message || 'No se pudo quitar el recurso del evento.');
+    }
   };
 
   const moveItem = async (idx: number, direction: -1 | 1) => {
@@ -258,12 +268,17 @@ export const EventsModule: React.FC<{ onOperateEvent: (eventId?: string) => void
 
   const changeStatus = async (status: 'approved' | 'live' | 'archived') => {
     if (!selected) return;
-    await apiFetch(`/api/events/${selected.id}/status`, {
-      method: 'POST',
-      body: JSON.stringify({ status }),
-    });
-    await load();
-    if (status === 'live') onOperateEvent(selected.id);
+    setEventError('');
+    try {
+      await apiFetch(`/api/events/${selected.id}/status`, {
+        method: 'POST',
+        body: JSON.stringify({ status }),
+      });
+      await load(selected.id);
+      if (status === 'live') onOperateEvent(selected.id);
+    } catch (err: any) {
+      setEventError(err?.message || 'No se pudo cambiar el estado del evento.');
+    }
   };
 
   return (
@@ -414,9 +429,14 @@ export const EventsModule: React.FC<{ onOperateEvent: (eventId?: string) => void
                 </button>
                 <button
                   onClick={async () => {
-                    const res = await apiFetch(`/api/events/${selected.id}/duplicate`, { method: 'POST' });
-                    setSelectedId(res.id);
-                    load(res.id);
+                    setEventError('');
+                    try {
+                      const res = await apiFetch(`/api/events/${selected.id}/duplicate`, { method: 'POST' });
+                      setSelectedId(res.id);
+                      await load(res.id);
+                    } catch (err: any) {
+                      setEventError(err?.message || 'No se pudo duplicar el evento.');
+                    }
                   }}
                   className="inline-flex items-center gap-1 rounded-lg border border-[#1E2942] bg-[#151D2E] px-3 py-1.5 text-xs text-slate-200"
                 >
@@ -626,6 +646,7 @@ export const MinistriesModule: React.FC = () => {
   const [ministries, setMinistries] = useState<any[]>([]);
   const [name, setName] = useState('');
   const [desc, setDesc] = useState('');
+  const [ministryErr, setMinistryErr] = useState('');
 
   const load = () => {
     apiFetch('/api/ministries').then(setMinistries).catch(() => {});
@@ -638,14 +659,27 @@ export const MinistriesModule: React.FC = () => {
   const create = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) return;
-    await apiFetch('/api/ministries', { method: 'POST', body: JSON.stringify({ name, description: desc }) });
-    setName('');
-    setDesc('');
-    load();
+    setMinistryErr('');
+    try {
+      await apiFetch('/api/ministries', { method: 'POST', body: JSON.stringify({ name, description: desc }) });
+      setName('');
+      setDesc('');
+      load();
+    } catch (err: any) {
+      setMinistryErr(err?.message || 'No se pudo crear el ministerio.');
+    }
   };
 
   return (
     <div className="space-y-5">
+      {ministryErr && (
+        <div className="rounded-xl border border-red-500/40 bg-red-500/10 px-4 py-2.5 text-xs text-red-200 flex items-center justify-between gap-2">
+          <span>{ministryErr}</span>
+          <button type="button" onClick={() => setMinistryErr('')} className="text-red-300 hover:text-white">
+            Cerrar
+          </button>
+        </div>
+      )}
       <form onSubmit={create} className="rounded-xl border border-[#1E2942] bg-[#0E1420] p-4 flex flex-wrap gap-3">
         <input
           type="text"
@@ -813,11 +847,16 @@ export const UsersModule: React.FC = () => {
                   <select
                     value={u.roles?.[0]?.id || ''}
                     onChange={async (e) => {
-                      await apiFetch(`/api/users/${u.id}/role`, {
-                        method: 'PUT',
-                        body: JSON.stringify({ roleId: e.target.value }),
-                      });
-                      load();
+                      setErr('');
+                      try {
+                        await apiFetch(`/api/users/${u.id}/role`, {
+                          method: 'PUT',
+                          body: JSON.stringify({ roleId: e.target.value }),
+                        });
+                        await load();
+                      } catch (error: any) {
+                        setErr(error?.message || 'No se pudo actualizar el rol del usuario.');
+                      }
                     }}
                     className="rounded border border-[#1E2942] bg-[#070B12] px-2.5 py-1 text-xs text-cyan-200"
                   >
@@ -847,6 +886,7 @@ export const RolesModule: React.FC = () => {
     rolePermissions: [],
   });
   const [selectedRoleId, setSelectedRoleId] = useState('');
+  const [roleErr, setRoleErr] = useState('');
 
   const load = () => {
     apiFetch('/api/roles')
@@ -868,15 +908,28 @@ export const RolesModule: React.FC = () => {
     data.rolePermissions.some((rp) => rp.role_id === selectedRoleId && rp.permission_id === permId);
 
   const toggle = async (permId: string, currentlyEnabled: boolean) => {
-    await apiFetch(`/api/roles/${selectedRoleId}/toggle-permission`, {
-      method: 'POST',
-      body: JSON.stringify({ permissionId: permId, enabled: !currentlyEnabled }),
-    });
-    load();
+    setRoleErr('');
+    try {
+      await apiFetch(`/api/roles/${selectedRoleId}/toggle-permission`, {
+        method: 'POST',
+        body: JSON.stringify({ permissionId: permId, enabled: !currentlyEnabled }),
+      });
+      load();
+    } catch (err: any) {
+      setRoleErr(err?.message || 'No se pudo actualizar el permiso del rol.');
+    }
   };
 
   return (
     <div className="space-y-5">
+      {roleErr && (
+        <div className="rounded-xl border border-red-500/40 bg-red-500/10 px-4 py-2.5 text-xs text-red-200 flex items-center justify-between gap-2">
+          <span>{roleErr}</span>
+          <button type="button" onClick={() => setRoleErr('')} className="text-red-300 hover:text-white">
+            Cerrar
+          </button>
+        </div>
+      )}
       <div className="rounded-xl border border-[#1E2942] bg-[#0E1420] p-4 flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-2">
           <Shield className="w-5 h-5 text-cyan-400" />
@@ -946,7 +999,7 @@ export const SyncModule: React.FC = () => {
     queue: [],
     cloudSyncUrl: '',
   });
-  const [msg, setMsg] = useState('');
+  const [msg, setMsg] = useState<{ text: string; isError: boolean } | null>(null);
 
   const load = () => {
     apiFetch('/api/sync/queue').then(setQueueData).catch(() => {});
@@ -957,35 +1010,52 @@ export const SyncModule: React.FC = () => {
   }, []);
 
   const runSync = async () => {
-    setMsg('');
+    setMsg(null);
     try {
       const res = await apiFetch('/api/sync/run', { method: 'POST' });
-      setMsg(`Sincronización completada: ${res.syncedCount} registros procesados.`);
+      setMsg({ text: `Sincronización completada: ${res.syncedCount} registros procesados.`, isError: false });
       load();
     } catch (e: any) {
-      setMsg(e.message);
+      setMsg({ text: e?.message || 'Error al sincronizar.', isError: true });
     }
   };
 
   const downloadBackup = async () => {
-    const dump = await apiFetch('/api/backup/export');
-    const blob = new Blob([JSON.stringify(dump, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `cdc-media-backup-${new Date().toISOString().slice(0, 10)}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
+    setMsg(null);
+    try {
+      const dump = await apiFetch('/api/backup/export');
+      const blob = new Blob([JSON.stringify(dump, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `cdc-media-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (e: any) {
+      setMsg({ text: e?.message || 'No se pudo exportar el respaldo.', isError: true });
+    }
   };
 
   const restoreBackup = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const text = await file.text();
-    const parsed = JSON.parse(text);
-    const res = await apiFetch('/api/backup/restore', { method: 'POST', body: JSON.stringify(parsed) });
-    setMsg(`Respaldo restaurado correctamente (${res.restored} registros).`);
-    load();
+    setMsg(null);
+    try {
+      const text = await file.text();
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(text);
+      } catch {
+        throw new Error('El archivo seleccionado no es un JSON de respaldo válido.');
+      }
+      const res = await apiFetch('/api/backup/restore', { method: 'POST', body: JSON.stringify(parsed) });
+      setMsg({ text: `Respaldo restaurado correctamente (${res.restored} registros).`, isError: false });
+      load();
+    } catch (err: any) {
+      setMsg({ text: err?.message || 'No se pudo restaurar el respaldo.', isError: true });
+    } finally {
+      e.target.value = '';
+    }
   };
 
   return (
@@ -1024,8 +1094,14 @@ export const SyncModule: React.FC = () => {
       </div>
 
       {msg && (
-        <div className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-4 py-2.5 text-xs text-emerald-200">
-          {msg}
+        <div
+          className={`rounded-lg border px-4 py-2.5 text-xs ${
+            msg.isError
+              ? 'border-red-500/40 bg-red-500/10 text-red-200'
+              : 'border-emerald-500/40 bg-emerald-500/10 text-emerald-200'
+          }`}
+        >
+          {msg.text}
         </div>
       )}
 
@@ -1081,6 +1157,7 @@ export const SettingsAuditModule: React.FC = () => {
   const [audits, setAudits] = useState<any[]>([]);
   const [schemaReport, setSchemaReport] = useState<any | null>(null);
   const [savedMsg, setSavedMsg] = useState('');
+  const [savedErr, setSavedErr] = useState('');
   const [themeFeedback, setThemeFeedback] = useState('');
 
   useEffect(() => {
@@ -1113,9 +1190,15 @@ export const SettingsAuditModule: React.FC = () => {
 
   const saveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
-    const payload = { ...settings, ui_theme: uiTheme };
-    await apiFetch('/api/settings', { method: 'PUT', body: JSON.stringify({ settings: payload }) });
-    setSavedMsg('Configuración cifrada y guardada en SQLite.');
+    setSavedMsg('');
+    setSavedErr('');
+    try {
+      const payload = { ...settings, ui_theme: uiTheme };
+      await apiFetch('/api/settings', { method: 'PUT', body: JSON.stringify({ settings: payload }) });
+      setSavedMsg('Configuración cifrada y guardada en SQLite.');
+    } catch (err: any) {
+      setSavedErr(err?.message || 'No se pudo guardar la configuración.');
+    }
   };
 
   return (
@@ -1289,6 +1372,7 @@ export const SettingsAuditModule: React.FC = () => {
           </div>
 
           {savedMsg && <p className="text-xs text-emerald-300">{savedMsg}</p>}
+          {savedErr && <p className="text-xs text-red-300">{savedErr}</p>}
 
           <div className="space-y-3">
             <div>

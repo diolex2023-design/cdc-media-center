@@ -1,32 +1,52 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { LiveBroadcastState, ProjectionMode, StageProfile, VideoCommandAction } from '../../shared/types';
-import { getAuthToken } from '../services/api';
+import { getApiBaseUrl, getAuthToken } from '../services/api';
 
 export function useMediaSocket(surface: 'operator' | 'projection' | 'obs' | 'stage' | 'audio', screenKey = '') {
   const [liveState, setLiveState] = useState<LiveBroadcastState | null>(null);
   const [connected, setConnected] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [backendError, setBackendError] = useState<string | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectTimer = useRef<number | null>(null);
+  const reconnectAttemptsRef = useRef(0);
+  const hasEverOpenedRef = useRef(false);
 
   useEffect(() => {
     let unmounted = false;
 
     const connect = () => {
       if (unmounted) return;
-      const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const apiBase = getApiBaseUrl();
+      let wsBase = '';
+      if (apiBase) {
+        try {
+          const parsed = new URL(apiBase);
+          const wsProto = parsed.protocol === 'https:' ? 'wss:' : 'ws:';
+          wsBase = `${wsProto}//${parsed.host}`;
+        } catch {
+          wsBase = '';
+        }
+      }
+      if (!wsBase) {
+        const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+        wsBase = `${protocol}//${window.location.host}`;
+      }
       const token = getAuthToken() || '';
       const params = new URLSearchParams({ surface });
       if (token) params.set('token', token);
       if (screenKey) params.set('key', screenKey);
 
-      const ws = new WebSocket(`${protocol}//${window.location.host}/ws?${params.toString()}`);
+      const ws = new WebSocket(`${wsBase}/ws?${params.toString()}`);
       wsRef.current = ws;
 
       ws.onopen = () => {
         if (unmounted) return;
+        hasEverOpenedRef.current = true;
+        reconnectAttemptsRef.current = 0;
         setConnected(true);
         setAuthError(null);
+        setBackendError(null);
       };
 
       ws.onmessage = (ev) => {
@@ -89,7 +109,16 @@ export function useMediaSocket(surface: 'operator' | 'projection' | 'obs' | 'sta
       ws.onclose = () => {
         if (unmounted) return;
         setConnected(false);
-        reconnectTimer.current = window.setTimeout(connect, 2000);
+        reconnectAttemptsRef.current += 1;
+        if (!hasEverOpenedRef.current && reconnectAttemptsRef.current >= 2) {
+          setBackendError(
+            apiBase
+              ? `No se pudo establecer conexión en tiempo real con ${apiBase}/ws. Verifica que el servidor Node.js esté activo y que CORS_ORIGIN permita este dominio.`
+              : 'No se detectó un servidor WebSocket en tiempo real en este dominio. Para usar proyección, Tarima u OBS en Vercel debes conectar VITE_API_BASE_URL a un servidor Node.js activo (server.ts) o ejecutar la app localmente con npm start.'
+          );
+        }
+        const delayMs = Math.min(8000, 1500 + reconnectAttemptsRef.current * 1000);
+        reconnectTimer.current = window.setTimeout(connect, delayMs);
       };
     };
 
@@ -164,6 +193,7 @@ export function useMediaSocket(surface: 'operator' | 'projection' | 'obs' | 'sta
     liveState,
     connected,
     authError,
+    backendError,
     sendProjection,
     setProjectionMode,
     updateObs,

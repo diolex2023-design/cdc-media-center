@@ -119,7 +119,8 @@ export const OperatorConsole: React.FC = () => {
     loaded: boolean;
     needsBootstrap: boolean;
     churchName: string;
-  }>({ loaded: false, needsBootstrap: false, churchName: 'Casa de Campeones' });
+    backendUnavailable: boolean;
+  }>({ loaded: false, needsBootstrap: false, churchName: 'Casa de Campeones', backendUnavailable: false });
 
   const [user, setUser] = useState<UserSessionInfo | null>(null);
   const [activeNav, setActiveNav] = useState<string>('dashboard');
@@ -130,6 +131,15 @@ export const OperatorConsole: React.FC = () => {
   useEffect(() => {
     apiFetch('/api/auth/bootstrap-status')
       .then((res) => {
+        if (!res || typeof res !== 'object' || !('needsBootstrap' in res)) {
+          setBootstrapInfo({
+            loaded: true,
+            needsBootstrap: false,
+            churchName: 'Casa de Campeones',
+            backendUnavailable: true,
+          });
+          return;
+        }
         if (res?.uiTheme === 'minimalist' || res?.uiTheme === 'colorful' || res?.uiTheme === 'original') {
           setUiThemeLocal(res.uiTheme);
         }
@@ -137,10 +147,16 @@ export const OperatorConsole: React.FC = () => {
           loaded: true,
           needsBootstrap: Boolean(res.needsBootstrap),
           churchName: res.churchName || 'Casa de Campeones',
+          backendUnavailable: false,
         });
       })
       .catch(() =>
-        setBootstrapInfo({ loaded: true, needsBootstrap: false, churchName: 'Casa de Campeones' })
+        setBootstrapInfo({
+          loaded: true,
+          needsBootstrap: false,
+          churchName: 'Casa de Campeones',
+          backendUnavailable: true,
+        })
       );
   }, [setUiThemeLocal]);
 
@@ -157,8 +173,9 @@ export const OperatorConsole: React.FC = () => {
       <AuthGate
         needsBootstrap={bootstrapInfo.needsBootstrap}
         churchName={bootstrapInfo.churchName}
+        backendUnavailable={bootstrapInfo.backendUnavailable}
         onAuthenticated={(u) => {
-          setBootstrapInfo((prev) => ({ ...prev, needsBootstrap: false }));
+          setBootstrapInfo((prev) => ({ ...prev, needsBootstrap: false, backendUnavailable: false }));
           setUser(u);
         }}
       />

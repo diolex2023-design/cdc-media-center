@@ -11,7 +11,7 @@ import {
 export const ObsLyricsSurface: React.FC = () => {
   const urlKey = new URLSearchParams(window.location.search).get('key') || '';
   const [screenKey] = useState(urlKey);
-  const { liveState, authError } = useMediaSocket('obs', screenKey);
+  const { liveState, authError, backendError } = useMediaSocket('obs', screenKey);
 
   useEffect(() => {
     document.documentElement.classList.add('obs-transparent-root');
@@ -23,14 +23,24 @@ export const ObsLyricsSurface: React.FC = () => {
   }, []);
 
   if (authError) {
+    const keySep = window.location.search ? '&' : '?';
     return (
       <div className="fixed bottom-4 left-4 rounded-lg bg-black/85 border border-red-500/40 px-4 py-2 text-xs text-red-200">
-        Autenticación de Transmisión: {authError} (agrega ?key=TU_CLAVE a la URL)
+        Autenticación de Transmisión: {authError} (agrega {keySep}key=TU_CLAVE a la URL)
       </div>
     );
   }
 
-  if (!liveState) return null;
+  if (!liveState) {
+    if (backendError) {
+      return (
+        <div className="fixed bottom-4 left-4 max-w-lg rounded-lg bg-black/85 border border-amber-500/40 px-4 py-2.5 text-xs text-amber-200 pointer-events-none">
+          Capa OBS sin servidor en vivo: {backendError}
+        </div>
+      );
+    }
+    return null;
+  }
 
   const { obs, projection } = liveState;
   const style = obs.style;

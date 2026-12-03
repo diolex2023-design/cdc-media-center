@@ -19,7 +19,7 @@ export function getSettingValue(key: string, defaultValue = ''): string {
     .prepare('SELECT value_encrypted, is_secret FROM Settings WHERE key = ? AND deleted_at IS NULL')
     .get(key) as { value_encrypted: string; is_secret: number } | undefined;
   if (!row) return defaultValue;
-  if (!row.is_secret && !row.value_encrypted.includes(':')) {
+  if (!row.is_secret) {
     return row.value_encrypted || defaultValue;
   }
   const dec = decryptSecret(row.value_encrypted);

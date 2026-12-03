@@ -9,7 +9,9 @@ import { UPLOADS_DIR, databaseService } from './server/db';
 import { initRealtimeServer } from './server/realtime';
 import { registerApiRoutes } from './server/routes';
 
-const PORT = 3000;
+const PORT =
+  Number(process.env.APP_PORT) ||
+  (process.env.NGINX_PORT ? 3000 : Number(process.env.PORT) || 3000);
 
 async function startServer() {
   databaseService.initialize();
@@ -26,6 +28,26 @@ async function startServer() {
   });
 
   await app.register(middie);
+
+  const allowedCorsOrigins = String(process.env.CORS_ORIGIN || '')
+    .split(',')
+    .map((s) => s.trim().replace(/\/+$/, ''))
+    .filter((s) => Boolean(s) && s !== '*');
+
+  if (allowedCorsOrigins.length > 0) {
+    app.addHook('onRequest', async (req, reply) => {
+      const origin = String(req.headers.origin || '').replace(/\/+$/, '');
+      if (origin && allowedCorsOrigins.includes(origin)) {
+        reply.header('Access-Control-Allow-Origin', origin);
+        reply.header('Vary', 'Origin');
+        reply.header('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
+        reply.header('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+        if (req.method === 'OPTIONS') {
+          return reply.code(204).send();
+        }
+      }
+    });
+  }
 
   // Serve locally uploaded / Drive-cached media assets with HTTP Range (206) support and strict path confinement
   app.route({
@@ -69,8 +91,13 @@ async function startServer() {
       const rangeHeader = req.headers.range;
 
       reply.header('Content-Type', contentType);
+      reply.header('X-Content-Type-Options', 'nosniff');
       reply.header('Accept-Ranges', 'bytes');
       reply.header('Cache-Control', 'public, max-age=31536000');
+      if (ext === '.svg') {
+        reply.header('Content-Security-Policy', "sandbox; default-src 'none'");
+        reply.header('Content-Disposition', 'attachment');
+      }
 
       if (rangeHeader && fileSize > 0) {
         const match = /^bytes=(\d*)-(\d*)$/.exec(rangeHeader.trim());
@@ -134,6 +161,42 @@ async function startServer() {
     const distDir = path.resolve(process.cwd(), 'dist');
     const assetsDir = path.resolve(distDir, 'assets');
     const srcAssetsDir = path.resolve(distDir, 'src/assets');
+    const indexHtml = path.resolve(distDir, 'index.html');
+
+    const sendIndexHtml = async (_req: any, reply: any) => {
+      reply
+        .code(200)
+        .header('Cache-Control', 'public, max-age=0, must-revalidate')
+        .type('text/html; charset=utf-8');
+      return reply.send(fs.createReadStream(indexHtml));
+    };
+
+    const setStaticMime = (reply: any, filePath: string) => {
+      if (filePath.endsWith('.js')) reply.type('application/javascript; charset=utf-8');
+      else if (filePath.endsWith('.css')) reply.type('text/css; charset=utf-8');
+      else if (filePath.endsWith('.html')) reply.type('text/html; charset=utf-8');
+      else if (filePath.endsWith('.png')) reply.type('image/png');
+      else if (filePath.endsWith('.jpg') || filePath.endsWith('.jpeg')) reply.type('image/jpeg');
+      else if (filePath.endsWith('.webp')) reply.type('image/webp');
+      else if (filePath.endsWith('.svg')) reply.type('image/svg+xml');
+      else if (filePath.endsWith('.ico')) reply.type('image/x-icon');
+      else if (filePath.endsWith('.json') || filePath.endsWith('.webmanifest')) reply.type('application/manifest+json');
+
+      const base = path.basename(filePath);
+      if (base === 'sw.js' || base.startsWith('workbox-') || base === 'manifest.webmanifest') {
+        reply.header('Cache-Control', 'public, max-age=0, must-revalidate');
+      }
+    };
+
+    app.get('/', sendIndexHtml);
+    app.get('/projection', sendIndexHtml);
+    app.get('/projection/', sendIndexHtml);
+    app.get('/obs/lyrics', sendIndexHtml);
+    app.get('/obs/lyrics/', sendIndexHtml);
+    app.get('/stage', sendIndexHtml);
+    app.get('/stage/', sendIndexHtml);
+    app.get('/audio/secondary', sendIndexHtml);
+    app.get('/audio/secondary/', sendIndexHtml);
 
     app.get('/assets/*', async (req, reply) => {
       const rel = (req.params as any)['*'] || '';
@@ -141,9 +204,8 @@ async function startServer() {
       if (!resolved.startsWith(assetsDir + path.sep) || !fs.existsSync(resolved)) {
         return reply.code(404).send('No encontrado');
       }
-      if (resolved.endsWith('.js')) reply.type('application/javascript');
-      else if (resolved.endsWith('.css')) reply.type('text/css');
-      return reply.send(fs.createReadStream(resolved));
+      setStaticMime(reply, resolved);
+      return reply.code(200).send(fs.createReadStream(resolved));
     });
 
     app.get('/src/assets/*', async (req, reply) => {
@@ -152,26 +214,24 @@ async function startServer() {
       if (!resolved.startsWith(srcAssetsDir + path.sep) || !fs.existsSync(resolved)) {
         return reply.code(404).send('No encontrado');
       }
-      if (resolved.endsWith('.jpg') || resolved.endsWith('.jpeg')) reply.type('image/jpeg');
-      else if (resolved.endsWith('.png')) reply.type('image/png');
-      return reply.send(fs.createReadStream(resolved));
+      setStaticMime(reply, resolved);
+      return reply.code(200).send(fs.createReadStream(resolved));
     });
 
     app.setNotFoundHandler(async (req, reply) => {
-      if (req.url.startsWith('/api/')) {
+      const reqPath = (req.url || '/').split('?')[0];
+      if (reqPath.startsWith('/api/')) {
         return reply.code(404).send({ error: 'Ruta API no encontrada' });
       }
-      const rootFile = path.resolve(distDir, req.url.split('?')[0].replace(/^\//, ''));
-      if (req.url !== '/' && rootFile.startsWith(distDir + path.sep) && fs.existsSync(rootFile) && fs.statSync(rootFile).isFile()) {
-        if (rootFile.endsWith('.png')) reply.type('image/png');
-        else if (rootFile.endsWith('.svg')) reply.type('image/svg+xml');
-        else if (rootFile.endsWith('.json') || rootFile.endsWith('.webmanifest')) reply.type('application/manifest+json');
-        else if (rootFile.endsWith('.js')) reply.type('application/javascript');
-        return reply.send(fs.createReadStream(rootFile));
+      if (reqPath.startsWith('/uploads/')) {
+        return reply.code(404).send({ error: 'Archivo no encontrado.' });
       }
-      const indexHtml = path.resolve(distDir, 'index.html');
-      reply.type('text/html');
-      return reply.send(fs.createReadStream(indexHtml));
+      const rootFile = path.resolve(distDir, reqPath.replace(/^\/+/, ''));
+      if (reqPath !== '/' && rootFile.startsWith(distDir + path.sep) && fs.existsSync(rootFile) && fs.statSync(rootFile).isFile()) {
+        setStaticMime(reply, rootFile);
+        return reply.code(200).send(fs.createReadStream(rootFile));
+      }
+      return sendIndexHtml(req, reply);
     });
   }
 

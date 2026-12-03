@@ -3,17 +3,20 @@ import { Lock, ShieldCheck, UserPlus } from 'lucide-react';
 import cdcLogo from '../assets/images/cdc_logo.png';
 import { useAppTheme } from '../context/ThemeContext';
 import { apiFetch, setAuthToken } from '../services/api';
+import { getSurfaceHref } from '../utils/surfaceRoute';
 import type { UserSessionInfo } from '../../shared/types';
 
 interface AuthGateProps {
   needsBootstrap: boolean;
   churchName: string;
+  backendUnavailable?: boolean;
   onAuthenticated: (user: UserSessionInfo) => void;
 }
 
 export const AuthGate: React.FC<AuthGateProps> = ({
   needsBootstrap,
   churchName,
+  backendUnavailable = false,
   onAuthenticated,
 }) => {
   const { isMinimalist, isColorful } = useAppTheme();
@@ -57,10 +60,16 @@ export const AuthGate: React.FC<AuthGateProps> = ({
       setAuthToken(res.token);
       onAuthenticated(res.user);
     } catch (err: any) {
-      setError(
-        err.message ||
-          (isRegistering ? 'No se pudo registrar el nuevo usuario.' : 'No se pudo iniciar sesión.')
-      );
+      if (err?.status === 404) {
+        setError(
+          'No se encontró el servidor backend (/api/auth 404). Esta aplicación necesita ejecutarse con su servidor Node.js (npm start / server.ts) y no solo como sitio estático en Vercel, o configurar VITE_API_BASE_URL apuntando al servidor activo.'
+        );
+      } else {
+        setError(
+          err.message ||
+            (isRegistering ? 'No se pudo registrar el nuevo usuario.' : 'No se pudo iniciar sesión.')
+        );
+      }
     } finally {
       setLoading(false);
     }
@@ -126,8 +135,14 @@ export const AuthGate: React.FC<AuthGateProps> = ({
           </p>
         </div>
 
+        {backendUnavailable && !error && (
+          <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-200 leading-relaxed">
+            No se detectó el servidor backend activo en este dominio. Para iniciar sesión y usar proyección en vivo debes ejecutar el servidor Node.js completo (<span className="font-mono-tabular">npm start</span>) o configurar <span className="font-mono-tabular">VITE_API_BASE_URL</span> hacia tu servidor activo.
+          </div>
+        )}
+
         {error && (
-          <div className="rounded-lg border border-red-500/40 bg-red-500/10 px-4 py-2.5 text-xs text-red-200">
+          <div className="rounded-lg border border-red-500/40 bg-red-500/10 px-4 py-2.5 text-xs text-red-200 leading-relaxed">
             {error}
           </div>
         )}
@@ -211,10 +226,10 @@ export const AuthGate: React.FC<AuthGateProps> = ({
             Sesión segura local
           </span>
           <div className="flex items-center gap-3">
-            <a href="/projection" target="_blank" rel="noopener noreferrer" className="hover:text-cyan-300">
+            <a href={getSurfaceHref('projection')} target="_blank" rel="noopener noreferrer" className="hover:text-cyan-300">
               Proyección
             </a>
-            <a href="/stage" target="_blank" rel="noopener noreferrer" className="hover:text-cyan-300">
+            <a href={getSurfaceHref('stage')} target="_blank" rel="noopener noreferrer" className="hover:text-cyan-300">
               Tarima
             </a>
           </div>

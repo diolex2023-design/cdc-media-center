@@ -12,13 +12,14 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { DualAudioEngine, AudioOutputDeviceInfo } from '../audio/DualAudioEngine';
+import { getOperatorHomeHref } from '../utils/surfaceRoute';
 import { useAppTheme } from '../context/ThemeContext';
 import { useMediaSocket } from '../hooks/useMediaSocket';
 import { apiFetch } from '../services/api';
 
 export const SecondaryAudioSurface: React.FC<{ embedded?: boolean }> = ({ embedded = false }) => {
   const { isMinimalist } = useAppTheme();
-  const { liveState, connected, sendAudioCommand } = useMediaSocket('audio');
+  const { liveState, connected, backendError, sendAudioCommand } = useMediaSocket('audio');
   const engineRef = useRef<DualAudioEngine | null>(null);
   const [vuLevel, setVuLevel] = useState(0);
   const [playlists, setPlaylists] = useState<any[]>([]);
@@ -81,8 +82,24 @@ export const SecondaryAudioSurface: React.FC<{ embedded?: boolean }> = ({ embedd
 
   if (!deck) {
     return (
-      <div className="min-h-screen bg-[#0B0F17] flex items-center justify-center text-slate-400">
-        Cargando Reproductor Secundario...
+      <div className="min-h-screen bg-[#0B0F17] flex items-center justify-center p-6 text-center">
+        <div className="max-w-md space-y-3">
+          <p className="text-slate-200 font-display text-lg font-semibold">
+            {backendError ? 'Reproductor Secundario sin servidor conectado' : 'Cargando Reproductor Secundario...'}
+          </p>
+          {backendError && <p className="text-xs text-amber-300/90 leading-relaxed">{backendError}</p>}
+          {!embedded && (
+            <div>
+              <a
+                href={getOperatorHomeHref()}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#263248] bg-[#121826] px-3.5 py-2 text-xs text-slate-200 hover:border-cyan-500/40"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                Volver a la Consola
+              </a>
+            </div>
+          )}
+        </div>
       </div>
     );
   }
@@ -107,7 +124,7 @@ export const SecondaryAudioSurface: React.FC<{ embedded?: boolean }> = ({ embedd
         <header className="flex items-center justify-between border-b border-[#263248] pb-4">
           <div className="flex items-center gap-3">
             <a
-              href="/"
+              href={getOperatorHomeHref()}
               className="inline-flex items-center gap-1.5 rounded-lg border border-[#263248] bg-[#121826] px-3 py-1.5 text-xs text-slate-200 hover:border-cyan-500/40"
             >
               <ArrowLeft className="w-3.5 h-3.5" />

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Bell, CheckCircle2, Clock, Lock, Maximize2, Minimize2, Music, Timer, Youtube } from 'lucide-react';
 import { useMediaSocket } from '../hooks/useMediaSocket';
+import { resolveAssetUrl } from '../services/api';
 import { DEFAULT_STAGE_MARQUEE_SPEED_SEC, type StageProfile } from '../../shared/types';
 import { SlideCanvasRenderer } from '../components/presentations/SlideCanvasRenderer';
 
@@ -31,7 +32,7 @@ export const StageDisplaySurface: React.FC = () => {
   const urlKey = new URLSearchParams(window.location.search).get('key') || '';
   const [screenKey, setScreenKey] = useState(urlKey);
   const [keyInput, setKeyInput] = useState('');
-  const { liveState, connected, authError, ackStageMessage, setStageProfile } = useMediaSocket(
+  const { liveState, connected, authError, backendError, ackStageMessage, setStageProfile } = useMediaSocket(
     'stage',
     screenKey
   );
@@ -215,6 +216,12 @@ export const StageDisplaySurface: React.FC = () => {
         </div>
       </header>
 
+      {backendError && !liveState && (
+        <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-200 leading-relaxed">
+          {backendError}
+        </div>
+      )}
+
       {/* Private Operator Messages Marquee (Exclusive to Stage Display Teleprompter) */}
       {displayMessages.length > 0 && (() => {
         const rawText = displayMessages.map((m) => m.text.trim()).join('   ✦   ');
@@ -329,7 +336,7 @@ export const StageDisplaySurface: React.FC = () => {
                     return (
                       <div className="relative aspect-video rounded-xl overflow-hidden border border-[#263248] bg-black max-w-2xl mx-auto shadow-xl">
                         <img
-                          src={proj.slideImageUrl || proj.backgroundUrl}
+                          src={resolveAssetUrl(proj.slideImageUrl || proj.backgroundUrl)}
                           alt="Diapositiva en proyección"
                           referrerPolicy="no-referrer"
                           className="w-full h-full object-contain"
@@ -350,7 +357,7 @@ export const StageDisplaySurface: React.FC = () => {
                     return (
                       <div className="relative aspect-video rounded-xl overflow-hidden border border-[#263248] bg-black max-w-2xl mx-auto shadow-xl">
                         <img
-                          src={proj.backgroundUrl || proj.mediaUrl}
+                          src={resolveAssetUrl(proj.backgroundUrl || proj.mediaUrl)}
                           alt={proj.title || 'Imagen en proyección'}
                           referrerPolicy="no-referrer"
                           className="w-full h-full object-contain"
@@ -379,7 +386,7 @@ export const StageDisplaySurface: React.FC = () => {
                     return (
                       <div className="relative aspect-video rounded-xl overflow-hidden border border-[#263248] bg-black max-w-2xl mx-auto shadow-xl flex items-center justify-center">
                         <video
-                          src={proj.mediaUrl}
+                          src={resolveAssetUrl(proj.mediaUrl)}
                           className="w-full h-full object-contain"
                           muted
                           playsInline
@@ -403,18 +410,23 @@ export const StageDisplaySurface: React.FC = () => {
                 })()}
               </div>
 
-              {(stage?.showNextStanza ?? true) && (
-                <div className="border-t border-[#263248] pt-4 space-y-1.5">
-                  <div className="text-xs font-semibold text-cyan-400">
-                    Siguiente Estrofa {proj?.nextLabel ? `· ${proj.nextLabel}` : ''}
+              {(stage?.showNextStanza ?? true) &&
+                (!proj ||
+                  proj.itemType === 'song' ||
+                  proj.itemType === 'bible' ||
+                  (proj.itemType === 'slide' && (!proj.slideRenderMode || proj.slideRenderMode === 'text')) ||
+                  Boolean(proj.nextContent)) && (
+                  <div className="border-t border-[#263248] pt-4 space-y-1.5">
+                    <div className="text-xs font-semibold text-cyan-400">
+                      Siguiente Estrofa {proj?.nextLabel ? `· ${proj.nextLabel}` : ''}
+                    </div>
+                    <p
+                      className={`font-display font-bold leading-snug whitespace-pre-line text-slate-300 text-balance ${lyricsSizeClass}`}
+                    >
+                      {proj?.nextContent || 'Última sección del elemento actual'}
+                    </p>
                   </div>
-                  <p
-                    className={`font-display font-bold leading-snug whitespace-pre-line text-slate-300 text-balance ${lyricsSizeClass}`}
-                  >
-                    {proj?.nextContent || 'Última sección del elemento actual'}
-                  </p>
-                </div>
-              )}
+                )}
             </div>
           );
         })()}

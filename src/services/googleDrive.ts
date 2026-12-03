@@ -1,9 +1,43 @@
-import { initializeApp, getApps } from 'firebase/app';
-import { getAuth, GoogleAuthProvider, onAuthStateChanged, signInWithPopup, User } from 'firebase/auth';
-import firebaseConfig from '../../firebase-applet-config.json';
+import { initializeApp, getApps, type FirebaseApp } from 'firebase/app';
+import { getAuth, GoogleAuthProvider, onAuthStateChanged, signInWithPopup, type Auth, type User } from 'firebase/auth';
+import defaultFirebaseConfig from '../../firebase-applet-config.json';
 
-const app = getApps().length ? getApps()[0] : initializeApp(firebaseConfig);
-const auth = getAuth(app);
+const env = (import.meta as any).env || {};
+
+const firebaseConfig = {
+  projectId: String(env.VITE_FIREBASE_PROJECT_ID || defaultFirebaseConfig.projectId || '').trim(),
+  appId: String(env.VITE_FIREBASE_APP_ID || defaultFirebaseConfig.appId || '').trim(),
+  apiKey: String(env.VITE_FIREBASE_API_KEY || defaultFirebaseConfig.apiKey || '').trim(),
+  authDomain: String(env.VITE_FIREBASE_AUTH_DOMAIN || defaultFirebaseConfig.authDomain || '').trim(),
+  storageBucket: String(env.VITE_FIREBASE_STORAGE_BUCKET || defaultFirebaseConfig.storageBucket || '').trim(),
+  messagingSenderId: String(
+    env.VITE_FIREBASE_MESSAGING_SENDER_ID || defaultFirebaseConfig.messagingSenderId || ''
+  ).trim(),
+};
+
+export function isGoogleDriveConfigured(): boolean {
+  return Boolean(
+    firebaseConfig.apiKey &&
+      firebaseConfig.authDomain &&
+      firebaseConfig.projectId &&
+      firebaseConfig.appId
+  );
+}
+
+let cachedApp: FirebaseApp | null = null;
+let cachedAuth: Auth | null = null;
+
+function getDriveAuthInstance(): Auth | null {
+  if (!isGoogleDriveConfigured()) return null;
+  if (cachedAuth) return cachedAuth;
+  try {
+    cachedApp = getApps().length ? getApps()[0] : initializeApp(firebaseConfig);
+    cachedAuth = getAuth(cachedApp);
+    return cachedAuth;
+  } catch {
+    return null;
+  }
+}
 
 const provider = new GoogleAuthProvider();
 provider.addScope('https://www.googleapis.com/auth/drive.readonly');
@@ -27,6 +61,12 @@ export function initDriveAuth(
   onAuthSuccess?: (user: User, token: string) => void,
   onAuthFailure?: () => void
 ) {
+  const auth = getDriveAuthInstance();
+  if (!auth) {
+    cachedAccessToken = null;
+    onAuthFailure?.();
+    return () => {};
+  }
   return onAuthStateChanged(auth, (user) => {
     if (user && cachedAccessToken) {
       onAuthSuccess?.(user, cachedAccessToken);
@@ -38,6 +78,12 @@ export function initDriveAuth(
 }
 
 export async function googleDriveSignIn(): Promise<{ user: User; accessToken: string }> {
+  const auth = getDriveAuthInstance();
+  if (!auth) {
+    throw new Error(
+      'Google Drive no está configurado. Define VITE_FIREBASE_API_KEY, VITE_FIREBASE_AUTH_DOMAIN, VITE_FIREBASE_PROJECT_ID y VITE_FIREBASE_APP_ID o verifica firebase-applet-config.json.'
+    );
+  }
   try {
     isSigningIn = true;
     const result = await signInWithPopup(auth, provider);
@@ -57,13 +103,16 @@ export function getDriveAccessToken(): string | null {
 }
 
 export async function googleDriveSignOut(): Promise<void> {
-  await auth.signOut();
+  const auth = getDriveAuthInstance();
+  if (auth) {
+    await auth.signOut();
+  }
   cachedAccessToken = null;
 }
 
 export async function listDriveFiles(query = ''): Promise<DriveFileItem[]> {
   if (!cachedAccessToken) throw new Error('Inicia sesión con Google Drive primero.');
-  const qParts = ["trashed = false"];
+  const qParts = ['trashed = false'];
   if (query.trim()) {
     const safeQ = query.trim().replace(/'/g, "\\'");
     qParts.push(`name contains '${safeQ}'`);

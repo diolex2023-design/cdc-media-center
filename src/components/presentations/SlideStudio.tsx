@@ -45,7 +45,7 @@ import {
   type SlideShapeKind,
   type SlideTextElement,
 } from '../../../shared/types';
-import { apiFetch } from '../../services/api';
+import { apiFetch, resolveAssetUrl } from '../../services/api';
 import { SlideCanvasRenderer } from './SlideCanvasRenderer';
 import {
   SANCTUARY_BACKDROPS,
@@ -196,6 +196,10 @@ export const SlideStudio: React.FC<SlideStudioProps> = ({
 
   const persistSlides = useCallback(
     async (nextTitle: string, nextSlides: StudioSlide[]) => {
+      if (saveTimerRef.current) {
+        window.clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
+      }
       setSaveState('saving');
       setSaveError('');
       try {
@@ -459,6 +463,7 @@ export const SlideStudio: React.FC<SlideStudioProps> = ({
     const file = e.target.files?.[0];
     if (!file) return;
     setUploadingImg(true);
+    setSaveError('');
     try {
       const fd = new FormData();
       fd.append('file', file);
@@ -467,6 +472,8 @@ export const SlideStudio: React.FC<SlideStudioProps> = ({
       const uploaded = await apiFetch('/api/media/upload', { method: 'POST', body: fd });
       await loadMediaImages();
       if (uploaded?.url) applyImageChoice(uploaded.url);
+    } catch (err: any) {
+      setSaveError(err?.message || 'Error al subir la imagen.');
     } finally {
       setUploadingImg(false);
       e.target.value = '';
@@ -845,7 +852,7 @@ export const SlideStudio: React.FC<SlideStudioProps> = ({
                     {isImportedImage ? (
                       <div className="aspect-video w-full bg-black flex items-center justify-center">
                         <img
-                          src={sl.slide_image_url}
+                          src={resolveAssetUrl(sl.slide_image_url)}
                           alt={sl.title}
                           referrerPolicy="no-referrer"
                           className="w-full h-full object-contain"
@@ -918,7 +925,7 @@ export const SlideStudio: React.FC<SlideStudioProps> = ({
               <div className={`${canvasMaxWidthClass} space-y-3`}>
                 <div className="rounded-xl overflow-hidden border border-[#1E2942] bg-black aspect-video flex items-center justify-center">
                   <img
-                    src={activeSlide.slide_image_url}
+                    src={resolveAssetUrl(activeSlide.slide_image_url)}
                     alt={activeSlide.title}
                     referrerPolicy="no-referrer"
                     className="w-full h-full object-contain"
@@ -1717,7 +1724,7 @@ export const SlideStudio: React.FC<SlideStudioProps> = ({
                         className="group rounded-lg border border-[#1E2942] bg-[#070B12] overflow-hidden text-left hover:border-cyan-500"
                       >
                         <img
-                          src={img.url}
+                          src={resolveAssetUrl(img.url)}
                           alt={img.title}
                           referrerPolicy="no-referrer"
                           className="w-full aspect-video object-cover"

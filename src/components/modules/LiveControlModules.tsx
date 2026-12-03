@@ -40,7 +40,8 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import { apiFetch, loadOfflineSnapshot, saveOfflineSnapshot } from '../../services/api';
+import { apiFetch, loadOfflineSnapshot, resolveAssetUrl, saveOfflineSnapshot } from '../../services/api';
+import { getSurfaceAbsoluteUrl, getSurfaceHref } from '../../utils/surfaceRoute';
 import { chunkSongSections } from '../../utils/songLyrics';
 import {
   formatObsLines,
@@ -434,7 +435,7 @@ export const DashboardModule: React.FC<{
             </div>
           </button>
           <a
-            href="/projection"
+            href={getSurfaceHref('projection')}
             target="_blank"
             rel="noopener noreferrer"
             className="text-xs font-medium text-cyan-300 hover:text-cyan-200 inline-flex items-center gap-1 shrink-0 whitespace-nowrap"
@@ -475,7 +476,7 @@ export const DashboardModule: React.FC<{
             </div>
           </button>
           <a
-            href="/obs/lyrics"
+            href={getSurfaceHref('obs')}
             target="_blank"
             rel="noopener noreferrer"
             className="text-xs font-medium text-cyan-300 hover:text-cyan-200 inline-flex items-center gap-1 shrink-0 whitespace-nowrap"
@@ -516,7 +517,7 @@ export const DashboardModule: React.FC<{
             </div>
           </button>
           <a
-            href="/stage"
+            href={getSurfaceHref('stage')}
             target="_blank"
             rel="noopener noreferrer"
             className="text-xs font-medium text-cyan-300 hover:text-cyan-200 inline-flex items-center gap-1 shrink-0 whitespace-nowrap"
@@ -551,7 +552,7 @@ export const DashboardModule: React.FC<{
                 {modeLabel}
               </span>
               <a
-                href="/projection"
+                href={getSurfaceHref('projection')}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-1.5 rounded-lg border border-[#1E2942] bg-[#151D2E] px-2.5 py-1.5 text-xs font-medium text-slate-200 hover:border-cyan-500/40 whitespace-nowrap"
@@ -570,7 +571,7 @@ export const DashboardModule: React.FC<{
             proj?.slideRenderMode === 'image_slide' &&
             (proj?.slideImageUrl || proj?.backgroundUrl) ? (
               <img
-                src={proj.slideImageUrl || proj.backgroundUrl}
+                src={resolveAssetUrl(proj.slideImageUrl || proj.backgroundUrl)}
                 alt={proj.title || 'Diapositiva'}
                 referrerPolicy="no-referrer"
                 style={{ filter: `brightness(${(proj?.bgBrightness ?? 100) / 100})` }}
@@ -596,7 +597,7 @@ export const DashboardModule: React.FC<{
                   />
                 ) : proj?.mode !== 'logo' && proj?.mediaType === 'video' && proj?.mediaUrl ? (
                   <PreviewVideoMonitor
-                    src={proj.mediaUrl}
+                    src={resolveAssetUrl(proj.mediaUrl)}
                     playing={proj.videoPlaying !== false}
                     loop={Boolean(proj.videoLoop)}
                     brightness={proj?.bgBrightness ?? 100}
@@ -604,7 +605,7 @@ export const DashboardModule: React.FC<{
                   />
                 ) : (
                   <img
-                    src={proj?.backgroundUrl || BUNDLED_SANCTUARY_BACKDROPS[0].url}
+                    src={resolveAssetUrl(proj?.backgroundUrl || BUNDLED_SANCTUARY_BACKDROPS[0].url)}
                     alt="Monitor de proyección"
                     referrerPolicy="no-referrer"
                     style={{ filter: `brightness(${(proj?.bgBrightness ?? 100) / 100})` }}
@@ -1023,11 +1024,15 @@ export const ProjectionControlModule: React.FC<{
     e.preventDefault();
     if (!newEventForm.name.trim()) return;
     setEventActionError('');
-    const res = await apiFetch('/api/events', { method: 'POST', body: JSON.stringify(newEventForm) });
-    setNewEventForm({ ...newEventForm, name: '' });
-    setShowNewEventForm(false);
-    setShowResourcePicker(true);
-    await loadData(res.id);
+    try {
+      const res = await apiFetch('/api/events', { method: 'POST', body: JSON.stringify(newEventForm) });
+      setNewEventForm({ ...newEventForm, name: '' });
+      setShowNewEventForm(false);
+      setShowResourcePicker(true);
+      await loadData(res.id);
+    } catch (err: any) {
+      setEventActionError(err?.message || 'No se pudo crear el evento.');
+    }
   };
 
   const handleDeleteCurrentEvent = async (ev: { id: string; name: string }) => {
@@ -1055,26 +1060,36 @@ export const ProjectionControlModule: React.FC<{
     payload: Record<string, unknown> = {}
   ) => {
     if (!currentEvent) return;
+    setEventActionError('');
     const nextItems = [
       ...(currentEvent.items || []),
       { item_type: itemType, reference_id: referenceId, title, subtitle, payload, duration_sec: 240 },
     ];
-    await apiFetch(`/api/events/${currentEvent.id}`, {
-      method: 'PUT',
-      body: JSON.stringify({ ...currentEvent, items: nextItems }),
-    });
-    await loadData(currentEvent.id);
+    try {
+      await apiFetch(`/api/events/${currentEvent.id}`, {
+        method: 'PUT',
+        body: JSON.stringify({ ...currentEvent, items: nextItems }),
+      });
+      await loadData(currentEvent.id);
+    } catch (err: any) {
+      setEventActionError(err?.message || 'No se pudo agregar el recurso a la escaleta.');
+    }
   };
 
   const removeItemFromEvent = async (itemId: string) => {
     if (!currentEvent) return;
+    setEventActionError('');
     const nextItems = (currentEvent.items || []).filter((it: any) => it.id !== itemId);
-    await apiFetch(`/api/events/${currentEvent.id}`, {
-      method: 'PUT',
-      body: JSON.stringify({ ...currentEvent, items: nextItems }),
-    });
-    if (selectedItem?.id === itemId) setSelectedItem(nextItems[0] || null);
-    await loadData(currentEvent.id);
+    try {
+      await apiFetch(`/api/events/${currentEvent.id}`, {
+        method: 'PUT',
+        body: JSON.stringify({ ...currentEvent, items: nextItems }),
+      });
+      if (selectedItem?.id === itemId) setSelectedItem(nextItems[0] || null);
+      await loadData(currentEvent.id);
+    } catch (err: any) {
+      setEventActionError(err?.message || 'No se pudo quitar el recurso de la escaleta.');
+    }
   };
 
   const moveItemInEvent = async (idx: number, direction: -1 | 1) => {
@@ -2150,7 +2165,7 @@ export const ProjectionControlModule: React.FC<{
                       <div className="relative aspect-video bg-black flex flex-col items-center justify-center p-2.5 text-center overflow-hidden">
                         {sl.kind === 'slide' && sl.slide?.render_mode === 'image_slide' && sl.slide?.slide_image_url ? (
                           <img
-                            src={sl.slide.slide_image_url}
+                            src={resolveAssetUrl(sl.slide.slide_image_url)}
                             alt={sl.label}
                             referrerPolicy="no-referrer"
                             className="absolute inset-0 w-full h-full object-contain bg-black"
@@ -2165,7 +2180,7 @@ export const ProjectionControlModule: React.FC<{
                         ) : (
                           <>
                             <img
-                              src={bgThumb}
+                              src={resolveAssetUrl(bgThumb)}
                               alt={sl.label}
                               referrerPolicy="no-referrer"
                               className={`absolute inset-0 w-full h-full object-cover ${
@@ -2510,7 +2525,7 @@ export const ProjectionControlModule: React.FC<{
             <div className="flex items-center justify-between text-xs">
               <span className="font-semibold text-white">Salida en Vivo (Congregación)</span>
               <a
-                href="/projection"
+                href={getSurfaceHref('projection')}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-1 text-cyan-300 hover:underline"
@@ -2532,7 +2547,7 @@ export const ProjectionControlModule: React.FC<{
               proj?.slideRenderMode === 'image_slide' &&
               (proj?.slideImageUrl || proj?.backgroundUrl) ? (
                 <img
-                  src={proj.slideImageUrl || proj.backgroundUrl}
+                  src={resolveAssetUrl(proj.slideImageUrl || proj.backgroundUrl)}
                   alt={proj.title || 'Diapositiva'}
                   referrerPolicy="no-referrer"
                   style={{ filter: `brightness(${(proj?.bgBrightness ?? 100) / 100})` }}
@@ -2558,7 +2573,7 @@ export const ProjectionControlModule: React.FC<{
                     />
                   ) : proj?.mode !== 'logo' && proj?.mediaType === 'video' && proj?.mediaUrl ? (
                     <PreviewVideoMonitor
-                      src={proj.mediaUrl}
+                      src={resolveAssetUrl(proj.mediaUrl)}
                       playing={proj.videoPlaying !== false}
                       loop={Boolean(proj.videoLoop)}
                       brightness={proj?.bgBrightness ?? 100}
@@ -2566,7 +2581,7 @@ export const ProjectionControlModule: React.FC<{
                     />
                   ) : proj?.backgroundUrl ? (
                     <img
-                      src={proj.backgroundUrl}
+                      src={resolveAssetUrl(proj.backgroundUrl)}
                       alt="Salida actual"
                       referrerPolicy="no-referrer"
                       style={{ filter: `brightness(${(proj?.bgBrightness ?? 100) / 100})` }}
@@ -3150,7 +3165,7 @@ export const ProjectionControlModule: React.FC<{
                           title={img.title}
                         >
                           <img
-                            src={img.url}
+                            src={resolveAssetUrl(img.url)}
                             alt={img.title}
                             referrerPolicy="no-referrer"
                             className="w-full h-full object-cover"
@@ -3604,6 +3619,7 @@ export const ObsStudioModule: React.FC<{
   const [newTemplateName, setNewTemplateName] = useState('');
   const [showAdvancedStyle, setShowAdvancedStyle] = useState(false);
   const [previewSample, setPreviewSample] = useState<'live' | 'song' | 'bible'>('live');
+  const [templateMsg, setTemplateMsg] = useState<{ text: string; isError: boolean } | null>(null);
 
   const obs = liveState?.obs;
   const proj = liveState?.projection;
@@ -3618,7 +3634,7 @@ export const ObsStudioModule: React.FC<{
 
   if (!obs) return null;
 
-  const obsUrl = `${window.location.origin}/obs/lyrics`;
+  const obsUrl = getSurfaceAbsoluteUrl('obs');
   const lineMode = obs.style.lineMode || '2-lines';
   const fontWeightVal = obs.style.fontWeight || 'bold';
   const fontStyleVal = obs.style.fontStyle || 'normal';
@@ -3630,12 +3646,18 @@ export const ObsStudioModule: React.FC<{
 
   const saveTemplate = async () => {
     if (!newTemplateName.trim()) return;
-    await apiFetch('/api/obs/templates', {
-      method: 'POST',
-      body: JSON.stringify({ name: newTemplateName.trim(), style: obs.style }),
-    });
-    setNewTemplateName('');
-    loadTemplates();
+    setTemplateMsg(null);
+    try {
+      await apiFetch('/api/obs/templates', {
+        method: 'POST',
+        body: JSON.stringify({ name: newTemplateName.trim(), style: obs.style }),
+      });
+      setNewTemplateName('');
+      setTemplateMsg({ text: 'Plantilla OBS guardada.', isError: false });
+      loadTemplates();
+    } catch (err: any) {
+      setTemplateMsg({ text: err?.message || 'No se pudo guardar la plantilla.', isError: true });
+    }
   };
 
   const previewTarget =
@@ -3689,7 +3711,7 @@ export const ObsStudioModule: React.FC<{
             {copied ? 'Copiado' : 'Copiar URL'}
           </button>
           <a
-            href="/obs/lyrics"
+            href={getSurfaceHref('obs')}
             target="_blank"
             rel="noopener noreferrer"
             className="inline-flex items-center gap-1.5 rounded-lg bg-cyan-500 px-3.5 py-2 text-xs font-semibold text-slate-950 hover:bg-cyan-400 whitespace-nowrap"
@@ -4065,21 +4087,28 @@ export const ObsStudioModule: React.FC<{
                   </label>
                 </div>
 
-                <div className="border-t border-[#1E2942] pt-3 flex gap-2">
-                  <input
-                    type="text"
-                    value={newTemplateName}
-                    onChange={(e) => setNewTemplateName(e.target.value)}
-                    placeholder="Nombre nueva plantilla..."
-                    className="flex-1 rounded-lg border border-[#1E2942] bg-[#070B12] px-3 py-2 text-xs text-white"
-                  />
-                  <button
-                    type="button"
-                    onClick={saveTemplate}
-                    className="px-3.5 py-2 rounded-lg bg-cyan-500 text-slate-950 text-xs font-semibold hover:bg-cyan-400"
-                  >
-                    Guardar
-                  </button>
+                <div className="border-t border-[#1E2942] pt-3 space-y-2">
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={newTemplateName}
+                      onChange={(e) => setNewTemplateName(e.target.value)}
+                      placeholder="Nombre nueva plantilla..."
+                      className="flex-1 rounded-lg border border-[#1E2942] bg-[#070B12] px-3 py-2 text-xs text-white"
+                    />
+                    <button
+                      type="button"
+                      onClick={saveTemplate}
+                      className="px-3.5 py-2 rounded-lg bg-cyan-500 text-slate-950 text-xs font-semibold hover:bg-cyan-400"
+                    >
+                      Guardar
+                    </button>
+                  </div>
+                  {templateMsg && (
+                    <p className={`text-xs ${templateMsg.isError ? 'text-red-300' : 'text-emerald-300'}`}>
+                      {templateMsg.text}
+                    </p>
+                  )}
                 </div>
               </div>
             )}
@@ -4191,7 +4220,7 @@ export const StageControlModule: React.FC<{
             ))}
           </div>
           <a
-            href="/stage"
+            href={getSurfaceHref('stage')}
             target="_blank"
             rel="noopener noreferrer"
             className="inline-flex items-center gap-1.5 rounded-lg bg-cyan-500 px-3.5 py-2 text-xs font-semibold text-slate-950 hover:bg-cyan-400 whitespace-nowrap"

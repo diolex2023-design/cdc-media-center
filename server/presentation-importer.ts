@@ -122,11 +122,12 @@ async function readZipImageDataUri(zip: JSZip, zipPath: string): Promise<string 
   const f = zip.file(zipPath);
   if (!f) return null;
   const ext = path.extname(zipPath).toLowerCase();
-  if (!['.png', '.jpg', '.jpeg', '.webp', '.gif', '.svg', '.bmp'].includes(ext)) {
+  if (!['.png', '.jpg', '.jpeg', '.webp', '.gif', '.bmp'].includes(ext)) {
     return null;
   }
   try {
     const buf = await f.async('nodebuffer');
+    if (buf.length > 25 * 1024 * 1024) return null;
     const mime = guessMimeFromName(zipPath);
     return `data:${mime};base64,${buf.toString('base64')}`;
   } catch {
@@ -232,10 +233,13 @@ async function parseThemeColors(zip: JSZip): Promise<ThemeColors> {
     for (const key of Object.keys(defaults)) {
       const slot = clrScheme[`a:${key}`];
       if (!slot) continue;
-      if (slot['a:srgbClr']?.['@_val']) {
-        defaults[key] = `#${String(slot['a:srgbClr']['@_val']).slice(0, 6)}`;
-      } else if (slot['a:sysClr']?.['@_lastClr']) {
-        defaults[key] = `#${String(slot['a:sysClr']['@_lastClr']).slice(0, 6)}`;
+      const rawHex = slot['a:srgbClr']?.['@_val'] || slot['a:sysClr']?.['@_lastClr'];
+      if (rawHex) {
+        const cleanHex = String(rawHex)
+          .replace(/[^0-9A-Fa-f]/g, '')
+          .slice(0, 6)
+          .padEnd(6, '0');
+        defaults[key] = `#${cleanHex}`;
       }
     }
   } catch {
@@ -540,12 +544,14 @@ export async function importPptxSlides(buffer: Buffer, originalName: string): Pr
     throw new Error('No se encontraron diapositivas dentro del archivo PPTX.');
   }
 
+  const MAX_PPTX_SLIDES = 150;
+  const cappedSlidePaths = slidePaths.slice(0, MAX_PPTX_SLIDES);
   const baseTitle = originalName.replace(/\.[^.]+$/, '') || 'Presentación PowerPoint';
   const slides: ImportedSlideResult[] = [];
   const gradCounter = { n: 0 };
 
-  for (let sIdx = 0; sIdx < slidePaths.length; sIdx++) {
-    const slidePath = slidePaths[sIdx];
+  for (let sIdx = 0; sIdx < cappedSlidePaths.length; sIdx++) {
+    const slidePath = cappedSlidePaths[sIdx];
     const slideXml = await zip.file(slidePath)!.async('text');
     const slideObj = objParser.parse(slideXml);
     const slideOrdered = orderedParser.parse(slideXml);

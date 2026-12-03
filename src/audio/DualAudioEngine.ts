@@ -1,4 +1,5 @@
 import type { AudioDeckState, AudioTrackItem } from '../../shared/types';
+import { resolveAssetUrl } from '../services/api';
 
 export interface AudioOutputDeviceInfo {
   deviceId: string;
@@ -175,10 +176,17 @@ class SingleDeckController {
     if (state.status === 'playing' && track) {
       if (track.url) {
         this.stopSynth();
-        if (this.currentTrackId !== track.id || this.audioEl.src !== new URL(track.url, window.location.origin).href) {
+        const assetUrl = resolveAssetUrl(track.url);
+        let resolvedHref = assetUrl;
+        try {
+          resolvedHref = new URL(assetUrl, window.location.origin).href;
+        } catch {
+          resolvedHref = assetUrl;
+        }
+        if (this.currentTrackId !== track.id || this.audioEl.src !== resolvedHref) {
           this.currentTrackId = track.id;
           this.synthOffsetSec = 0;
-          this.audioEl.src = track.url;
+          this.audioEl.src = assetUrl;
           if (!this.mediaSource) {
             try {
               this.mediaSource = this.ctx.createMediaElementSource(this.audioEl);
@@ -260,6 +268,14 @@ class SingleDeckController {
   dispose() {
     this.stopSynth();
     this.audioEl.pause();
+    this.audioEl.removeAttribute('src');
+    if (this.ctx) {
+      this.ctx.close().catch(() => {});
+      this.ctx = null;
+      this.gainNode = null;
+      this.analyser = null;
+      this.mediaSource = null;
+    }
   }
 }
 

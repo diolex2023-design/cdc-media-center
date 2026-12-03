@@ -14,7 +14,7 @@ import {
   requirePermission,
   userHasPermission,
 } from './auth';
-import { decryptSecret, encryptSecret, hashPassword } from './crypto';
+import { encryptSecret, hashPassword } from './crypto';
 import { UPLOADS_DIR, db, enqueueSync, getSchemaCompatibilityReport, nowIso, uuid, writeAuditLog } from './db';
 import {
   broadcastFullState,
@@ -56,11 +56,115 @@ import {
   parseWithSchema,
 } from './schema';
 
-const ALLOWED_UPLOAD_MIME_PREFIXES = ['image/', 'audio/', 'video/'];
+const MAX_UPLOAD_BYTES = 150 * 1024 * 1024;
 
-function sanitizeExt(filename: string): string {
-  const ext = path.extname(filename).toLowerCase().replace(/[^a-z0-9.]/g, '');
-  return ext || '.bin';
+const ALLOWED_IMAGE_MIMES = new Set([
+  'image/jpeg',
+  'image/jpg',
+  'image/png',
+  'image/webp',
+  'image/gif',
+  'image/bmp',
+  'image/avif',
+]);
+
+const ALLOWED_AUDIO_MIMES = new Set([
+  'audio/mpeg',
+  'audio/mp3',
+  'audio/wav',
+  'audio/x-wav',
+  'audio/wave',
+  'audio/aac',
+  'audio/mp4',
+  'audio/x-m4a',
+  'audio/ogg',
+  'audio/flac',
+  'audio/webm',
+]);
+
+const ALLOWED_VIDEO_MIMES = new Set([
+  'video/mp4',
+  'video/webm',
+  'video/quicktime',
+  'video/ogg',
+  'video/x-matroska',
+  'video/x-m4v',
+]);
+
+const SAFE_EXT_BY_TYPE: Record<'image' | 'audio' | 'video', Set<string>> = {
+  image: new Set(['.jpg', '.jpeg', '.png', '.webp', '.gif', '.bmp', '.avif']),
+  audio: new Set(['.mp3', '.wav', '.aac', '.m4a', '.ogg', '.flac', '.webm']),
+  video: new Set(['.mp4', '.m4v', '.webm', '.mov', '.ogv', '.mkv']),
+};
+
+const DEFAULT_EXT_BY_TYPE: Record<'image' | 'audio' | 'video', string> = {
+  image: '.png',
+  audio: '.mp3',
+  video: '.mp4',
+};
+
+function normalizeMime(rawMime?: string): string {
+  return String(rawMime || '')
+    .split(';')[0]
+    .trim()
+    .toLowerCase();
+}
+
+function resolveMediaTypeAndPerm(
+  mime: string
+): { mediaType: 'image' | 'video' | 'audio'; permModule: 'images' | 'videos' | 'audio' } | null {
+  if (ALLOWED_IMAGE_MIMES.has(mime)) return { mediaType: 'image', permModule: 'images' };
+  if (ALLOWED_VIDEO_MIMES.has(mime)) return { mediaType: 'video', permModule: 'videos' };
+  if (ALLOWED_AUDIO_MIMES.has(mime)) return { mediaType: 'audio', permModule: 'audio' };
+  return null;
+}
+
+function resolveSafeUploadExt(filename: string, mediaType: 'image' | 'audio' | 'video'): string {
+  const ext = path.extname(filename || '').toLowerCase().replace(/[^a-z0-9.]/g, '');
+  if (ext && SAFE_EXT_BY_TYPE[mediaType].has(ext)) {
+    return ext;
+  }
+  return DEFAULT_EXT_BY_TYPE[mediaType];
+}
+
+function isSafeAssetUrl(rawUrl: string): boolean {
+  const trimmed = String(rawUrl || '').trim();
+  if (!trimmed) return true;
+  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) return true;
+  try {
+    const u = new URL(trimmed);
+    return u.protocol === 'https:' || u.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+function sanitizeAssetUrl(rawUrl: unknown, fallback = ''): string {
+  const str = String(rawUrl || '').trim();
+  if (!str) return fallback;
+  return isSafeAssetUrl(str) ? str : fallback;
+}
+
+function sanitizeCanvasJsonUrls(raw: unknown): string {
+  if (!raw) return '';
+  try {
+    const obj = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    if (!obj || typeof obj !== 'object') return '';
+    if (obj.background && typeof obj.background === 'object' && obj.background.imageUrl) {
+      obj.background.imageUrl = sanitizeAssetUrl(obj.background.imageUrl, '');
+    }
+    if (Array.isArray(obj.elements)) {
+      obj.elements = obj.elements.map((el: any) => {
+        if (el && el.type === 'image' && el.src) {
+          return { ...el, src: sanitizeAssetUrl(el.src, '') };
+        }
+        return el;
+      });
+    }
+    return JSON.stringify(obj);
+  } catch {
+    return typeof raw === 'string' ? raw : '';
+  }
 }
 
 function isSafeExternalUrl(rawUrl: string): boolean {
@@ -72,10 +176,13 @@ function isSafeExternalUrl(rawUrl: string): boolean {
       host === 'localhost' ||
       host === '127.0.0.1' ||
       host === '::1' ||
+      host === '0.0.0.0' ||
       host.startsWith('169.254.') ||
       host.startsWith('10.') ||
       host.startsWith('192.168.') ||
-      /^172\.(1[6-9]|2\d|3[01])\./.test(host)
+      /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
+      host.endsWith('.local') ||
+      host.endsWith('.internal')
     ) {
       return false;
     }
@@ -251,6 +358,9 @@ export async function registerApiRoutes(app: FastifyInstance) {
     const parsed = parseWithSchema(SongCreateSchema, req.body || {});
     if (!parsed.success) return reply.code(400).send({ error: parsed.error });
     const body = parsed.data;
+    if (!isSafeAssetUrl(body.background_url)) {
+      return reply.code(400).send({ error: 'La URL de fondo de la canción no es válida.' });
+    }
     const ts = nowIso();
     const songId = uuid();
     const tx = db.transaction(() => {
@@ -264,7 +374,7 @@ export async function registerApiRoutes(app: FastifyInstance) {
         body.musical_key,
         body.bpm,
         body.category,
-        body.background_url || '/src/assets/images/worship_golden_rays_1795892933164.jpg',
+        sanitizeAssetUrl(body.background_url, '/src/assets/images/worship_golden_rays_1795892933164.jpg'),
         ts,
         ts
       );
@@ -288,6 +398,9 @@ export async function registerApiRoutes(app: FastifyInstance) {
     const parsed = parseWithSchema(SongUpdateSchema, req.body || {});
     if (!parsed.success) return reply.code(400).send({ error: parsed.error });
     const body = parsed.data;
+    if (!isSafeAssetUrl(body.background_url)) {
+      return reply.code(400).send({ error: 'La URL de fondo de la canción no es válida.' });
+    }
     const existing = db.prepare(`SELECT version FROM Songs WHERE id = ? AND deleted_at IS NULL`).get(id) as any;
     if (!existing) return reply.code(404).send({ error: 'Canción no encontrada.' });
     const ts = nowIso();
@@ -295,7 +408,17 @@ export async function registerApiRoutes(app: FastifyInstance) {
     const tx = db.transaction(() => {
       db.prepare(
         `UPDATE Songs SET title = ?, author = ?, musical_key = ?, bpm = ?, category = ?, background_url = ?, version = ?, updated_at = ? WHERE id = ?`
-      ).run(body.title, body.author, body.musical_key, body.bpm, body.category, body.background_url, nextVer, ts, id);
+      ).run(
+        body.title,
+        body.author,
+        body.musical_key,
+        body.bpm,
+        body.category,
+        sanitizeAssetUrl(body.background_url, ''),
+        nextVer,
+        ts,
+        id
+      );
       if (Array.isArray((req.body as any)?.sections)) {
         db.prepare(`UPDATE SongSections SET deleted_at = ?, updated_at = ? WHERE song_id = ? AND deleted_at IS NULL`).run(ts, ts, id);
         body.sections.forEach((sec, idx) => {
@@ -316,9 +439,17 @@ export async function registerApiRoutes(app: FastifyInstance) {
     const user = requirePermission(req, reply, 'songs', 'delete');
     if (!user) return;
     const { id } = req.params as { id: string };
+    const existing = db.prepare(`SELECT id, version FROM Songs WHERE id = ? AND deleted_at IS NULL`).get(id) as
+      | { id: string; version: number }
+      | undefined;
+    if (!existing) return reply.code(404).send({ error: 'Canción no encontrada.' });
     const ts = nowIso();
-    db.prepare(`UPDATE Songs SET deleted_at = ?, updated_at = ? WHERE id = ?`).run(ts, ts, id);
-    enqueueSync('Songs', id, 'delete', { id }, 1);
+    const tx = db.transaction(() => {
+      db.prepare(`UPDATE Songs SET deleted_at = ?, updated_at = ? WHERE id = ?`).run(ts, ts, id);
+      db.prepare(`UPDATE SongSections SET deleted_at = ?, updated_at = ? WHERE song_id = ? AND deleted_at IS NULL`).run(ts, ts, id);
+    });
+    tx();
+    enqueueSync('Songs', id, 'delete', { id }, existing.version || 1);
     writeAuditLog(user.id, user.email, 'DELETE_SONG', 'Songs', id, {}, req.ip);
     return { ok: true };
   });
@@ -584,6 +715,11 @@ export async function registerApiRoutes(app: FastifyInstance) {
     const parsed = parseWithSchema(PresentationCreateSchema, req.body || {});
     if (!parsed.success) return reply.code(400).send({ error: parsed.error });
     const body = parsed.data;
+    for (const sl of body.slides) {
+      if (!isSafeAssetUrl(sl.background_url || '') || !isSafeAssetUrl(sl.slide_image_url || '')) {
+        return reply.code(400).send({ error: 'Una o más diapositivas contienen una URL no permitida.' });
+      }
+    }
     const id = uuid();
     const ts = nowIso();
     const tx = db.transaction(() => {
@@ -600,11 +736,11 @@ export async function registerApiRoutes(app: FastifyInstance) {
           sl.title,
           sl.body,
           sl.notes,
-          sl.background_url || '/src/assets/images/sanctuary_deep_cyan_1795892933091.jpg',
+          sanitizeAssetUrl(sl.background_url, '/src/assets/images/sanctuary_deep_cyan_1795892933091.jpg'),
           sl.layout_type,
           sl.render_mode || 'text',
-          sl.slide_image_url || '',
-          normalizeCanvasJson(sl.canvas_json),
+          sanitizeAssetUrl(sl.slide_image_url, ''),
+          sanitizeCanvasJsonUrls(sl.canvas_json),
           idx,
           ts,
           ts
@@ -627,6 +763,9 @@ export async function registerApiRoutes(app: FastifyInstance) {
     }
 
     const buffer = await data.toBuffer();
+    if (data.file.truncated) {
+      return reply.code(413).send({ error: 'El archivo excede el tamaño máximo permitido de 150 MB.' });
+    }
     if (!buffer || buffer.length === 0) {
       return reply.code(400).send({ error: 'El archivo seleccionado está vacío.' });
     }
@@ -746,14 +885,26 @@ export async function registerApiRoutes(app: FastifyInstance) {
     const user = requirePermission(req, reply, 'presentations', 'edit');
     if (!user) return;
     const { id } = req.params as { id: string };
+    const existing = db
+      .prepare(`SELECT version FROM Presentations WHERE id = ? AND deleted_at IS NULL`)
+      .get(id) as { version: number } | undefined;
+    if (!existing) {
+      return reply.code(404).send({ error: 'Presentación no encontrada.' });
+    }
     const parsed = parseWithSchema(PresentationUpdateSchema, req.body || {});
     if (!parsed.success) return reply.code(400).send({ error: parsed.error });
     const body = parsed.data;
+    for (const sl of body.slides) {
+      if (!isSafeAssetUrl(sl.background_url || '') || !isSafeAssetUrl(sl.slide_image_url || '')) {
+        return reply.code(400).send({ error: 'Una o más diapositivas contienen una URL no permitida.' });
+      }
+    }
     const ts = nowIso();
+    const nextVer = (existing.version || 1) + 1;
     const tx = db.transaction(() => {
       db.prepare(
-        `UPDATE Presentations SET title = ?, description = ?, aspect_ratio = ?, version = version + 1, updated_at = ? WHERE id = ?`
-      ).run(body.title, body.description, body.aspect_ratio, ts, id);
+        `UPDATE Presentations SET title = ?, description = ?, aspect_ratio = ?, version = ?, updated_at = ? WHERE id = ?`
+      ).run(body.title, body.description, body.aspect_ratio, nextVer, ts, id);
       if (Array.isArray((req.body as any)?.slides)) {
         db.prepare(`UPDATE Slides SET deleted_at = ?, updated_at = ? WHERE presentation_id = ? AND deleted_at IS NULL`).run(ts, ts, id);
         body.slides.forEach((sl, idx) => {
@@ -766,11 +917,11 @@ export async function registerApiRoutes(app: FastifyInstance) {
             sl.title,
             sl.body,
             sl.notes,
-            sl.background_url || '',
+            sanitizeAssetUrl(sl.background_url, ''),
             sl.layout_type || 'center',
             sl.render_mode || 'text',
-            sl.slide_image_url || '',
-            normalizeCanvasJson(sl.canvas_json),
+            sanitizeAssetUrl(sl.slide_image_url, ''),
+            sanitizeCanvasJsonUrls(sl.canvas_json),
             idx,
             ts,
             ts
@@ -779,65 +930,150 @@ export async function registerApiRoutes(app: FastifyInstance) {
       }
     });
     tx();
-    enqueueSync('Presentations', id, 'update', body, 2);
-    return { ok: true };
+    enqueueSync('Presentations', id, 'update', body, nextVer);
+    writeAuditLog(user.id, user.email, 'UPDATE_PRESENTATION', 'Presentations', id, { title: body.title }, req.ip);
+    return { ok: true, version: nextVer };
   });
 
   app.delete('/api/presentations/:id', async (req: AuthenticatedRequest, reply) => {
     const user = requirePermission(req, reply, 'presentations', 'delete');
     if (!user) return;
     const { id } = req.params as { id: string };
+    const existing = db
+      .prepare(`SELECT id, version FROM Presentations WHERE id = ? AND deleted_at IS NULL`)
+      .get(id) as { id: string; version: number } | undefined;
+    if (!existing) {
+      return reply.code(404).send({ error: 'Presentación no encontrada.' });
+    }
     const ts = nowIso();
-    db.prepare(`UPDATE Presentations SET deleted_at = ?, updated_at = ? WHERE id = ?`).run(ts, ts, id);
-    enqueueSync('Presentations', id, 'delete', { id }, 1);
+    const tx = db.transaction(() => {
+      db.prepare(`UPDATE Presentations SET deleted_at = ?, updated_at = ? WHERE id = ?`).run(ts, ts, id);
+      db.prepare(`UPDATE Slides SET deleted_at = ?, updated_at = ? WHERE presentation_id = ? AND deleted_at IS NULL`).run(ts, ts, id);
+    });
+    tx();
+    enqueueSync('Presentations', id, 'delete', { id }, existing.version || 1);
+    writeAuditLog(user.id, user.email, 'DELETE_PRESENTATION', 'Presentations', id, {}, req.ip);
     return { ok: true };
   });
 
   // ---------------- MEDIA (IMAGES, VIDEOS, AUDIO, YOUTUBE) ----------------
   app.get('/api/media', async (req: AuthenticatedRequest, reply) => {
-    const user = requirePermission(req, reply, 'images', 'view');
+    const user = requireAuth(req, reply);
     if (!user) return;
-    const mediaType = (req.query as any)?.type;
+    const mediaType = String((req.query as any)?.type || '').trim();
     if (mediaType) {
+      const permMap: Record<string, 'images' | 'videos' | 'audio' | 'youtube'> = {
+        image: 'images',
+        video: 'videos',
+        audio: 'audio',
+        youtube: 'youtube',
+      };
+      const mod = permMap[mediaType];
+      if (!mod) {
+        return reply.code(400).send({ error: 'Tipo de recurso multimedia inválido.' });
+      }
+      if (!userHasPermission(user, mod, 'view')) {
+        return reply.code(403).send({ error: 'Sin privilegios para ver esta categoría multimedia.' });
+      }
       return db
         .prepare(`SELECT * FROM MediaAssets WHERE media_type = ? AND deleted_at IS NULL ORDER BY created_at DESC`)
         .all(mediaType);
     }
-    return db.prepare(`SELECT * FROM MediaAssets WHERE deleted_at IS NULL ORDER BY created_at DESC`).all();
+
+    const allowedTypes: string[] = [];
+    if (userHasPermission(user, 'images', 'view')) allowedTypes.push('image');
+    if (userHasPermission(user, 'videos', 'view')) allowedTypes.push('video');
+    if (userHasPermission(user, 'audio', 'view')) allowedTypes.push('audio');
+    if (userHasPermission(user, 'youtube', 'view')) allowedTypes.push('youtube');
+    if (allowedTypes.length === 0) {
+      return reply.code(403).send({ error: 'Sin privilegios para ver recursos multimedia.' });
+    }
+    const placeholders = allowedTypes.map(() => '?').join(', ');
+    return db
+      .prepare(`SELECT * FROM MediaAssets WHERE deleted_at IS NULL AND media_type IN (${placeholders}) ORDER BY created_at DESC`)
+      .all(...allowedTypes);
   });
 
   app.post('/api/media/upload', async (req: AuthenticatedRequest, reply) => {
-    const user = requirePermission(req, reply, 'images', 'create');
+    const user = requireAuth(req, reply);
     if (!user) return;
 
     const data = await req.file();
     if (!data) return reply.code(400).send({ error: 'Archivo requerido.' });
 
-    const mime = data.mimetype || '';
-    if (!ALLOWED_UPLOAD_MIME_PREFIXES.some((p) => mime.startsWith(p))) {
-      return reply.code(400).send({ error: 'Tipo de archivo no permitido (solo imagen, audio o video).' });
+    const mime = normalizeMime(data.mimetype);
+    const resolved = resolveMediaTypeAndPerm(mime);
+    if (!resolved) {
+      data.file.resume();
+      return reply.code(400).send({
+        error: 'Tipo de archivo no permitido. Usa imágenes (JPG, PNG, WebP, GIF), audio (MP3, WAV, AAC, M4A, OGG) o video (MP4, WebM, MOV).',
+      });
     }
 
-    const mediaType = mime.startsWith('image/') ? 'image' : mime.startsWith('video/') ? 'video' : 'audio';
-    const ext = sanitizeExt(data.filename);
+    if (!userHasPermission(user, resolved.permModule, 'create')) {
+      data.file.resume();
+      return reply.code(403).send({ error: 'Sin privilegios para subir archivos en esta categoría.' });
+    }
+
+    const { mediaType } = resolved;
+    const ext = resolveSafeUploadExt(data.filename, mediaType);
     const storedName = `${uuid()}${ext}`;
     const destPath = path.resolve(UPLOADS_DIR, storedName);
     if (!destPath.startsWith(UPLOADS_DIR + path.sep)) {
+      data.file.resume();
       return reply.code(400).send({ error: 'Ruta de archivo inválida.' });
     }
 
-    await pipeline(data.file, fs.createWriteStream(destPath));
+    try {
+      await pipeline(data.file, fs.createWriteStream(destPath));
+    } catch {
+      try {
+        if (fs.existsSync(destPath)) fs.unlinkSync(destPath);
+      } catch {
+        // ignore cleanup error
+      }
+      return reply.code(500).send({ error: 'No se pudo guardar el archivo subido.' });
+    }
+
+    if (data.file.truncated) {
+      try {
+        if (fs.existsSync(destPath)) fs.unlinkSync(destPath);
+      } catch {
+        // ignore cleanup error
+      }
+      return reply.code(413).send({ error: 'El archivo excede el límite máximo permitido de 150 MB.' });
+    }
+
     const stat = fs.statSync(destPath);
+    if (stat.size === 0) {
+      try {
+        fs.unlinkSync(destPath);
+      } catch {
+        // ignore
+      }
+      return reply.code(400).send({ error: 'El archivo subido está vacío.' });
+    }
+
     const id = uuid();
     const ts = nowIso();
-    const title = (data.fields?.title as any)?.value || data.filename.replace(/\.[^.]+$/, '');
-    const category = (data.fields?.category as any)?.value || 'general';
+    const rawTitle = String((data.fields?.title as any)?.value || data.filename.replace(/\.[^.]+$/, '') || 'Archivo').trim();
+    const title = rawTitle.slice(0, 200) || 'Archivo';
+    const category = String((data.fields?.category as any)?.value || 'general').trim().slice(0, 80) || 'general';
     const url = `/uploads/${storedName}`;
 
-    db.prepare(
-      `INSERT INTO MediaAssets (id, title, media_type, source_type, url, mime_type, file_size, category, offline_cached, created_at, updated_at)
-       VALUES (?, ?, ?, 'local', ?, ?, ?, ?, 1, ?, ?)`
-    ).run(id, title, mediaType, url, mime, stat.size, category, ts, ts);
+    try {
+      db.prepare(
+        `INSERT INTO MediaAssets (id, title, media_type, source_type, url, mime_type, file_size, category, offline_cached, created_at, updated_at)
+         VALUES (?, ?, ?, 'local', ?, ?, ?, ?, 1, ?, ?)`
+      ).run(id, title, mediaType, url, mime, stat.size, category, ts, ts);
+    } catch (err) {
+      try {
+        if (fs.existsSync(destPath)) fs.unlinkSync(destPath);
+      } catch {
+        // ignore
+      }
+      throw err;
+    }
 
     enqueueSync('MediaAssets', id, 'create', { id, title, mediaType, url }, 1);
     writeAuditLog(user.id, user.email, 'UPLOAD_MEDIA', 'MediaAssets', id, { title, mime, size: stat.size }, req.ip);
@@ -1069,20 +1305,34 @@ export async function registerApiRoutes(app: FastifyInstance) {
       return reply.code(400).send({ error: parsed.error });
     }
     const body = parsed.data;
-    const mime = body.mimeType;
-    if (!ALLOWED_UPLOAD_MIME_PREFIXES.some((p) => mime.startsWith(p))) {
-      return reply.code(400).send({ error: 'Solo se permite importar archivos de imagen, audio o video.' });
+    const mime = normalizeMime(body.mimeType);
+    const resolved = resolveMediaTypeAndPerm(mime);
+    if (!resolved) {
+      return reply.code(400).send({ error: 'Solo se permite importar archivos válidos de imagen rasterizada, audio o video.' });
     }
 
     const driveUrl = `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(body.fileId)}?alt=media`;
-    const res = await fetch(driveUrl, {
-      headers: { Authorization: `Bearer ${driveToken}` },
-    });
+    let res: Response;
+    try {
+      res = await fetch(driveUrl, {
+        headers: { Authorization: `Bearer ${driveToken}` },
+        redirect: 'error',
+        signal: AbortSignal.timeout(30000),
+      });
+    } catch {
+      return reply.code(502).send({ error: 'Tiempo de espera agotado o error de red conectando con Google Drive.' });
+    }
     if (!res.ok || !res.body) {
       return reply.code(502).send({ error: 'No se pudo descargar el archivo desde Google Drive.' });
     }
 
-    const ext = sanitizeExt(body.name || '.bin');
+    const declaredLen = Number(res.headers.get('content-length') || 0);
+    if (declaredLen > MAX_UPLOAD_BYTES) {
+      return reply.code(413).send({ error: 'El archivo de Google Drive excede el límite máximo de 150 MB.' });
+    }
+
+    const { mediaType } = resolved;
+    const ext = resolveSafeUploadExt(body.name || '', mediaType);
     const storedName = `${uuid()}${ext}`;
     const destPath = path.resolve(UPLOADS_DIR, storedName);
     if (!destPath.startsWith(UPLOADS_DIR + path.sep)) {
@@ -1090,16 +1340,31 @@ export async function registerApiRoutes(app: FastifyInstance) {
     }
 
     const arrayBuf = await res.arrayBuffer();
+    if (arrayBuf.byteLength === 0) {
+      return reply.code(400).send({ error: 'El archivo descargado está vacío.' });
+    }
+    if (arrayBuf.byteLength > MAX_UPLOAD_BYTES) {
+      return reply.code(413).send({ error: 'El archivo de Google Drive excede el límite máximo de 150 MB.' });
+    }
+
     fs.writeFileSync(destPath, Buffer.from(arrayBuf));
 
-    const mediaType = mime.startsWith('image/') ? 'image' : mime.startsWith('video/') ? 'video' : 'audio';
     const id = uuid();
     const ts = nowIso();
     const url = `/uploads/${storedName}`;
-    db.prepare(
-      `INSERT INTO MediaAssets (id, title, media_type, source_type, url, mime_type, file_size, category, drive_file_id, offline_cached, created_at, updated_at)
-       VALUES (?, ?, ?, 'drive', ?, ?, ?, 'drive', ?, 1, ?, ?)`
-    ).run(id, body.name || 'Archivo de Drive', mediaType, url, mime, arrayBuf.byteLength, body.fileId, ts, ts);
+    try {
+      db.prepare(
+        `INSERT INTO MediaAssets (id, title, media_type, source_type, url, mime_type, file_size, category, drive_file_id, offline_cached, created_at, updated_at)
+         VALUES (?, ?, ?, 'drive', ?, ?, ?, 'drive', ?, 1, ?, ?)`
+      ).run(id, body.name || 'Archivo de Drive', mediaType, url, mime, arrayBuf.byteLength, body.fileId, ts, ts);
+    } catch (err) {
+      try {
+        if (fs.existsSync(destPath)) fs.unlinkSync(destPath);
+      } catch {
+        // ignore
+      }
+      throw err;
+    }
 
     enqueueSync('MediaAssets', id, 'create', { id, driveFileId: body.fileId, url }, 1);
     writeAuditLog(user.id, user.email, 'DRIVE_IMPORT_MEDIA', 'MediaAssets', id, { fileId: body.fileId, name: body.name }, req.ip);
@@ -1132,6 +1397,10 @@ export async function registerApiRoutes(app: FastifyInstance) {
     const parsed = parseWithSchema(EventCreateSchema, req.body || {});
     if (!parsed.success) return reply.code(400).send({ error: parsed.error });
     const body = parsed.data;
+    if (body.ministry_id) {
+      const m = db.prepare(`SELECT id FROM Ministries WHERE id = ? AND deleted_at IS NULL`).get(body.ministry_id);
+      if (!m) return reply.code(400).send({ error: 'El ministerio seleccionado no existe.' });
+    }
     const id = uuid();
     const ts = nowIso();
     const tx = db.transaction(() => {
@@ -1177,14 +1446,23 @@ export async function registerApiRoutes(app: FastifyInstance) {
     const user = requirePermission(req, reply, 'events', 'edit');
     if (!user) return;
     const { id } = req.params as { id: string };
+    const existing = db
+      .prepare(`SELECT version FROM Events WHERE id = ? AND deleted_at IS NULL`)
+      .get(id) as { version: number } | undefined;
+    if (!existing) return reply.code(404).send({ error: 'Evento no encontrado.' });
     const parsed = parseWithSchema(EventUpdateSchema, req.body || {});
     if (!parsed.success) return reply.code(400).send({ error: parsed.error });
     const body = parsed.data;
+    if (body.ministry_id) {
+      const m = db.prepare(`SELECT id FROM Ministries WHERE id = ? AND deleted_at IS NULL`).get(body.ministry_id);
+      if (!m) return reply.code(400).send({ error: 'El ministerio seleccionado no existe.' });
+    }
     const ts = nowIso();
+    const nextVer = (existing.version || 1) + 1;
     const tx = db.transaction(() => {
       db.prepare(
-        `UPDATE Events SET name = ?, event_date = ?, event_time = ?, ministry_id = ?, notes = ?, version = version + 1, updated_at = ? WHERE id = ?`
-      ).run(body.name, body.event_date, body.event_time, body.ministry_id || null, body.notes, ts, id);
+        `UPDATE Events SET name = ?, event_date = ?, event_time = ?, ministry_id = ?, notes = ?, version = ?, updated_at = ? WHERE id = ?`
+      ).run(body.name, body.event_date, body.event_time, body.ministry_id || null, body.notes, nextVer, ts, id);
       if (Array.isArray(body.items)) {
         db.prepare(`UPDATE EventItems SET deleted_at = ?, updated_at = ? WHERE event_id = ? AND deleted_at IS NULL`).run(ts, ts, id);
         body.items.forEach((it, idx) => {
@@ -1204,8 +1482,8 @@ export async function registerApiRoutes(app: FastifyInstance) {
       }
     });
     tx();
-    enqueueSync('Events', id, 'update', body, 2);
-    return { ok: true };
+    enqueueSync('Events', id, 'update', body, nextVer);
+    return { ok: true, version: nextVer };
   });
 
   app.patch('/api/events/:id/items/reorder', async (req: AuthenticatedRequest, reply) => {
@@ -1382,9 +1660,13 @@ export async function registerApiRoutes(app: FastifyInstance) {
     const user = requirePermission(req, reply, 'ministries', 'edit');
     if (!user) return;
     const { id } = req.params as { id: string };
+    const ministry = db.prepare(`SELECT id FROM Ministries WHERE id = ? AND deleted_at IS NULL`).get(id);
+    if (!ministry) return reply.code(404).send({ error: 'Ministerio no encontrado.' });
     const parsed = parseWithSchema(MinistryMemberInputSchema, req.body || {});
     if (!parsed.success) return reply.code(400).send({ error: parsed.error });
     const body = parsed.data;
+    const targetUser = db.prepare(`SELECT id FROM Users WHERE id = ? AND deleted_at IS NULL`).get(body.user_id);
+    if (!targetUser) return reply.code(404).send({ error: 'Usuario no encontrado.' });
     const ts = nowIso();
     db.prepare(
       `INSERT INTO MinistryMembers (id, ministry_id, user_id, member_role, created_at, updated_at)
@@ -1424,6 +1706,15 @@ export async function registerApiRoutes(app: FastifyInstance) {
     const existing = db.prepare(`SELECT id FROM Users WHERE email = ?`).get(body.email.toLowerCase().trim());
     if (existing) return reply.code(409).send({ error: 'Este correo ya está registrado.' });
 
+    if (body.roleId) {
+      const roleExists = db.prepare(`SELECT id FROM Roles WHERE id = ? AND deleted_at IS NULL`).get(body.roleId);
+      if (!roleExists) return reply.code(400).send({ error: 'El rol seleccionado no existe.' });
+    }
+    if (body.ministryId) {
+      const minExists = db.prepare(`SELECT id FROM Ministries WHERE id = ? AND deleted_at IS NULL`).get(body.ministryId);
+      if (!minExists) return reply.code(400).send({ error: 'El ministerio seleccionado no existe.' });
+    }
+
     const ts = nowIso();
     const newId = uuid();
     const tx = db.transaction(() => {
@@ -1457,23 +1748,65 @@ export async function registerApiRoutes(app: FastifyInstance) {
     const user = requirePermission(req, reply, 'roles', 'edit');
     if (!user) return;
     const { id } = req.params as { id: string };
+    const targetUser = db
+      .prepare(`SELECT id, is_active FROM Users WHERE id = ? AND deleted_at IS NULL`)
+      .get(id) as { id: string; is_active: number } | undefined;
+    if (!targetUser) return reply.code(404).send({ error: 'Usuario no encontrado.' });
+
     const parsed = parseWithSchema(UserRoleUpdateSchema, req.body || {});
     if (!parsed.success) return reply.code(400).send({ error: parsed.error });
     const body = parsed.data;
+
+    let targetRole: { id: string; slug: string } | undefined;
+    if (body.roleId) {
+      targetRole = db
+        .prepare(`SELECT id, slug FROM Roles WHERE id = ? AND deleted_at IS NULL`)
+        .get(body.roleId) as { id: string; slug: string } | undefined;
+      if (!targetRole) return reply.code(404).send({ error: 'Rol no encontrado.' });
+    }
+
+    if (id === user.id && body.isActive === false) {
+      return reply.code(400).send({ error: 'No puedes desactivar tu propia cuenta mientras tienes la sesión iniciada.' });
+    }
+
+    const currentIsAdmin = Boolean(
+      db
+        .prepare(
+          `SELECT 1 FROM UserRoles ur JOIN Roles r ON r.id = ur.role_id
+           WHERE ur.user_id = ? AND r.slug = 'admin_total' AND ur.deleted_at IS NULL AND r.deleted_at IS NULL`
+        )
+        .get(id)
+    );
+    const removingAdmin =
+      currentIsAdmin &&
+      (body.isActive === false || (targetRole !== undefined && targetRole.slug !== 'admin_total'));
+    if (removingAdmin) {
+      const otherAdmins = db
+        .prepare(
+          `SELECT COUNT(DISTINCT u.id) as c
+           FROM Users u
+           JOIN UserRoles ur ON ur.user_id = u.id
+           JOIN Roles r ON r.id = ur.role_id
+           WHERE u.id != ? AND u.deleted_at IS NULL AND u.is_active = 1
+             AND ur.deleted_at IS NULL AND r.deleted_at IS NULL AND r.slug = 'admin_total'`
+        )
+        .get(id) as { c: number };
+      if ((otherAdmins?.c || 0) === 0) {
+        return reply.code(400).send({ error: 'Debe permanecer al menos un Administrador Total activo en el sistema.' });
+      }
+    }
+
     const ts = nowIso();
     const tx = db.transaction(() => {
       if (typeof body.isActive === 'boolean') {
         db.prepare(`UPDATE Users SET is_active = ?, updated_at = ? WHERE id = ?`).run(body.isActive ? 1 : 0, ts, id);
       }
       if (body.roleId) {
-        db.prepare(`UPDATE UserRoles SET deleted_at = ?, updated_at = ? WHERE user_id = ?`).run(ts, ts, id);
-        db.prepare(`INSERT INTO UserRoles (id, user_id, role_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`).run(
-          uuid(),
-          id,
-          body.roleId,
-          ts,
-          ts
-        );
+        db.prepare(`UPDATE UserRoles SET deleted_at = ?, updated_at = ? WHERE user_id = ? AND deleted_at IS NULL`).run(ts, ts, id);
+        db.prepare(
+          `INSERT INTO UserRoles (id, user_id, role_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT(user_id, role_id) DO UPDATE SET deleted_at = NULL, updated_at = excluded.updated_at`
+        ).run(uuid(), id, body.roleId, ts, ts);
       }
     });
     tx();
@@ -1494,9 +1827,13 @@ export async function registerApiRoutes(app: FastifyInstance) {
     const user = requirePermission(req, reply, 'roles', 'edit');
     if (!user) return;
     const { roleId } = req.params as { roleId: string };
+    const roleExists = db.prepare(`SELECT id FROM Roles WHERE id = ? AND deleted_at IS NULL`).get(roleId);
+    if (!roleExists) return reply.code(404).send({ error: 'Rol no encontrado.' });
     const parsed = parseWithSchema(RolePermissionToggleSchema, req.body || {});
     if (!parsed.success) return reply.code(400).send({ error: parsed.error });
     const body = parsed.data;
+    const permExists = db.prepare(`SELECT id FROM Permissions WHERE id = ? AND deleted_at IS NULL`).get(body.permissionId);
+    if (!permExists) return reply.code(404).send({ error: 'Permiso no encontrado.' });
     const ts = nowIso();
     if (body.enabled) {
       db.prepare(
@@ -1606,15 +1943,20 @@ export async function registerApiRoutes(app: FastifyInstance) {
     const user = requirePermission(req, reply, 'sync', 'operate');
     if (!user) return;
     const ts = nowIso();
-    const cloudUrl = getSettingValue('cloud_sync_url', '');
+    const cloudUrl = getSettingValue('cloud_sync_url', '').trim();
     const pending = db.prepare(`SELECT * FROM SyncQueue WHERE status = 'pending' ORDER BY created_at ASC`).all() as any[];
 
-    if (cloudUrl && isSafeExternalUrl(cloudUrl)) {
+    if (cloudUrl) {
+      if (!isSafeExternalUrl(cloudUrl)) {
+        return reply.code(400).send({ error: 'La URL de sincronización en la nube no es válida o apunta a una red bloqueada.' });
+      }
       try {
         const res = await fetch(cloudUrl, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ church: getSettingValue('church_name', 'Casa de Campeones'), batch: pending }),
+          redirect: 'error',
+          signal: AbortSignal.timeout(15000),
         });
         if (!res.ok) throw new Error(`Error HTTP en nube ${res.status}`);
       } catch (err: any) {
@@ -1671,33 +2013,261 @@ export async function registerApiRoutes(app: FastifyInstance) {
     const body = parsed.data;
     const ts = nowIso();
     let restored = 0;
+
     const tx = db.transaction(() => {
-      if (Array.isArray(body.tables?.Songs)) {
-        for (const s of body.tables.Songs as any[]) {
-          if (!s.id || !s.title) continue;
+      if (Array.isArray(body.tables?.Ministries)) {
+        for (const m of body.tables.Ministries as any[]) {
+          if (!m?.id || !m?.name) continue;
+          const color = /^#[0-9A-Fa-f]{6}$/.test(String(m.color_hex || '')) ? String(m.color_hex) : '#06B6D4';
           db.prepare(
-            `INSERT OR REPLACE INTO Songs (id, title, author, musical_key, bpm, category, background_url, version, created_at, updated_at, deleted_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`
-          ).run(s.id, s.title, s.author || '', s.musical_key || 'C', Number(s.bpm) || 72, s.category || 'Adoración', s.background_url || '', Number(s.version) || 1, s.created_at || ts, ts);
+            `INSERT INTO Ministries (id, name, description, color_hex, version, created_at, updated_at, deleted_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, NULL)
+             ON CONFLICT(id) DO UPDATE SET name = excluded.name, description = excluded.description, color_hex = excluded.color_hex, version = excluded.version, updated_at = excluded.updated_at, deleted_at = NULL`
+          ).run(String(m.id), String(m.name), String(m.description || ''), color, Number(m.version) || 1, String(m.created_at || ts), ts);
           restored++;
         }
       }
-      if (Array.isArray(body.tables?.SongSections)) {
-        for (const sec of body.tables.SongSections as any[]) {
-          if (!sec.id || !sec.song_id) continue;
+
+      if (Array.isArray(body.tables?.Songs)) {
+        for (const s of body.tables.Songs as any[]) {
+          if (!s?.id || !s?.title) continue;
           db.prepare(
-            `INSERT OR REPLACE INTO SongSections (id, song_id, section_type, label, lyrics, chords, sort_order, version, created_at, updated_at, deleted_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`
-          ).run(sec.id, sec.song_id, sec.section_type || 'verso', sec.label || 'Estrofa', sec.lyrics || '', sec.chords || '', Number(sec.sort_order) || 0, Number(sec.version) || 1, sec.created_at || ts, ts);
+            `INSERT INTO Songs (id, title, author, musical_key, bpm, category, background_url, version, created_at, updated_at, deleted_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
+             ON CONFLICT(id) DO UPDATE SET title = excluded.title, author = excluded.author, musical_key = excluded.musical_key, bpm = excluded.bpm, category = excluded.category, background_url = excluded.background_url, version = excluded.version, updated_at = excluded.updated_at, deleted_at = NULL`
+          ).run(
+            String(s.id),
+            String(s.title),
+            String(s.author || ''),
+            String(s.musical_key || 'C'),
+            Number(s.bpm) || 72,
+            String(s.category || 'Adoración'),
+            sanitizeAssetUrl(s.background_url, ''),
+            Number(s.version) || 1,
+            String(s.created_at || ts),
+            ts
+          );
+          restored++;
         }
       }
+
+      if (Array.isArray(body.tables?.SongSections)) {
+        for (const sec of body.tables.SongSections as any[]) {
+          if (!sec?.id || !sec?.song_id) continue;
+          const songExists = db.prepare(`SELECT 1 FROM Songs WHERE id = ?`).get(String(sec.song_id));
+          if (!songExists) continue;
+          db.prepare(
+            `INSERT INTO SongSections (id, song_id, section_type, label, lyrics, chords, sort_order, version, created_at, updated_at, deleted_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
+             ON CONFLICT(id) DO UPDATE SET song_id = excluded.song_id, section_type = excluded.section_type, label = excluded.label, lyrics = excluded.lyrics, chords = excluded.chords, sort_order = excluded.sort_order, version = excluded.version, updated_at = excluded.updated_at, deleted_at = NULL`
+          ).run(
+            String(sec.id),
+            String(sec.song_id),
+            String(sec.section_type || 'verso'),
+            String(sec.label || 'Estrofa'),
+            String(sec.lyrics || ''),
+            String(sec.chords || ''),
+            Number(sec.sort_order) || 0,
+            Number(sec.version) || 1,
+            String(sec.created_at || ts),
+            ts
+          );
+          restored++;
+        }
+      }
+
+      if (Array.isArray(body.tables?.Presentations)) {
+        for (const p of body.tables.Presentations as any[]) {
+          if (!p?.id || !p?.title) continue;
+          const minId =
+            p.ministry_id && db.prepare(`SELECT 1 FROM Ministries WHERE id = ?`).get(String(p.ministry_id))
+              ? String(p.ministry_id)
+              : null;
+          db.prepare(
+            `INSERT INTO Presentations (id, title, description, aspect_ratio, ministry_id, version, created_at, updated_at, deleted_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)
+             ON CONFLICT(id) DO UPDATE SET title = excluded.title, description = excluded.description, aspect_ratio = excluded.aspect_ratio, ministry_id = excluded.ministry_id, version = excluded.version, updated_at = excluded.updated_at, deleted_at = NULL`
+          ).run(String(p.id), String(p.title), String(p.description || ''), String(p.aspect_ratio || '16:9'), minId, Number(p.version) || 1, String(p.created_at || ts), ts);
+          restored++;
+        }
+      }
+
+      if (Array.isArray(body.tables?.Slides)) {
+        for (const sl of body.tables.Slides as any[]) {
+          if (!sl?.id || !sl?.presentation_id) continue;
+          const presExists = db.prepare(`SELECT 1 FROM Presentations WHERE id = ?`).get(String(sl.presentation_id));
+          if (!presExists) continue;
+          const mode = sl.render_mode === 'image_slide' || sl.render_mode === 'canvas' ? sl.render_mode : 'text';
+          db.prepare(
+            `INSERT INTO Slides (id, presentation_id, title, body, notes, background_url, layout_type, render_mode, slide_image_url, canvas_json, sort_order, version, created_at, updated_at, deleted_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
+             ON CONFLICT(id) DO UPDATE SET presentation_id = excluded.presentation_id, title = excluded.title, body = excluded.body, notes = excluded.notes, background_url = excluded.background_url, layout_type = excluded.layout_type, render_mode = excluded.render_mode, slide_image_url = excluded.slide_image_url, canvas_json = excluded.canvas_json, sort_order = excluded.sort_order, version = excluded.version, updated_at = excluded.updated_at, deleted_at = NULL`
+          ).run(
+            String(sl.id),
+            String(sl.presentation_id),
+            String(sl.title || ''),
+            String(sl.body || ''),
+            String(sl.notes || ''),
+            sanitizeAssetUrl(sl.background_url, ''),
+            String(sl.layout_type || 'center'),
+            mode,
+            sanitizeAssetUrl(sl.slide_image_url, ''),
+            sanitizeCanvasJsonUrls(sl.canvas_json),
+            Number(sl.sort_order) || 0,
+            Number(sl.version) || 1,
+            String(sl.created_at || ts),
+            ts
+          );
+          restored++;
+        }
+      }
+
       if (Array.isArray(body.tables?.Events)) {
         for (const ev of body.tables.Events as any[]) {
-          if (!ev.id || !ev.name || !ev.event_date) continue;
+          if (!ev?.id || !ev?.name || !ev?.event_date) continue;
+          const minId =
+            ev.ministry_id && db.prepare(`SELECT 1 FROM Ministries WHERE id = ?`).get(String(ev.ministry_id))
+              ? String(ev.ministry_id)
+              : null;
+          const validStatus = ['draft', 'approved', 'live', 'archived'].includes(String(ev.status || ''))
+            ? String(ev.status)
+            : 'draft';
           db.prepare(
-            `INSERT OR REPLACE INTO Events (id, name, event_date, event_time, ministry_id, status, notes, version, created_at, updated_at, deleted_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`
-          ).run(ev.id, ev.name, ev.event_date, ev.event_time || '10:00', ev.ministry_id || null, ev.status || 'draft', ev.notes || '', Number(ev.version) || 1, ev.created_at || ts, ts);
+            `INSERT INTO Events (id, name, event_date, event_time, ministry_id, status, notes, version, created_at, updated_at, deleted_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
+             ON CONFLICT(id) DO UPDATE SET name = excluded.name, event_date = excluded.event_date, event_time = excluded.event_time, ministry_id = excluded.ministry_id, status = excluded.status, notes = excluded.notes, version = excluded.version, updated_at = excluded.updated_at, deleted_at = NULL`
+          ).run(String(ev.id), String(ev.name), String(ev.event_date), String(ev.event_time || '10:00'), minId, validStatus, String(ev.notes || ''), Number(ev.version) || 1, String(ev.created_at || ts), ts);
+          restored++;
+        }
+      }
+
+      if (Array.isArray(body.tables?.EventItems)) {
+        for (const it of body.tables.EventItems as any[]) {
+          if (!it?.id || !it?.event_id || !it?.title) continue;
+          const evExists = db.prepare(`SELECT 1 FROM Events WHERE id = ?`).get(String(it.event_id));
+          if (!evExists) continue;
+          db.prepare(
+            `INSERT INTO EventItems (id, event_id, item_type, reference_id, title, subtitle, payload_json, sort_order, duration_sec, version, created_at, updated_at, deleted_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
+             ON CONFLICT(id) DO UPDATE SET event_id = excluded.event_id, item_type = excluded.item_type, reference_id = excluded.reference_id, title = excluded.title, subtitle = excluded.subtitle, payload_json = excluded.payload_json, sort_order = excluded.sort_order, duration_sec = excluded.duration_sec, version = excluded.version, updated_at = excluded.updated_at, deleted_at = NULL`
+          ).run(
+            String(it.id),
+            String(it.event_id),
+            String(it.item_type || 'custom'),
+            String(it.reference_id || ''),
+            String(it.title),
+            String(it.subtitle || ''),
+            typeof it.payload_json === 'string' ? it.payload_json : JSON.stringify(it.payload || {}),
+            Number(it.sort_order) || 0,
+            Number(it.duration_sec) || 180,
+            Number(it.version) || 1,
+            String(it.created_at || ts),
+            ts
+          );
+          restored++;
+        }
+      }
+
+      if (Array.isArray(body.tables?.MediaAssets)) {
+        for (const ma of body.tables.MediaAssets as any[]) {
+          if (!ma?.id || !ma?.title) continue;
+          const safeUrl = sanitizeAssetUrl(ma.url, '');
+          if (!safeUrl) continue;
+          const mediaType = ['image', 'video', 'audio', 'youtube'].includes(String(ma.media_type))
+            ? String(ma.media_type)
+            : 'image';
+          const sourceType = ['local', 'drive', 'youtube'].includes(String(ma.source_type))
+            ? String(ma.source_type)
+            : 'local';
+          db.prepare(
+            `INSERT INTO MediaAssets (id, title, media_type, source_type, url, mime_type, file_size, duration_sec, category, tags, drive_file_id, youtube_id, offline_cached, version, created_at, updated_at, deleted_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
+             ON CONFLICT(id) DO UPDATE SET title = excluded.title, media_type = excluded.media_type, source_type = excluded.source_type, url = excluded.url, mime_type = excluded.mime_type, file_size = excluded.file_size, duration_sec = excluded.duration_sec, category = excluded.category, tags = excluded.tags, drive_file_id = excluded.drive_file_id, youtube_id = excluded.youtube_id, offline_cached = excluded.offline_cached, version = excluded.version, updated_at = excluded.updated_at, deleted_at = NULL`
+          ).run(
+            String(ma.id),
+            String(ma.title),
+            mediaType,
+            sourceType,
+            safeUrl,
+            String(ma.mime_type || ''),
+            Number(ma.file_size) || 0,
+            Number(ma.duration_sec) || 0,
+            String(ma.category || 'general'),
+            String(ma.tags || ''),
+            String(ma.drive_file_id || ''),
+            String(ma.youtube_id || ''),
+            ma.offline_cached ? 1 : 0,
+            Number(ma.version) || 1,
+            String(ma.created_at || ts),
+            ts
+          );
+          restored++;
+        }
+      }
+
+      if (Array.isArray(body.tables?.AudioPlaylists)) {
+        for (const pl of body.tables.AudioPlaylists as any[]) {
+          if (!pl?.id || !pl?.name) continue;
+          const cat = ['ambiental', 'bienvenida', 'oracion', 'transicion', 'general'].includes(String(pl.category || ''))
+            ? String(pl.category)
+            : 'ambiental';
+          db.prepare(
+            `INSERT INTO AudioPlaylists (id, name, category, description, items_json, version, created_at, updated_at, deleted_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)
+             ON CONFLICT(id) DO UPDATE SET name = excluded.name, category = excluded.category, description = excluded.description, items_json = excluded.items_json, version = excluded.version, updated_at = excluded.updated_at, deleted_at = NULL`
+          ).run(
+            String(pl.id),
+            String(pl.name),
+            cat,
+            String(pl.description || ''),
+            typeof pl.items_json === 'string' ? pl.items_json : JSON.stringify(pl.items || []),
+            Number(pl.version) || 1,
+            String(pl.created_at || ts),
+            ts
+          );
+          restored++;
+        }
+      }
+
+      if (Array.isArray(body.tables?.ObsTemplates)) {
+        for (const ot of body.tables.ObsTemplates as any[]) {
+          if (!ot?.id || !ot?.name || !ot?.style_json) continue;
+          db.prepare(
+            `INSERT INTO ObsTemplates (id, name, style_json, is_default, version, created_at, updated_at, deleted_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, NULL)
+             ON CONFLICT(id) DO UPDATE SET name = excluded.name, style_json = excluded.style_json, is_default = excluded.is_default, version = excluded.version, updated_at = excluded.updated_at, deleted_at = NULL`
+          ).run(
+            String(ot.id),
+            String(ot.name),
+            typeof ot.style_json === 'string' ? ot.style_json : JSON.stringify(ot.style_json),
+            ot.is_default ? 1 : 0,
+            Number(ot.version) || 1,
+            String(ot.created_at || ts),
+            ts
+          );
+          restored++;
+        }
+      }
+
+      if (Array.isArray(body.tables?.StageLayouts)) {
+        for (const sl of body.tables.StageLayouts as any[]) {
+          if (!sl?.id || !sl?.profile_key || !sl?.name || !sl?.config_json) continue;
+          const profileKey = ['pastor', 'musicos', 'produccion'].includes(String(sl.profile_key))
+            ? String(sl.profile_key)
+            : 'pastor';
+          db.prepare(
+            `INSERT INTO StageLayouts (id, profile_key, name, config_json, version, created_at, updated_at, deleted_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, NULL)
+             ON CONFLICT(id) DO UPDATE SET profile_key = excluded.profile_key, name = excluded.name, config_json = excluded.config_json, version = excluded.version, updated_at = excluded.updated_at, deleted_at = NULL`
+          ).run(
+            String(sl.id),
+            profileKey,
+            String(sl.name),
+            typeof sl.config_json === 'string' ? sl.config_json : JSON.stringify(sl.config_json),
+            Number(sl.version) || 1,
+            String(sl.created_at || ts),
+            ts
+          );
           restored++;
         }
       }
@@ -1730,7 +2300,7 @@ export async function registerApiRoutes(app: FastifyInstance) {
     const rows = db.prepare(`SELECT key, value_encrypted, is_secret, description, updated_at FROM Settings WHERE deleted_at IS NULL`).all() as any[];
     return rows.map((r) => ({
       key: r.key,
-      value: r.is_secret ? '••••••••' : r.value_encrypted.includes(':') ? decryptSecret(r.value_encrypted) || '' : r.value_encrypted,
+      value: r.is_secret ? '••••••••' : r.value_encrypted,
       is_secret: Boolean(r.is_secret),
       description: r.description,
       updated_at: r.updated_at,
@@ -1743,16 +2313,28 @@ export async function registerApiRoutes(app: FastifyInstance) {
     const parsed = parseWithSchema(SettingsUpdateSchema, req.body || {});
     if (!parsed.success) return reply.code(400).send({ error: parsed.error });
     const body = parsed.data;
+
+    if (body.settings.cloud_sync_url !== undefined) {
+      const candidate = String(body.settings.cloud_sync_url || '').trim();
+      if (candidate && !isSafeExternalUrl(candidate)) {
+        return reply.code(400).send({ error: 'La URL de sincronización en la nube debe ser http/https público válido.' });
+      }
+    }
+
     const ts = nowIso();
     let updatedUiTheme: 'original' | 'minimalist' | 'colorful' | null = null;
     for (const [k, v] of Object.entries(body.settings)) {
       if (v === '••••••••') continue;
-      const isSecret = k.includes('token');
+      const isSecret = k.includes('token') && k !== 'require_screen_token';
       let cleanValue = String(v);
       if (k === 'ui_theme') {
         updatedUiTheme =
           cleanValue === 'minimalist' || cleanValue === 'colorful' ? cleanValue : 'original';
         cleanValue = updatedUiTheme;
+      } else if (k === 'require_screen_token') {
+        cleanValue = cleanValue === 'true' ? 'true' : 'false';
+      } else if (k === 'cloud_sync_url') {
+        cleanValue = cleanValue.trim();
       }
       const storedVal = isSecret ? encryptSecret(cleanValue) : cleanValue;
       db.prepare(

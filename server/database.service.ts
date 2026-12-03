@@ -133,8 +133,12 @@ export class DatabaseService {
   private lastReport: SqliteCompatibilityReport | null = null;
 
   constructor(options: DatabaseServiceOptions = {}) {
-    this.dataDir = path.resolve(options.dataDir || path.resolve(process.cwd(), 'data'));
-    this.uploadsDir = path.resolve(options.uploadsDir || path.resolve(this.dataDir, 'uploads'));
+    this.dataDir = path.resolve(
+      options.dataDir || process.env.CDC_DATA_DIR || path.resolve(process.cwd(), 'data')
+    );
+    this.uploadsDir = path.resolve(
+      options.uploadsDir || process.env.CDC_UPLOADS_DIR || path.resolve(this.dataDir, 'uploads')
+    );
 
     fs.mkdirSync(this.dataDir, { recursive: true });
     fs.mkdirSync(this.uploadsDir, { recursive: true });

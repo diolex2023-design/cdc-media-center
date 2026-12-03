@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { apiFetch } from '../services/api';
+import { isBroadcastOutputSurface, resolveActiveSurface, type AppSurface } from '../utils/surfaceRoute';
 import type { UiTheme } from '../../shared/types';
 
 const THEME_CACHE_KEY = 'cdc_ui_theme';
@@ -47,18 +48,18 @@ function writeCachedTheme(theme: UiTheme) {
   }
 }
 
-const BROADCAST_OUTPUT_PATHS = new Set(['/projection', '/obs/lyrics', '/stage']);
-
-export const ThemeProvider: React.FC<{ pathname: string; children: React.ReactNode }> = ({
-  pathname,
-  children,
-}) => {
+export const ThemeProvider: React.FC<{
+  surface?: AppSurface;
+  pathname?: string;
+  children: React.ReactNode;
+}> = ({ surface, pathname, children }) => {
   const [uiTheme, setUiTheme] = useState<UiTheme>(() => readCachedTheme());
   const [themeSuspended, setThemeSuspended] = useState(false);
   const [savingTheme, setSavingTheme] = useState(false);
   const [themeError, setThemeError] = useState('');
 
-  const isBroadcastOutput = BROADCAST_OUTPUT_PATHS.has(pathname);
+  const activeSurface = surface ?? resolveActiveSurface(pathname);
+  const isBroadcastOutput = isBroadcastOutputSurface(activeSurface);
 
   useEffect(() => {
     const root = document.documentElement;

@@ -44,11 +44,19 @@ export const DualAudioMixer: React.FC<GlobalAudioBottomBarProps> = ({
   const deck = ctrl.primary || primary;
 
   const [openDrawer, setOpenDrawer] = useState<'none' | 'playlists' | 'settings'>('none');
+  const [uploadError, setUploadError] = useState('');
 
   const handleUploadAudio = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    await ctrl.uploadAudio(file);
+    setUploadError('');
+    try {
+      await ctrl.uploadAudio(file);
+    } catch (err: any) {
+      setUploadError(err?.message || 'No se pudo subir el archivo de audio.');
+    } finally {
+      e.target.value = '';
+    }
   };
 
   const isPlaying = deck.status === 'playing';
@@ -63,6 +71,19 @@ export const DualAudioMixer: React.FC<GlobalAudioBottomBarProps> = ({
           style={{ width: `${isPlaying && !deck.muted ? Math.max(4, ctrl.level) : 0}%` }}
         />
       </div>
+
+      {uploadError && (
+        <div className="border-b border-red-500/40 bg-red-500/10 px-4 md:px-6 py-2 flex items-center justify-between gap-2 text-xs text-red-200">
+          <span>{uploadError}</span>
+          <button
+            type="button"
+            onClick={() => setUploadError('')}
+            className="text-red-300 hover:text-white shrink-0"
+          >
+            Cerrar
+          </button>
+        </div>
+      )}
 
       {/* Expandable Floating Popover Above Dock (Listas o Ajustes) */}
       {openDrawer !== 'none' && (

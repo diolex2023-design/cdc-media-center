@@ -9,6 +9,43 @@ export function getAuthToken(): string | null {
   return memoryToken;
 }
 
+const API_BASE_URL = String((import.meta as any).env?.VITE_API_BASE_URL || '')
+  .trim()
+  .replace(/\/+$/, '');
+
+export function getApiBaseUrl(): string {
+  return API_BASE_URL;
+}
+
+export function isBackendConfigured(): boolean {
+  return Boolean(API_BASE_URL);
+}
+
+export function resolveApiUrl(url: string): string {
+  if (!API_BASE_URL) return url;
+  if (/^https?:\/\//i.test(url)) return url;
+  return `${API_BASE_URL}${url.startsWith('/') ? url : `/${url}`}`;
+}
+
+export function resolveAssetUrl(url?: string | null): string {
+  if (!url) return '';
+  const trimmed = String(url).trim();
+  if (!trimmed) return '';
+  if (trimmed.startsWith('/uploads/') || trimmed.startsWith('uploads/')) {
+    return resolveApiUrl(trimmed.startsWith('/') ? trimmed : `/${trimmed}`);
+  }
+  return trimmed;
+}
+
+export class ApiError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+  }
+}
+
 export async function apiFetch<T = any>(url: string, options: RequestInit = {}): Promise<T> {
   const headers = new Headers(options.headers || {});
   if (memoryToken) {
@@ -18,7 +55,7 @@ export async function apiFetch<T = any>(url: string, options: RequestInit = {}):
     headers.set('Content-Type', 'application/json');
   }
 
-  const res = await fetch(url, { ...options, headers });
+  const res = await fetch(resolveApiUrl(url), { ...options, headers });
   if (!res.ok) {
     let errMsg = `Error ${res.status}`;
     try {
@@ -27,11 +64,17 @@ export async function apiFetch<T = any>(url: string, options: RequestInit = {}):
     } catch {
       // ignore json parse failure
     }
-    throw new Error(errMsg);
+    throw new ApiError(errMsg, res.status);
   }
-  const ct = res.headers.get('content-type') || '';
+  const ct = (res.headers.get('content-type') || '').toLowerCase();
   if (ct.includes('application/json')) {
     return res.json();
+  }
+  if (ct.includes('text/html') && /\/api\//i.test(url)) {
+    throw new ApiError(
+      'El servidor backend no está disponible en este dominio. Ejecuta el servidor Node.js (npm start) o configura VITE_API_BASE_URL.',
+      503
+    );
   }
   return (await res.text()) as unknown as T;
 }

@@ -30,7 +30,7 @@ import {
   X,
   Youtube,
 } from 'lucide-react';
-import { apiFetch, loadOfflineSnapshot, saveOfflineSnapshot } from '../../services/api';
+import { apiFetch, loadOfflineSnapshot, resolveAssetUrl, saveOfflineSnapshot } from '../../services/api';
 import { YouTubeSearchPanel } from '../YouTubeSearchPanel';
 import { chunkSongSections, plainTextToSections, sectionsToPlainText } from '../../utils/songLyrics';
 import {
@@ -51,6 +51,7 @@ import {
   googleDriveSignIn,
   googleDriveSignOut,
   initDriveAuth,
+  isGoogleDriveConfigured,
   listDriveFiles,
 } from '../../services/googleDrive';
 
@@ -1984,7 +1985,7 @@ export const PresentationsModule: React.FC<{
                 <div className="w-20 shrink-0 rounded overflow-hidden border border-[#1E2942] bg-black aspect-video pointer-events-none">
                   {firstSlide?.render_mode === 'image_slide' && firstSlide.slide_image_url ? (
                     <img
-                      src={firstSlide.slide_image_url}
+                      src={resolveAssetUrl(firstSlide.slide_image_url)}
                       alt={p.title}
                       referrerPolicy="no-referrer"
                       className="w-full h-full object-contain"
@@ -2092,7 +2093,7 @@ export const PresentationsModule: React.FC<{
                     >
                       {isImageSlide ? (
                         <img
-                          src={sl.slide_image_url}
+                          src={resolveAssetUrl(sl.slide_image_url)}
                           alt={sl.title}
                           referrerPolicy="no-referrer"
                           className="w-full h-full object-contain bg-black"
@@ -2103,7 +2104,7 @@ export const PresentationsModule: React.FC<{
                         <div className="relative w-full h-full flex items-center justify-center p-4 text-center">
                           {sl.background_url && (
                             <img
-                              src={sl.background_url}
+                              src={resolveAssetUrl(sl.background_url)}
                               alt={sl.title}
                               referrerPolicy="no-referrer"
                               className="absolute inset-0 w-full h-full object-cover opacity-55"
@@ -2194,6 +2195,7 @@ export const MediaGalleryModule: React.FC<{
 }> = ({ mediaType, onProject }) => {
   const [items, setItems] = useState<any[]>([]);
   const [uploading, setUploading] = useState(false);
+  const [mediaError, setMediaError] = useState('');
 
   const load = async () => {
     try {
@@ -2214,20 +2216,32 @@ export const MediaGalleryModule: React.FC<{
     const file = e.target.files?.[0];
     if (!file) return;
     setUploading(true);
+    setMediaError('');
     try {
       const fd = new FormData();
       fd.append('file', file);
       fd.append('title', file.name.replace(/\.[^.]+$/, ''));
       fd.append('category', mediaType);
       await apiFetch('/api/media/upload', { method: 'POST', body: fd });
-      load();
+      await load();
+    } catch (err: any) {
+      setMediaError(err?.message || 'No se pudo subir el archivo.');
     } finally {
       setUploading(false);
+      e.target.value = '';
     }
   };
 
   return (
     <div className="space-y-5">
+      {mediaError && (
+        <div className="rounded-xl border border-red-500/40 bg-red-500/10 px-4 py-2.5 text-xs text-red-200 flex items-center justify-between gap-2">
+          <span>{mediaError}</span>
+          <button type="button" onClick={() => setMediaError('')} className="text-red-300 hover:text-white">
+            Cerrar
+          </button>
+        </div>
+      )}
       <div className="rounded-xl border border-[#1E2942] bg-[#0E1420] p-4 flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-2.5">
           {mediaType === 'image' ? (
@@ -2272,13 +2286,13 @@ export const MediaGalleryModule: React.FC<{
               <div className="aspect-video bg-black relative">
                 {mediaType === 'image' ? (
                   <img
-                    src={item.url}
+                    src={resolveAssetUrl(item.url)}
                     alt={item.title}
                     referrerPolicy="no-referrer"
                     className="w-full h-full object-cover"
                   />
                 ) : (
-                  <video src={item.url} className="w-full h-full object-cover" muted />
+                  <video src={resolveAssetUrl(item.url)} className="w-full h-full object-cover" muted />
                 )}
               </div>
               <div className="p-3.5 flex items-center justify-between gap-2">
@@ -2336,8 +2350,13 @@ export const MediaGalleryModule: React.FC<{
                   </button>
                   <button
                     onClick={async () => {
-                      await apiFetch(`/api/media/${item.id}`, { method: 'DELETE' });
-                      load();
+                      setMediaError('');
+                      try {
+                        await apiFetch(`/api/media/${item.id}`, { method: 'DELETE' });
+                        await load();
+                      } catch (err: any) {
+                        setMediaError(err?.message || 'No se pudo eliminar el archivo.');
+                      }
                     }}
                     className="p-1.5 rounded-lg border border-[#1E2942] text-slate-400 hover:text-red-300"
                   >
@@ -2685,6 +2704,17 @@ export const GoogleDriveModule: React.FC = () => {
           </button>
         )}
       </div>
+
+      {!isGoogleDriveConfigured() && (
+        <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-200 leading-relaxed">
+          Google Drive no está configurado en este entorno. Define las variables{' '}
+          <span className="font-mono-tabular">VITE_FIREBASE_API_KEY</span>,{' '}
+          <span className="font-mono-tabular">VITE_FIREBASE_AUTH_DOMAIN</span>,{' '}
+          <span className="font-mono-tabular">VITE_FIREBASE_PROJECT_ID</span> y{' '}
+          <span className="font-mono-tabular">VITE_FIREBASE_APP_ID</span> en Vercel o en{' '}
+          <span className="font-mono-tabular">firebase-applet-config.json</span>.
+        </div>
+      )}
 
       {statusMsg && (
         <div className="rounded-lg border border-cyan-500/40 bg-cyan-500/10 px-4 py-2.5 text-xs text-cyan-200">

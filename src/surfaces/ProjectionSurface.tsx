@@ -3,6 +3,7 @@ import { Maximize2, Lock, Play, Volume2 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { SlideCanvasRenderer } from '../components/presentations/SlideCanvasRenderer';
 import { useMediaSocket } from '../hooks/useMediaSocket';
+import { resolveAssetUrl } from '../services/api';
 import type { ProjectionTransition, VideoTransportCommand } from '../../shared/types';
 
 let projectionHasUserGesture = false;
@@ -1133,7 +1134,7 @@ export const ProjectionSurface: React.FC = () => {
   const urlKey = new URLSearchParams(window.location.search).get('key') || '';
   const [screenKey, setScreenKey] = useState(urlKey);
   const [keyInput, setKeyInput] = useState('');
-  const { liveState, authError, sendVideoTelemetry } = useMediaSocket('projection', screenKey);
+  const { liveState, authError, backendError, sendVideoTelemetry } = useMediaSocket('projection', screenKey);
   const containerRef = useRef<HTMLDivElement>(null);
   const [frozenSnapshot, setFrozenSnapshot] = useState<typeof liveState>(null);
 
@@ -1208,8 +1209,13 @@ export const ProjectionSurface: React.FC = () => {
 
   if (!proj) {
     return (
-      <div className="min-h-screen bg-black flex items-center justify-center text-slate-400 font-display text-xl">
-        Conectando con CDC Media Center...
+      <div className="min-h-screen bg-black flex items-center justify-center p-6 text-center">
+        <div className="max-w-md space-y-2">
+          <p className="text-slate-300 font-display text-xl">
+            {backendError ? 'Sin conexión con el servidor en vivo' : 'Conectando con CDC Media Center...'}
+          </p>
+          {backendError && <p className="text-xs text-amber-300/90 leading-relaxed">{backendError}</p>}
+        </div>
       </div>
     );
   }
@@ -1280,7 +1286,7 @@ export const ProjectionSurface: React.FC = () => {
             className="absolute inset-0 w-full h-full bg-black flex items-center justify-center"
           >
             <img
-              src={proj.slideImageUrl || proj.backgroundUrl}
+              src={resolveAssetUrl(proj.slideImageUrl || proj.backgroundUrl)}
               alt={proj.title || 'Diapositiva'}
               referrerPolicy="no-referrer"
               className="w-full h-full object-contain"
@@ -1290,7 +1296,7 @@ export const ProjectionSurface: React.FC = () => {
       ) : isCanvasSlide && !isLogoMode && proj.slideCanvas ? (
         <AnimatePresence mode="wait">
           <motion.div
-            key={`canvas-slide-${proj.itemId || ''}-${proj.slideIndex}-${proj.updatedAt}`}
+            key={`canvas-slide-${proj.itemId || ''}-${proj.slideIndex}`}
             initial={motionSpec.initial}
             animate={motionSpec.animate}
             exit={motionSpec.exit}
@@ -1320,7 +1326,7 @@ export const ProjectionSurface: React.FC = () => {
       ) : proj.mediaType === 'video' && proj.mediaUrl && !isLogoMode ? (
         <VideoProjectionPlayer
           key={proj.mediaUrl}
-          mediaUrl={proj.mediaUrl}
+          mediaUrl={resolveAssetUrl(proj.mediaUrl)}
           title={proj.title}
           brightness={bgBrightness}
           videoPlaying={proj.videoPlaying}
@@ -1334,7 +1340,7 @@ export const ProjectionSurface: React.FC = () => {
         <AnimatePresence mode="sync">
           <motion.img
             key={proj.backgroundUrl}
-            src={proj.backgroundUrl}
+            src={resolveAssetUrl(proj.backgroundUrl)}
             alt={proj.title || 'Fondo de proyección'}
             referrerPolicy="no-referrer"
             initial={{ opacity: 0 }}
