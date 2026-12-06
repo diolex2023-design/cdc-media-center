@@ -166,8 +166,27 @@ export async function signInWithGoogleFirebase(): Promise<User> {
   }
   const provider = new GoogleAuthProvider();
   provider.setCustomParameters({ prompt: 'select_account' });
-  const result = await signInWithPopup(auth, provider);
-  return result.user;
+  try {
+    const result = await signInWithPopup(auth, provider);
+    return result.user;
+  } catch (err: any) {
+    const code = String(err?.code || err?.message || '');
+    const currentHost = typeof window !== 'undefined' ? window.location.hostname : '';
+    if (code.includes('auth/unauthorized-domain')) {
+      throw new Error(
+        `Dominio no autorizado en Firebase (${currentHost || 'este dominio'}). Agrégalo en Firebase Console → Authentication → Settings → Authorized domains (proyecto: ${firebaseRuntimeConfig.projectId}).`
+      );
+    }
+    if (code.includes('auth/popup-blocked')) {
+      throw new Error(
+        'El navegador bloqueó la ventana emergente de Google. Permite las ventanas emergentes para este sitio e inténtalo de nuevo.'
+      );
+    }
+    if (code.includes('auth/popup-closed-by-user') || code.includes('auth/cancelled-popup-request')) {
+      throw new Error('Se cerró la ventana de inicio de sesión antes de completar el acceso.');
+    }
+    throw err;
+  }
 }
 
 export async function signOutFirebase(): Promise<void> {

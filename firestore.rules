@@ -428,7 +428,7 @@ service cloud.firestore {
           get(/databases/$(database)/documents/presentations/$(presentationId)).data.isActive == true &&
           resource.data.presentationId == presentationId;
         allow create: if isValidId(presentationId) && isValidId(slideId) && canOperateMedia() &&
-          exists(/databases/$(database)/documents/presentations/$(presentationId)) &&
+          existsAfter(/databases/$(database)/documents/presentations/$(presentationId)) &&
           isValidPresentationSlide(incoming(), presentationId) &&
           incoming().ownerId == request.auth.uid &&
           incoming().updatedAt == request.time;
