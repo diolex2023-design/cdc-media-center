@@ -44,25 +44,29 @@ La aplicación quedará disponible en `http://localhost:3000`.
 - **Pantalla de tarima**: `/stage` (también `/?screen=stage`)
 - **Audio secundario**: `/audio/secondary` (también `/?screen=audio-secondary`)
 
-## Despliegue en Vercel + Backend persistente
+## Despliegue en Vercel
 
-`vercel.json` configura el frontend Vite + PWA con rewrites SPA para todas las rutas (`/projection`, `/obs/lyrics`, `/stage`, `/audio/secondary`) y encabezados sin caché obsoleta para `/sw.js`, `/manifest.webmanifest` e `/index.html`.
+El proyecto está adaptado para ejecutarse directamente en Vercel sin configuración obligatoria de servidor externo:
 
-Debido a que el backend (`server.ts`) utiliza **SQLite (`better-sqlite3`)**, almacenamiento local de archivos (`/uploads`) y **WebSockets (`/ws`)** en memoria/estado en vivo, estas piezas requieren un servidor Node.js persistente (Railway, Render, Fly.io, VPS o servidor local de la iglesia) y no pueden ejecutarse dentro de funciones serverless efímeras de Vercel.
+1. **Modo Web Autónomo (por defecto en Vercel sin `VITE_API_BASE_URL`)**:
+   - `vercel.json` configura el frontend Vite + PWA con rewrites SPA para todas las rutas (`/projection`, `/obs/lyrics`, `/stage`, `/audio/secondary`) y encabezados sin caché obsoleta.
+   - Incluye funciones Serverless en `/api/health`, `/api/bibles/chapter` y `/api/media/youtube/search`.
+   - Al no detectar backend Node en el dominio, el navegador activa automáticamente **IndexedDB + Web Crypto + BroadcastChannel** para usuarios, canciones, presentaciones (`.pptx` directo en navegador), eventos, audio dual y proyección en vivo sincronizada entre ventanas/pestañas del mismo equipo.
 
-1. Despliega el servidor Node (`npm run build && npm start`) en tu host persistente con volumen montado (`CDC_DATA_DIR=/data`) y define `CORS_ORIGIN=https://tu-proyecto.vercel.app`.
-2. En **Vercel**, configura `VITE_API_BASE_URL=https://tu-backend.up.railway.app` (y opcionalmente `VITE_FIREBASE_*` para Google Drive).
-3. Despliega el repositorio en Vercel (`Framework: Vite`, `Build Command: npm run build`, `Output Directory: dist`).
+2. **Modo Multi-dispositivo (opcional: Vercel + Backend Node persistente)**:
+   - Para sincronizar entre distintos equipos en red, usar fuente de navegador en OBS desde otra máquina, subir archivos pesados (>40 MB) o rasterizar PDF/PPT antiguos con LibreOffice:
+   - Despliega `server.ts` (`npm run build && npm start`) en Railway/Render/Fly/VPS con volumen (`CDC_DATA_DIR=/data`) y `CORS_ORIGIN=https://tu-proyecto.vercel.app`.
+   - En Vercel define `VITE_API_BASE_URL=https://tu-backend.up.railway.app`.
 
 ## Variables de entorno
 
 | Variable | Donde se configura | Uso | Obligatoria |
 |---|---|---|---|
-| `VITE_API_BASE_URL` | Vercel / Frontend | URL pública del backend Node (`server.ts`) | Sí en Vercel separado |
+| `VITE_API_BASE_URL` | Vercel / Frontend | URL pública de servidor Node externo (`server.ts`) para modo multi-dispositivo | Opcional (sin ella usa Modo Web Autónomo) |
 | `VITE_FIREBASE_*` | Vercel / Frontend | Overrides opcionales de Firebase Auth para Google Drive | Opcional |
-| `CORS_ORIGIN` | Backend Node | Orígenes permitidos separados por coma (ej. dominio Vercel) | Sí si frontend está en Vercel |
-| `CDC_ENCRYPTION_KEY` | Backend Node | Clave secreta (32+ chars) para sesiones y cifrado en SQLite | Recomendada en producción |
-| `CDC_ADMIN_PASSCODE` | Backend Node | Código maestro inicial de administrador | Opcional |
-| `CDC_DATA_DIR` / `CDC_UPLOADS_DIR` | Backend Node | Rutas para volumen persistente de SQLite y subidas | Opcional |
-| `YOUTUBE_API_KEY` | Backend Node | Clave de YouTube Data API v3 | Opcional |
-| `CDC_CLOUD_SYNC_URL` | Backend Node | Endpoint HTTPS para sincronización remota | Opcional |
+| `YOUTUBE_API_KEY` | Vercel Serverless / Backend Node | Clave de YouTube Data API v3 (si falta, usa búsqueda Innertube) | Opcional |
+| `CORS_ORIGIN` | Backend Node externo | Orígenes permitidos separados por coma (ej. dominio Vercel) | Solo si usas `VITE_API_BASE_URL` |
+| `CDC_ENCRYPTION_KEY` | Backend Node externo | Clave secreta (32+ chars) para sesiones y cifrado en SQLite | Recomendada en Node |
+| `CDC_ADMIN_PASSCODE` | Backend Node externo | Código maestro inicial de administrador | Opcional |
+| `CDC_DATA_DIR` / `CDC_UPLOADS_DIR` | Backend Node externo | Rutas para volumen persistente de SQLite y subidas | Opcional |
+| `CDC_CLOUD_SYNC_URL` | Backend Node externo | Endpoint HTTPS para sincronización remota | Opcional |

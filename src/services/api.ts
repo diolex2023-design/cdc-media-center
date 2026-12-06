@@ -1,5 +1,6 @@
 // In-memory session token (never persisted to localStorage/sessionStorage for security)
 let memoryToken: string | null = null;
+let standaloneModeEnabled = false;
 
 export function setAuthToken(token: string | null) {
   memoryToken = token;
@@ -7,6 +8,14 @@ export function setAuthToken(token: string | null) {
 
 export function getAuthToken(): string | null {
   return memoryToken;
+}
+
+export function isStandaloneModeEnabled(): boolean {
+  return standaloneModeEnabled;
+}
+
+export function setStandaloneModeEnabled(enabled: boolean): void {
+  standaloneModeEnabled = enabled;
 }
 
 const API_BASE_URL = String((import.meta as any).env?.VITE_API_BASE_URL || '')
@@ -46,6 +55,13 @@ export class ApiError extends Error {
   }
 }
 
+async function runStandaloneRequest<T>(url: string, options: RequestInit): Promise<T> {
+  standaloneModeEnabled = true;
+  const mod = await import('./vercelStandalone');
+  mod.setStandaloneBrowserMode(true);
+  return mod.handleStandaloneApiRequest<T>(url, options);
+}
+
 export async function apiFetch<T = any>(url: string, options: RequestInit = {}): Promise<T> {
   const headers = new Headers(options.headers || {});
   if (memoryToken) {
@@ -55,7 +71,26 @@ export async function apiFetch<T = any>(url: string, options: RequestInit = {}):
     headers.set('Content-Type', 'application/json');
   }
 
-  const res = await fetch(resolveApiUrl(url), { ...options, headers });
+  const isSameOriginApi = !API_BASE_URL && url.startsWith('/api/');
+  if (isSameOriginApi && standaloneModeEnabled) {
+    return runStandaloneRequest<T>(url, { ...options, headers });
+  }
+
+  let res: Response;
+  try {
+    res = await fetch(resolveApiUrl(url), { ...options, headers });
+  } catch (err) {
+    if (isSameOriginApi) {
+      return runStandaloneRequest<T>(url, { ...options, headers });
+    }
+    throw err;
+  }
+
+  const ct = (res.headers.get('content-type') || '').toLowerCase();
+  if (isSameOriginApi && (ct.includes('text/html') || (res.status === 404 && !ct.includes('application/json')))) {
+    return runStandaloneRequest<T>(url, { ...options, headers });
+  }
+
   if (!res.ok) {
     let errMsg = `Error ${res.status}`;
     try {
@@ -66,7 +101,7 @@ export async function apiFetch<T = any>(url: string, options: RequestInit = {}):
     }
     throw new ApiError(errMsg, res.status);
   }
-  const ct = (res.headers.get('content-type') || '').toLowerCase();
+
   if (ct.includes('application/json')) {
     return res.json();
   }

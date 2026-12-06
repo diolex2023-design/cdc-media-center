@@ -164,6 +164,13 @@ async function startServer() {
     const indexHtml = path.resolve(distDir, 'index.html');
 
     const sendIndexHtml = async (_req: any, reply: any) => {
+      if (!fs.existsSync(indexHtml)) {
+        return reply.code(200).send({
+          ok: true,
+          service: 'CDC Media Center Backend API',
+          message: 'Backend activo. Ejecuta "npm run build" si deseas servir también el frontend desde este servidor.',
+        });
+      }
       reply
         .code(200)
         .header('Cache-Control', 'public, max-age=0, must-revalidate')

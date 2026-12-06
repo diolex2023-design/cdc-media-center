@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { LiveBroadcastState, ProjectionMode, StageProfile, VideoCommandAction } from '../../shared/types';
-import { getApiBaseUrl, getAuthToken } from '../services/api';
+import {
+  getApiBaseUrl,
+  getAuthToken,
+  isStandaloneModeEnabled,
+  setStandaloneModeEnabled,
+} from '../services/api';
 
 export function useMediaSocket(surface: 'operator' | 'projection' | 'obs' | 'stage' | 'audio', screenKey = '') {
   const [liveState, setLiveState] = useState<LiveBroadcastState | null>(null);
@@ -11,13 +16,48 @@ export function useMediaSocket(surface: 'operator' | 'projection' | 'obs' | 'sta
   const reconnectTimer = useRef<number | null>(null);
   const reconnectAttemptsRef = useRef(0);
   const hasEverOpenedRef = useRef(false);
+  const standaloneUnsubRef = useRef<(() => void) | null>(null);
+  const standaloneDispatchRef = useRef<((event: string, payload?: unknown) => Promise<void>) | null>(null);
 
   useEffect(() => {
     let unmounted = false;
 
+    const activateStandaloneChannel = async () => {
+      try {
+        setStandaloneModeEnabled(true);
+        const mod = await import('../services/vercelStandalone');
+        if (unmounted) return;
+        mod.setStandaloneBrowserMode(true);
+        standaloneDispatchRef.current = mod.dispatchStandaloneLiveEvent;
+        standaloneUnsubRef.current?.();
+        standaloneUnsubRef.current = mod.subscribeStandaloneLive(
+          surface,
+          screenKey,
+          (state) => {
+            if (!unmounted) setLiveState(state);
+          },
+          (err) => {
+            if (!unmounted) setAuthError(err);
+          }
+        );
+        setConnected(true);
+        setBackendError(null);
+      } catch {
+        if (!unmounted) {
+          setBackendError('No se pudo inicializar el canal en vivo local.');
+        }
+      }
+    };
+
     const connect = () => {
       if (unmounted) return;
       const apiBase = getApiBaseUrl();
+
+      if (!apiBase && isStandaloneModeEnabled()) {
+        void activateStandaloneChannel();
+        return;
+      }
+
       let wsBase = '';
       if (apiBase) {
         try {
@@ -106,15 +146,36 @@ export function useMediaSocket(surface: 'operator' | 'projection' | 'obs' | 'sta
         }
       };
 
-      ws.onclose = () => {
+      ws.onclose = async () => {
         if (unmounted) return;
         setConnected(false);
+
+        // Detect static Vercel deployment (no Node/WS backend on same origin) on first failed WS handshake
+        if (!apiBase && !hasEverOpenedRef.current) {
+          let useStandalone = isStandaloneModeEnabled();
+          if (!useStandalone) {
+            try {
+              const probe = await fetch('/api/auth/bootstrap-status', { cache: 'no-store' });
+              const ct = (probe.headers.get('content-type') || '').toLowerCase();
+              if (!probe.ok || !ct.includes('application/json')) {
+                useStandalone = true;
+              }
+            } catch {
+              useStandalone = true;
+            }
+          }
+          if (useStandalone && !unmounted) {
+            await activateStandaloneChannel();
+            return;
+          }
+        }
+
         reconnectAttemptsRef.current += 1;
         if (!hasEverOpenedRef.current && reconnectAttemptsRef.current >= 2) {
           setBackendError(
             apiBase
               ? `No se pudo establecer conexión en tiempo real con ${apiBase}/ws. Verifica que el servidor Node.js esté activo y que CORS_ORIGIN permita este dominio.`
-              : 'No se detectó un servidor WebSocket en tiempo real en este dominio. Para usar proyección, Tarima u OBS en Vercel debes conectar VITE_API_BASE_URL a un servidor Node.js activo (server.ts) o ejecutar la app localmente con npm start.'
+              : 'No se detectó un servidor WebSocket en tiempo real en este dominio. Verifica que el servidor Node.js esté activo.'
           );
         }
         const delayMs = Math.min(8000, 1500 + reconnectAttemptsRef.current * 1000);
@@ -127,11 +188,18 @@ export function useMediaSocket(surface: 'operator' | 'projection' | 'obs' | 'sta
     return () => {
       unmounted = true;
       if (reconnectTimer.current) window.clearTimeout(reconnectTimer.current);
+      standaloneUnsubRef.current?.();
+      standaloneUnsubRef.current = null;
+      standaloneDispatchRef.current = null;
       wsRef.current?.close();
     };
   }, [surface, screenKey]);
 
   const send = useCallback((event: string, payload?: unknown) => {
+    if (standaloneDispatchRef.current) {
+      void standaloneDispatchRef.current(event, payload);
+      return;
+    }
     if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
       wsRef.current.send(JSON.stringify({ event, payload, token: getAuthToken() }));
     }

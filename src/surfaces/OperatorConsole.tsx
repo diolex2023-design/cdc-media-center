@@ -120,7 +120,14 @@ export const OperatorConsole: React.FC = () => {
     needsBootstrap: boolean;
     churchName: string;
     backendUnavailable: boolean;
-  }>({ loaded: false, needsBootstrap: false, churchName: 'Casa de Campeones', backendUnavailable: false });
+    standaloneMode: boolean;
+  }>({
+    loaded: false,
+    needsBootstrap: false,
+    churchName: 'Casa de Campeones',
+    backendUnavailable: false,
+    standaloneMode: false,
+  });
 
   const [user, setUser] = useState<UserSessionInfo | null>(null);
   const [activeNav, setActiveNav] = useState<string>('dashboard');
@@ -137,6 +144,7 @@ export const OperatorConsole: React.FC = () => {
             needsBootstrap: false,
             churchName: 'Casa de Campeones',
             backendUnavailable: true,
+            standaloneMode: false,
           });
           return;
         }
@@ -148,6 +156,7 @@ export const OperatorConsole: React.FC = () => {
           needsBootstrap: Boolean(res.needsBootstrap),
           churchName: res.churchName || 'Casa de Campeones',
           backendUnavailable: false,
+          standaloneMode: Boolean(res.standaloneMode),
         });
       })
       .catch(() =>
@@ -156,6 +165,7 @@ export const OperatorConsole: React.FC = () => {
           needsBootstrap: false,
           churchName: 'Casa de Campeones',
           backendUnavailable: true,
+          standaloneMode: false,
         })
       );
   }, [setUiThemeLocal]);
@@ -174,6 +184,7 @@ export const OperatorConsole: React.FC = () => {
         needsBootstrap={bootstrapInfo.needsBootstrap}
         churchName={bootstrapInfo.churchName}
         backendUnavailable={bootstrapInfo.backendUnavailable}
+        standaloneMode={bootstrapInfo.standaloneMode}
         onAuthenticated={(u) => {
           setBootstrapInfo((prev) => ({ ...prev, needsBootstrap: false, backendUnavailable: false }));
           setUser(u);
@@ -186,6 +197,7 @@ export const OperatorConsole: React.FC = () => {
     <AuthenticatedConsole
       user={user}
       churchName={bootstrapInfo.churchName}
+      standaloneMode={bootstrapInfo.standaloneMode}
       activeNav={activeNav}
       setActiveNav={setActiveNav}
       mobileMenuOpen={mobileMenuOpen}
@@ -202,12 +214,13 @@ export const OperatorConsole: React.FC = () => {
 const AuthenticatedConsole: React.FC<{
   user: UserSessionInfo;
   churchName: string;
+  standaloneMode: boolean;
   activeNav: string;
   setActiveNav: (id: string) => void;
   mobileMenuOpen: boolean;
   setMobileMenuOpen: (v: boolean) => void;
   onLogout: () => void;
-}> = ({ user, churchName, activeNav, setActiveNav, mobileMenuOpen, setMobileMenuOpen, onLogout }) => {
+}> = ({ user, churchName, standaloneMode, activeNav, setActiveNav, mobileMenuOpen, setMobileMenuOpen, onLogout }) => {
   const {
     liveState,
     connected,
@@ -584,10 +597,18 @@ const AuthenticatedConsole: React.FC<{
               className={`hidden sm:inline-flex items-center gap-1.5 text-xs font-medium whitespace-nowrap ${
                 connected ? 'text-emerald-400' : 'text-red-400'
               }`}
-              title={connected ? 'Conectado al servidor en tiempo real' : 'Reconectando servidor...'}
+              title={
+                connected
+                  ? standaloneMode
+                    ? 'Modo Web Autónomo: sincronizado entre pestañas y ventanas del navegador'
+                    : 'Conectado al servidor en tiempo real'
+                  : 'Reconectando servidor...'
+              }
             >
               {connected ? <Wifi className="w-3.5 h-3.5" /> : <WifiOff className="w-3.5 h-3.5" />}
-              <span className="hidden xl:inline">{connected ? 'Conectado' : 'Reconectando'}</span>
+              <span className="hidden xl:inline">
+                {connected ? (standaloneMode ? 'Web Local' : 'Conectado') : 'Reconectando'}
+              </span>
             </div>
 
             <PWAInstallButton />

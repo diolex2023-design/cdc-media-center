@@ -10,6 +10,7 @@ interface AuthGateProps {
   needsBootstrap: boolean;
   churchName: string;
   backendUnavailable?: boolean;
+  standaloneMode?: boolean;
   onAuthenticated: (user: UserSessionInfo) => void;
 }
 
@@ -17,6 +18,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
   needsBootstrap,
   churchName,
   backendUnavailable = false,
+  standaloneMode = false,
   onAuthenticated,
 }) => {
   const { isMinimalist, isColorful } = useAppTheme();
@@ -62,7 +64,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
     } catch (err: any) {
       if (err?.status === 404) {
         setError(
-          'No se encontró el servidor backend (/api/auth 404). Esta aplicación necesita ejecutarse con su servidor Node.js (npm start / server.ts) y no solo como sitio estático en Vercel, o configurar VITE_API_BASE_URL apuntando al servidor activo.'
+          'No se encontró el servidor backend (/api/auth 404). Verifica que el servidor Node.js esté activo o revisa VITE_API_BASE_URL.'
         );
       } else {
         setError(
@@ -128,16 +130,24 @@ export const AuthGate: React.FC<AuthGateProps> = ({
 
           <p className="text-sm text-slate-300 pt-2 leading-relaxed">
             {needsBootstrap
-              ? 'Configuración inicial del servidor local. Registra la primera cuenta de Administrador total para proteger la consola y habilitar los controles en vivo.'
+              ? standaloneMode
+                ? 'Configuración inicial en modo web autónomo. Crea la cuenta de Administrador para desbloquear la consola, bibliotecas y proyección en vivo en este navegador.'
+                : 'Configuración inicial del servidor local. Registra la primera cuenta de Administrador total para proteger la consola y habilitar los controles en vivo.'
               : isRegistering
               ? 'Crea una cuenta nueva para ingresar a la consola. Se asignará el perfil inicial de Colaborador.'
               : 'Inicia sesión con tu cuenta individual para acceder según tus privilegios de ministerio.'}
           </p>
         </div>
 
+        {standaloneMode && !backendUnavailable && !error && (
+          <div className="rounded-lg border border-cyan-500/35 bg-cyan-500/10 px-4 py-2.5 text-xs text-cyan-200 leading-relaxed">
+            Modo Web Autónomo activo (Vercel): biblioteca y eventos guardados localmente en este navegador, con Proyección, OBS y Tarima sincronizadas entre ventanas.
+          </div>
+        )}
+
         {backendUnavailable && !error && (
           <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-200 leading-relaxed">
-            No se detectó el servidor backend activo en este dominio. Para iniciar sesión y usar proyección en vivo debes ejecutar el servidor Node.js completo (<span className="font-mono-tabular">npm start</span>) o configurar <span className="font-mono-tabular">VITE_API_BASE_URL</span> hacia tu servidor activo.
+            No se pudo conectar al servidor configurado en <span className="font-mono-tabular">VITE_API_BASE_URL</span>. Verifica que el servidor Node.js esté activo.
           </div>
         )}
 
