@@ -1,5 +1,12 @@
 import type { FastifyReply, FastifyRequest } from 'fastify';
-import { decryptSecret, hashPassword, signSessionToken, verifyPassword, verifySessionToken } from './crypto';
+import {
+  decryptSecret,
+  hashPassword,
+  signSessionToken,
+  timingSafeEqualStrings,
+  verifyPassword,
+  verifySessionToken,
+} from './crypto';
 import { db, nowIso, uuid, writeAuditLog } from './db';
 import {
   MODULE_LABELS_ES,
@@ -240,7 +247,7 @@ export function loginWithCredentials(email: string, password: string, ipAddress 
     .get(normalizedEmail) as { id: string; email: string; password_hash: string; is_active: number } | undefined;
 
   // Support optional env master passcode override if configured for first/admin login
-  if (!userRow && envPasscode && password === envPasscode && !hasAnyUsers()) {
+  if (!userRow && envPasscode && timingSafeEqualStrings(password, envPasscode) && !hasAnyUsers()) {
     return bootstrapFirstAdmin(normalizedEmail, 'Administrador CDC', password, ipAddress);
   }
 
@@ -250,7 +257,7 @@ export function loginWithCredentials(email: string, password: string, ipAddress 
 
   const isMasterOverride =
     Boolean(envPasscode) &&
-    password === envPasscode &&
+    timingSafeEqualStrings(password, envPasscode || '') &&
     Boolean(
       db
         .prepare(

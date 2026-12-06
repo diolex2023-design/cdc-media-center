@@ -73,7 +73,20 @@ export function resolveAssetUrl(url?: string | null): string {
   if (trimmed.startsWith('/uploads/') || trimmed.startsWith('uploads/')) {
     return resolveApiUrl(trimmed.startsWith('/') ? trimmed : `/${trimmed}`);
   }
-  return trimmed;
+  if (/^\/[^/]/.test(trimmed)) {
+    return trimmed;
+  }
+  if (/^https?:\/\//i.test(trimmed) || /^blob:/i.test(trimmed)) {
+    return trimmed;
+  }
+  if (
+    /^data:(image\/(png|jpeg|jpg|webp|gif|bmp|avif)|audio\/(mpeg|mp3|wav|x-wav|wave|aac|mp4|x-m4a|ogg|flac|webm)|video\/(mp4|webm|quicktime|ogg|x-matroska|x-m4v));base64,[A-Za-z0-9+/=]+$/i.test(
+      trimmed
+    )
+  ) {
+    return trimmed;
+  }
+  return '';
 }
 
 export class ApiError extends Error {

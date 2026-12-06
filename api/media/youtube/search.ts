@@ -51,9 +51,10 @@ function collectVideoRenderers(root: unknown, limit = 12): YtResult[] {
       );
       const views = String(vr.shortViewCountText?.simpleText || vr.viewCountText?.simpleText || '');
       const thumbs = vr.thumbnail?.thumbnails;
-      const thumbnail =
-        (Array.isArray(thumbs) && thumbs.length > 0 ? String(thumbs[thumbs.length - 1]?.url || '') : '') ||
-        `https://i.ytimg.com/vi/${encodeURIComponent(videoId)}/hqdefault.jpg`;
+      const rawThumb =
+        Array.isArray(thumbs) && thumbs.length > 0 ? String(thumbs[thumbs.length - 1]?.url || '') : '';
+      const fallbackThumb = `https://i.ytimg.com/vi/${encodeURIComponent(videoId)}/hqdefault.jpg`;
+      const thumbnail = /^https:\/\//i.test(rawThumb) ? rawThumb : fallbackThumb;
 
       out.push({
         videoId,
@@ -149,10 +150,14 @@ export default async function handler(req: VercelReq, res: VercelRes) {
             channel: String(it.snippet?.channelTitle || ''),
             duration: '',
             views: '',
-            thumbnail:
-              it.snippet?.thumbnails?.high?.url ||
-              it.snippet?.thumbnails?.medium?.url ||
-              `https://i.ytimg.com/vi/${encodeURIComponent(it.id.videoId)}/hqdefault.jpg`,
+            thumbnail: (() => {
+              const candidate = String(
+                it.snippet?.thumbnails?.high?.url || it.snippet?.thumbnails?.medium?.url || ''
+              );
+              return /^https:\/\//i.test(candidate)
+                ? candidate
+                : `https://i.ytimg.com/vi/${encodeURIComponent(it.id.videoId)}/hqdefault.jpg`;
+            })(),
             url: `https://www.youtube.com/watch?v=${encodeURIComponent(it.id.videoId)}`,
           }));
         if (results.length > 0) {

@@ -1,6 +1,7 @@
 import type http from 'http';
 import { WebSocket, WebSocketServer } from 'ws';
 import { authenticateFromToken, getSettingValue, userHasPermission } from './auth';
+import { timingSafeEqualStrings } from './crypto';
 import { db, nowIso, uuid, writeAuditLog } from './db';
 import {
   DEFAULT_STAGE_MARQUEE_SPEED_SEC,
@@ -15,6 +16,167 @@ import {
   type UiTheme,
   type UserSessionInfo,
 } from '../shared/types';
+
+function isSafeRealtimeUrl(rawUrl: string): boolean {
+  const trimmed = String(rawUrl || '').trim();
+  if (!trimmed) return true;
+  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) return true;
+  if (/^data:(image\/(png|jpeg|jpg|webp|gif|bmp|avif)|audio\/(mpeg|mp3|wav|x-wav|wave|aac|mp4|x-m4a|ogg|flac|webm)|video\/(mp4|webm|quicktime|ogg|x-matroska|x-m4v));base64,[A-Za-z0-9+/=]+$/i.test(trimmed)) {
+    return true;
+  }
+  try {
+    const u = new URL(trimmed);
+    return u.protocol === 'https:' || u.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+function sanitizeRealtimeUrl(rawUrl: unknown, fallback = ''): string {
+  const str = String(rawUrl || '').trim();
+  if (!str) return fallback;
+  return isSafeRealtimeUrl(str) ? str : fallback;
+}
+
+function sanitizeCanvasData(rawCanvas: any): any {
+  if (!rawCanvas || typeof rawCanvas !== 'object') return null;
+  const copy: any = { ...rawCanvas };
+  if (copy.background && typeof copy.background === 'object') {
+    copy.background = {
+      ...copy.background,
+      ...(copy.background.imageUrl !== undefined
+        ? { imageUrl: sanitizeRealtimeUrl(copy.background.imageUrl, '') }
+        : {}),
+    };
+  }
+  if (Array.isArray(copy.elements)) {
+    copy.elements = copy.elements.slice(0, 120).map((el: any) =>
+      el && el.type === 'image' && el.src !== undefined ? { ...el, src: sanitizeRealtimeUrl(el.src, '') } : el
+    );
+  }
+  return copy;
+}
+
+function sanitizeYoutubeId(raw: unknown): string {
+  const s = String(raw || '').trim();
+  return /^[a-zA-Z0-9_-]{6,20}$/.test(s) ? s : '';
+}
+
+function sanitizeProjectionPatch(raw: Record<string, any>, fallback: ProjectionState): Partial<ProjectionState> {
+  const patch: Partial<ProjectionState> = {};
+  if (raw.mode === 'idle' || raw.mode === 'live' || raw.mode === 'blackout' || raw.mode === 'clear-text') {
+    patch.mode = raw.mode;
+  }
+  if (raw.itemType === 'welcome' || raw.itemType === 'song' || raw.itemType === 'bible' || raw.itemType === 'slide' || raw.itemType === 'image' || raw.itemType === 'video' || raw.itemType === 'youtube') {
+    patch.itemType = raw.itemType;
+  }
+  if (raw.itemId !== undefined) patch.itemId = raw.itemId === null ? null : String(raw.itemId).slice(0, 128);
+  if (typeof raw.title === 'string') patch.title = raw.title.slice(0, 240);
+  if (typeof raw.subtitle === 'string') patch.subtitle = raw.subtitle.slice(0, 400);
+  if (typeof raw.content === 'string') patch.content = raw.content.slice(0, 12000);
+  if (typeof raw.chords === 'string') patch.chords = raw.chords.slice(0, 8000);
+  if (typeof raw.reference === 'string') patch.reference = raw.reference.slice(0, 200);
+  if (typeof raw.sectionLabel === 'string') patch.sectionLabel = raw.sectionLabel.slice(0, 120);
+  if (typeof raw.slideIndex === 'number' && Number.isFinite(raw.slideIndex)) patch.slideIndex = Math.max(0, Math.min(500, Math.floor(raw.slideIndex)));
+  if (typeof raw.totalSlides === 'number' && Number.isFinite(raw.totalSlides)) patch.totalSlides = Math.max(0, Math.min(500, Math.floor(raw.totalSlides)));
+  if (typeof raw.nextLabel === 'string') patch.nextLabel = raw.nextLabel.slice(0, 120);
+  if (typeof raw.nextContent === 'string') patch.nextContent = raw.nextContent.slice(0, 4000);
+  if (typeof raw.nextItemTitle === 'string') patch.nextItemTitle = raw.nextItemTitle.slice(0, 240);
+  if (typeof raw.backgroundUrl === 'string') patch.backgroundUrl = sanitizeRealtimeUrl(raw.backgroundUrl, fallback.backgroundUrl);
+  if (raw.slideRenderMode === 'text' || raw.slideRenderMode === 'image_slide' || raw.slideRenderMode === 'canvas') {
+    patch.slideRenderMode = raw.slideRenderMode;
+  }
+  if (typeof raw.slideImageUrl === 'string') patch.slideImageUrl = sanitizeRealtimeUrl(raw.slideImageUrl, '');
+  if (raw.slideCanvas !== undefined) patch.slideCanvas = sanitizeCanvasData(raw.slideCanvas);
+  if (raw.mediaType === 'none' || raw.mediaType === 'image' || raw.mediaType === 'video' || raw.mediaType === 'youtube') {
+    patch.mediaType = raw.mediaType;
+  }
+  if (typeof raw.mediaUrl === 'string') patch.mediaUrl = sanitizeRealtimeUrl(raw.mediaUrl, '');
+  if (typeof raw.youtubeId === 'string') patch.youtubeId = sanitizeYoutubeId(raw.youtubeId);
+  if (raw.transition === 'fade' || raw.transition === 'slide-up' || raw.transition === 'slide-left' || raw.transition === 'zoom' || raw.transition === 'blur' || raw.transition === 'none') {
+    patch.transition = raw.transition;
+  }
+  if (typeof raw.transitionMs === 'number' && Number.isFinite(raw.transitionMs)) patch.transitionMs = Math.max(0, Math.min(3000, Math.round(raw.transitionMs)));
+  if (typeof raw.bgDarkness === 'number' && Number.isFinite(raw.bgDarkness)) patch.bgDarkness = Math.max(0, Math.min(100, Math.round(raw.bgDarkness)));
+  if (typeof raw.bgBrightness === 'number' && Number.isFinite(raw.bgBrightness)) patch.bgBrightness = Math.max(10, Math.min(200, Math.round(raw.bgBrightness)));
+  if (typeof raw.fontFamily === 'string') patch.fontFamily = raw.fontFamily.slice(0, 60) as ProjectionState['fontFamily'];
+  if (typeof raw.fontSize === 'number' && Number.isFinite(raw.fontSize)) patch.fontSize = Math.max(16, Math.min(140, Math.round(raw.fontSize)));
+  if (typeof raw.textColor === 'string') patch.textColor = raw.textColor.slice(0, 32);
+  if (raw.textAlign === 'left' || raw.textAlign === 'center' || raw.textAlign === 'right') patch.textAlign = raw.textAlign;
+  if (raw.textPosition === 'center' || raw.textPosition === 'lower-third' || raw.textPosition === 'top') patch.textPosition = raw.textPosition;
+  if (raw.textTransform === 'none' || raw.textTransform === 'uppercase') patch.textTransform = raw.textTransform;
+  if (raw.textBackdrop === 'shadow' || raw.textBackdrop === 'box' || raw.textBackdrop === 'gradient') patch.textBackdrop = raw.textBackdrop;
+  if (raw.lyricsSplitMode === 'full' || raw.lyricsSplitMode === '1-line' || raw.lyricsSplitMode === '2-lines' || raw.lyricsSplitMode === '4-lines') patch.lyricsSplitMode = raw.lyricsSplitMode;
+  if (typeof raw.showSongMeta === 'boolean') patch.showSongMeta = raw.showSongMeta;
+  if (typeof raw.videoPlaying === 'boolean') patch.videoPlaying = raw.videoPlaying;
+  if (typeof raw.videoMuted === 'boolean') patch.videoMuted = raw.videoMuted;
+  if (typeof raw.videoVolume === 'number' && Number.isFinite(raw.videoVolume)) patch.videoVolume = Math.max(0, Math.min(100, Math.round(raw.videoVolume)));
+  if (typeof raw.videoLoop === 'boolean') patch.videoLoop = raw.videoLoop;
+  if (typeof raw.videoPositionSec === 'number' && Number.isFinite(raw.videoPositionSec)) patch.videoPositionSec = Math.max(0, raw.videoPositionSec);
+  if (typeof raw.videoDurationSec === 'number' && Number.isFinite(raw.videoDurationSec)) patch.videoDurationSec = Math.max(0, raw.videoDurationSec);
+  if (typeof raw.videoAutoplayMuted === 'boolean') patch.videoAutoplayMuted = raw.videoAutoplayMuted;
+  if (raw.activeEventId !== undefined) patch.activeEventId = raw.activeEventId === null ? null : String(raw.activeEventId).slice(0, 128);
+  if (typeof raw.activeEventName === 'string') patch.activeEventName = raw.activeEventName.slice(0, 200);
+  if (typeof raw.activeEventItemIndex === 'number' && Number.isFinite(raw.activeEventItemIndex)) {
+    patch.activeEventItemIndex = Math.max(0, Math.min(500, Math.floor(raw.activeEventItemIndex)));
+  }
+  return patch;
+}
+
+function sanitizeObsStylePatch(raw: Record<string, any>): Partial<ObsStyleConfig> {
+  const patch: Partial<ObsStyleConfig> = {};
+  if (raw.position === 'lower-third' || raw.position === 'center' || raw.position === 'top-banner') patch.position = raw.position;
+  if (typeof raw.fontFamily === 'string') patch.fontFamily = raw.fontFamily.slice(0, 60) as ObsStyleConfig['fontFamily'];
+  if (typeof raw.fontSize === 'number' && Number.isFinite(raw.fontSize)) patch.fontSize = Math.max(16, Math.min(96, Math.round(raw.fontSize)));
+  if (raw.fontWeight === 'normal' || raw.fontWeight === 'semibold' || raw.fontWeight === 'bold' || raw.fontWeight === 'extrabold') patch.fontWeight = raw.fontWeight;
+  if (raw.fontStyle === 'normal' || raw.fontStyle === 'italic') patch.fontStyle = raw.fontStyle;
+  if (raw.textTransform === 'none' || raw.textTransform === 'uppercase') patch.textTransform = raw.textTransform;
+  if (raw.lineMode === 'auto' || raw.lineMode === '2-lines') patch.lineMode = raw.lineMode;
+  if (typeof raw.textColor === 'string') patch.textColor = raw.textColor.slice(0, 32);
+  if (typeof raw.accentColor === 'string') patch.accentColor = raw.accentColor.slice(0, 32);
+  if (typeof raw.bgOpacity === 'number' && Number.isFinite(raw.bgOpacity)) patch.bgOpacity = Math.max(0, Math.min(1, raw.bgOpacity));
+  if (typeof raw.bgColor === 'string') patch.bgColor = raw.bgColor.slice(0, 32);
+  if (typeof raw.textShadow === 'boolean') patch.textShadow = raw.textShadow;
+  if (raw.animation === 'fade' || raw.animation === 'slide-up' || raw.animation === 'blur' || raw.animation === 'none') patch.animation = raw.animation;
+  if (typeof raw.showReference === 'boolean') patch.showReference = raw.showReference;
+  if (typeof raw.showAccentLine === 'boolean') patch.showAccentLine = raw.showAccentLine;
+  return patch;
+}
+
+function sanitizeAudioTrack(track: any): any {
+  if (!track || typeof track !== 'object') return null;
+  const safeUrl = sanitizeRealtimeUrl(track.url, '');
+  if (!safeUrl && track.url) return null;
+  return {
+    id: String(track.id || uuid()).slice(0, 128),
+    title: String(track.title || 'Pista').slice(0, 200),
+    artist: typeof track.artist === 'string' ? track.artist.slice(0, 150) : undefined,
+    url: safeUrl,
+    durationSec: typeof track.durationSec === 'number' && Number.isFinite(track.durationSec) ? Math.max(0, track.durationSec) : undefined,
+  };
+}
+
+function sanitizeAudioPatch(raw: Record<string, any>): Partial<AudioDeckState> {
+  const patch: Partial<AudioDeckState> = {};
+  if (raw.status === 'playing' || raw.status === 'paused' || raw.status === 'stopped') patch.status = raw.status;
+  if (raw.currentTrack !== undefined) {
+    patch.currentTrack = raw.currentTrack === null ? null : sanitizeAudioTrack(raw.currentTrack);
+  }
+  if (raw.playlistId !== undefined) patch.playlistId = raw.playlistId === null ? null : String(raw.playlistId).slice(0, 128);
+  if (typeof raw.playlistName === 'string') patch.playlistName = raw.playlistName.slice(0, 120);
+  if (typeof raw.volume === 'number' && Number.isFinite(raw.volume)) patch.volume = Math.max(0, Math.min(100, Math.round(raw.volume)));
+  if (typeof raw.muted === 'boolean') patch.muted = raw.muted;
+  if (typeof raw.loop === 'boolean') patch.loop = raw.loop;
+  if (typeof raw.continuous === 'boolean') patch.continuous = raw.continuous;
+  if (typeof raw.fadeMs === 'number' && Number.isFinite(raw.fadeMs)) patch.fadeMs = Math.max(0, Math.min(10000, Math.round(raw.fadeMs)));
+  if (typeof raw.outputDeviceId === 'string') patch.outputDeviceId = raw.outputDeviceId.slice(0, 200);
+  if (typeof raw.outputDeviceLabel === 'string') patch.outputDeviceLabel = raw.outputDeviceLabel.slice(0, 200);
+  if (typeof raw.positionSec === 'number' && Number.isFinite(raw.positionSec)) patch.positionSec = Math.max(0, raw.positionSec);
+  if (Array.isArray(raw.queue)) {
+    patch.queue = raw.queue.slice(0, 100).map(sanitizeAudioTrack).filter(Boolean);
+  }
+  return patch;
+}
 
 interface ConnectedClient {
   ws: WebSocket;
@@ -442,44 +604,83 @@ export function initRealtimeServer(httpServer: http.Server) {
   wss.on('connection', (ws, req) => {
     const url = new URL(req.url || '/ws', 'http://localhost');
     const surfaceParam = (url.searchParams.get('surface') || 'operator') as ConnectedClient['surface'];
-    const token = url.searchParams.get('token') || '';
     const screenKey = url.searchParams.get('key') || '';
 
-    const user = token ? authenticateFromToken(`Bearer ${token}`) : null;
     const requireScreenToken = getSettingValue('require_screen_token', 'false') === 'true';
-    const expectedKey = getSettingValue('screen_access_token', 'CDC-LIVE-2026');
-
+    const expectedKey = getSettingValue('screen_access_token', '');
     const isDisplaySurface = surfaceParam === 'projection' || surfaceParam === 'obs' || surfaceParam === 'stage';
-    const screenAuthorized =
-      Boolean(user) ||
-      (isDisplaySurface && (!requireScreenToken || screenKey === expectedKey));
+
+    const canAccessWithScreenKey = (candidateKey: string) =>
+      isDisplaySurface &&
+      (!requireScreenToken || (expectedKey.length > 0 && timingSafeEqualStrings(candidateKey, expectedKey)));
 
     const client: ConnectedClient = {
       ws,
       surface: ['operator', 'projection', 'obs', 'stage', 'audio'].includes(surfaceParam)
         ? surfaceParam
         : 'operator',
-      user,
-      screenAuthorized,
+      user: null,
+      screenAuthorized: canAccessWithScreenKey(screenKey),
     };
 
-    if (!client.user && !client.screenAuthorized) {
-      ws.send(JSON.stringify({ event: 'auth:required', payload: { message: 'Clave de pantalla o sesión requerida' } }));
-      ws.close(4001, 'No autorizado');
-      return;
+    let registered = false;
+    let authTimeout: ReturnType<typeof setTimeout> | null = null;
+
+    const activateClient = () => {
+      if (registered) return;
+      registered = true;
+      if (authTimeout) {
+        clearTimeout(authTimeout);
+        authTimeout = null;
+      }
+      clients.add(client);
+      recountSurfaces();
+      ws.send(JSON.stringify({ event: 'state:init', payload: state }));
+      broadcast('clients:presence', state.connectedSurfaces);
+    };
+
+    if (client.screenAuthorized) {
+      activateClient();
+    } else {
+      authTimeout = setTimeout(() => {
+        if (!registered && ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ event: 'auth:required', payload: { message: 'Clave de pantalla o sesión requerida' } }));
+          ws.close(4001, 'No autorizado');
+        }
+      }, 4500);
     }
-
-    clients.add(client);
-    recountSurfaces();
-
-    ws.send(JSON.stringify({ event: 'state:init', payload: state }));
-    broadcast('clients:presence', state.connectedSurfaces);
 
     ws.on('message', (raw) => {
       try {
-        const data = JSON.parse(raw.toString()) as { event: string; payload?: any; token?: string };
-        if (data.token && !client.user) {
+        const data = JSON.parse(raw.toString()) as { event: string; payload?: any; token?: string; key?: string };
+        if (typeof data?.token === 'string' && data.token && !client.user) {
           client.user = authenticateFromToken(`Bearer ${data.token}`);
+          if (client.user) {
+            client.screenAuthorized = true;
+          }
+        }
+        if (typeof data?.key === 'string' && data.key && !client.screenAuthorized) {
+          if (canAccessWithScreenKey(data.key)) {
+            client.screenAuthorized = true;
+          }
+        }
+
+        if (data.event === 'auth') {
+          if (client.user || client.screenAuthorized) {
+            activateClient();
+          } else {
+            ws.send(JSON.stringify({ event: 'auth:required', payload: { message: 'Clave de pantalla o sesión requerida' } }));
+            ws.close(4001, 'No autorizado');
+          }
+          return;
+        }
+
+        if (!registered) {
+          if (client.user || client.screenAuthorized) {
+            activateClient();
+          } else {
+            return;
+          }
         }
 
         const actor = client.user;
@@ -491,7 +692,7 @@ export function initRealtimeServer(httpServer: http.Server) {
               ws.send(JSON.stringify({ event: 'error', payload: 'Sin privilegios para operar proyección.' }));
               return;
             }
-            const nextPayload = data.payload || {};
+            const nextPayload = sanitizeProjectionPatch((data.payload || {}) as Record<string, any>, state.projection);
             const nextMediaType =
               nextPayload.mediaType !== undefined ? nextPayload.mediaType : state.projection.mediaType;
             const nextMediaUrl =
@@ -646,10 +847,13 @@ export function initRealtimeServer(httpServer: http.Server) {
 
           case 'obs:update': {
             if (!userHasPermission(actor, 'obs', 'operate')) return;
+            const obsPayload = (data.payload || {}) as Record<string, any>;
             state.obs = {
               ...state.obs,
-              ...data.payload,
-              style: { ...state.obs.style, ...(data.payload?.style || {}) },
+              ...(typeof obsPayload.visible === 'boolean' ? { visible: obsPayload.visible } : {}),
+              ...(typeof obsPayload.templateId === 'string' ? { templateId: obsPayload.templateId.slice(0, 128) } : {}),
+              ...(typeof obsPayload.templateName === 'string' ? { templateName: obsPayload.templateName.slice(0, 120) } : {}),
+              style: { ...state.obs.style, ...sanitizeObsStylePatch((obsPayload.style || {}) as Record<string, any>) },
               updatedAt: ts,
             };
             persistLiveSetting('live_obs_state', state.obs);
@@ -658,15 +862,29 @@ export function initRealtimeServer(httpServer: http.Server) {
           }
 
           case 'stage:profile': {
-            if (actor && !userHasPermission(actor, 'stage', 'operate') && !client.screenAuthorized) return;
+            if (!userHasPermission(actor, 'stage', 'operate')) return;
+            const stagePayload = (data.payload || {}) as Record<string, any>;
             const nextSpeed =
-              typeof data.payload?.marqueeSpeedSec === 'number'
-                ? Math.max(5, Math.min(30, Math.round(data.payload.marqueeSpeedSec)))
+              typeof stagePayload.marqueeSpeedSec === 'number' && Number.isFinite(stagePayload.marqueeSpeedSec)
+                ? Math.max(5, Math.min(30, Math.round(stagePayload.marqueeSpeedSec)))
                 : state.stage.marqueeSpeedSec;
+            const nextFont =
+              typeof stagePayload.fontSize === 'number' && Number.isFinite(stagePayload.fontSize)
+                ? Math.max(18, Math.min(72, Math.round(stagePayload.fontSize)))
+                : state.stage.fontSize;
+            const nextProfile: StageProfile =
+              stagePayload.activeProfile === 'musicos' || stagePayload.activeProfile === 'produccion' || stagePayload.activeProfile === 'pastor'
+                ? stagePayload.activeProfile
+                : state.stage.activeProfile;
             state.stage = {
               ...state.stage,
-              ...data.payload,
+              activeProfile: nextProfile,
+              ...(typeof stagePayload.showClock === 'boolean' ? { showClock: stagePayload.showClock } : {}),
+              ...(typeof stagePayload.showNextStanza === 'boolean' ? { showNextStanza: stagePayload.showNextStanza } : {}),
+              ...(typeof stagePayload.showNextItem === 'boolean' ? { showNextItem: stagePayload.showNextItem } : {}),
+              ...(typeof stagePayload.showChords === 'boolean' ? { showChords: stagePayload.showChords } : {}),
               marqueeSpeedSec: nextSpeed,
+              fontSize: nextFont,
               updatedAt: ts,
             };
             persistLiveSetting('live_stage_state', {
@@ -739,11 +957,13 @@ export function initRealtimeServer(httpServer: http.Server) {
 
           case 'stage:message_ack': {
             if (!client.screenAuthorized && !actor) return;
-            const id = String(data.payload?.id || '');
-            const reader = String(data.payload?.reader || actor?.displayName || 'Tarima');
+            const id = String(data.payload?.id || '').slice(0, 128);
+            const reader = String(data.payload?.reader || actor?.displayName || 'Tarima').trim().slice(0, 60) || 'Tarima';
             const target = state.stage.messages.find((m) => m.id === id);
             if (target) {
-              if (!target.ackedBy.includes(reader)) target.ackedBy.push(reader);
+              if (!target.ackedBy.includes(reader) && target.ackedBy.length < 25) {
+                target.ackedBy.push(reader);
+              }
               target.ackedAt = ts;
               db.prepare(`UPDATE StageMessages SET acked_by_json = ?, acked_at = ?, updated_at = ? WHERE id = ?`).run(
                 JSON.stringify(target.ackedBy),
@@ -816,7 +1036,7 @@ export function initRealtimeServer(httpServer: http.Server) {
           case 'audio:command': {
             if (!userHasPermission(actor, 'audio', 'operate')) return;
             const deck = data.payload?.deck === 'secondary' ? 'secondary' : 'primary';
-            const patch = data.payload?.patch || {};
+            const patch = sanitizeAudioPatch((data.payload?.patch || {}) as Record<string, any>);
             updateAudioDeckFromServer(deck, patch);
             break;
           }
@@ -827,9 +1047,15 @@ export function initRealtimeServer(httpServer: http.Server) {
     });
 
     ws.on('close', () => {
-      clients.delete(client);
-      recountSurfaces();
-      broadcast('clients:presence', state.connectedSurfaces);
+      if (authTimeout) {
+        clearTimeout(authTimeout);
+        authTimeout = null;
+      }
+      if (registered) {
+        clients.delete(client);
+        recountSurfaces();
+        broadcast('clients:presence', state.connectedSurfaces);
+      }
     });
   });
 

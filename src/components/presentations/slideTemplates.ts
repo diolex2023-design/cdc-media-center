@@ -17,6 +17,26 @@ export interface SlideTemplatePreset {
 
 export const SANCTUARY_BACKDROPS = [
   {
+    id: 'cielo-lago-nocturno',
+    label: 'Cielo Nocturno y Lago',
+    url: '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku_089a0741.jfif',
+  },
+  {
+    id: 'via-lactea-montanas',
+    label: 'Vía Láctea en las Montañas',
+    url: '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku__1__e4f6adaf.jfif',
+  },
+  {
+    id: 'oceano-amanecer',
+    label: 'Océano al Amanecer',
+    url: '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku__2__c2145bbb.jfif',
+  },
+  {
+    id: 'destellos-dorados-bokeh',
+    label: 'Destellos Dorados Bokeh',
+    url: '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku__3__7f1715bc.jfif',
+  },
+  {
     id: 'sanctuary-cyan',
     label: 'Santuario Profundo',
     url: '/src/assets/images/sanctuary_deep_cyan_1795892933091.jpg',

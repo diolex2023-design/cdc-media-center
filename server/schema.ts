@@ -215,7 +215,7 @@ export const SlideRowSchema = z.object({
 });
 
 export const MediaTypeEnum = z.enum(['image', 'video', 'audio', 'youtube']);
-export const MediaSourceEnum = z.enum(['local', 'drive', 'youtube']);
+export const MediaSourceEnum = z.enum(['local', 'drive', 'youtube', 'remote', 'url']);
 
 export const MediaAssetRowSchema = z.object({
   ...BaseEntityFields,
@@ -508,6 +508,14 @@ export const YouTubeCreateSchema = z.object({
     .trim()
     .regex(/^[a-zA-Z0-9_-]{6,20}$/, 'ID de YouTube inválido.'),
   category: z.string().trim().max(80).optional().default('youtube'),
+});
+
+export const MediaUrlCreateSchema = z.object({
+  title: z.string().trim().max(200).optional(),
+  url: z.string().trim().min(1, 'Ingresa una URL válida (https://...).').max(2000),
+  media_type: z.enum(['image', 'video', 'audio']).optional(),
+  mediaType: z.enum(['image', 'video', 'audio']).optional(),
+  category: z.string().trim().max(80).optional(),
 });
 
 export const DriveConnectionCreateSchema = z.object({

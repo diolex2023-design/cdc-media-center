@@ -38,15 +38,19 @@ service cloud.firestore {
       return isEmailVerified() && request.auth.token.email == 'diolex2023@gmail.com';
     }
 
+    function userProfilePath() {
+      return /databases/$(database)/documents/users/$(request.auth.uid);
+    }
+
+    function isAdminActive() {
+      return !exists(userProfilePath()) || get(userProfilePath()).data.isActive == true;
+    }
+
     function isAdmin() {
       return isEmailVerified() && (
         isBootstrappedAdminEmail() ||
-        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+        (exists(/databases/$(database)/documents/admins/$(request.auth.uid)) && isAdminActive())
       );
-    }
-
-    function userProfilePath() {
-      return /databases/$(database)/documents/users/$(request.auth.uid);
     }
 
     function isActiveMember() {
@@ -86,6 +90,18 @@ service cloud.firestore {
       ];
     }
 
+    function isSafeMediaUrl(url, allowDataUri) {
+      return url is string && (
+        url == '' ||
+        url.matches('^/[^/].*') ||
+        url.matches('^https?://.*') ||
+        (
+          allowDataUri &&
+          url.matches('^data:(image/(png|jpeg|jpg|webp|gif|bmp|avif)|audio/(mpeg|mp3|wav|x-wav|wave|aac|mp4|x-m4a|ogg|flac|webm)|video/(mp4|webm|quicktime|ogg|x-matroska|x-m4v));base64,[A-Za-z0-9+/=]+$')
+        )
+      );
+    }
+
     // -------------------------------------------------------------------------
     // Entity Validation Blueprints
     // -------------------------------------------------------------------------
@@ -102,7 +118,7 @@ service cloud.firestore {
         data.keys().hasOnly(['uid', 'displayName', 'avatarUrl', 'roleSlug', 'isActive', 'ministryIds', 'createdAt', 'updatedAt']) &&
         data.uid is string && data.uid == docId && data.uid.size() <= 128 &&
         data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
-        (!('avatarUrl' in data) || (data.avatarUrl is string && data.avatarUrl.size() <= 500)) &&
+        (!('avatarUrl' in data) || (data.avatarUrl is string && data.avatarUrl.size() <= 500 && isSafeMediaUrl(data.avatarUrl, false))) &&
         data.roleSlug is string && isValidRoleSlug(data.roleSlug) &&
         data.isActive is bool &&
         data.ministryIds is list && data.ministryIds.size() <= 20 &&
@@ -127,7 +143,7 @@ service cloud.firestore {
         data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
         data.description is string && data.description.size() <= 400 &&
         data.isSystem is bool &&
-        data.permissions is map &&
+        data.permissions is map && data.permissions.keys().size() <= 30 &&
         data.updatedAt is timestamp;
     }
 
@@ -151,7 +167,7 @@ service cloud.firestore {
         data.musicalKey is string && data.musicalKey.size() <= 24 &&
         data.bpm is number && data.bpm >= 0 && data.bpm <= 400 &&
         data.category is string && data.category.size() <= 60 &&
-        data.backgroundUrl is string && data.backgroundUrl.size() <= 1000 &&
+        data.backgroundUrl is string && data.backgroundUrl.size() <= 1000 && isSafeMediaUrl(data.backgroundUrl, false) &&
         data.sections is list && data.sections.size() <= 40 &&
         (data.sections.size() == 0 || data.sections[0] is map) &&
         data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
@@ -183,11 +199,11 @@ service cloud.firestore {
         data.title is string && data.title.size() <= 200 &&
         data.body is string && data.body.size() <= 8000 &&
         data.notes is string && data.notes.size() <= 4000 &&
-        data.backgroundUrl is string && data.backgroundUrl.size() <= 2000 &&
+        data.backgroundUrl is string && data.backgroundUrl.size() <= 2000 && isSafeMediaUrl(data.backgroundUrl, false) &&
         data.layoutType is string && data.layoutType.size() <= 40 &&
         data.renderMode in ['text', 'image_slide', 'canvas'] &&
-        data.slideImageUrl is string && data.slideImageUrl.size() <= 350000 &&
-        (!('canvasData' in data) || data.canvasData is map) &&
+        data.slideImageUrl is string && data.slideImageUrl.size() <= 350000 && isSafeMediaUrl(data.slideImageUrl, true) &&
+        (!('canvasData' in data) || (data.canvasData is map && data.canvasData.keys().size() <= 15)) &&
         data.sortOrder is number && data.sortOrder >= 0 && data.sortOrder <= 500 &&
         data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
         data.updatedAt is timestamp;
@@ -218,7 +234,7 @@ service cloud.firestore {
         data.title is string && data.title.size() >= 1 && data.title.size() <= 180 &&
         data.mediaType in ['image', 'video', 'audio', 'youtube'] &&
         data.sourceType in ['local', 'youtube', 'drive', 'url'] &&
-        data.url is string && data.url.size() <= 750000 &&
+        data.url is string && data.url.size() <= 750000 && isSafeMediaUrl(data.url, true) &&
         data.mimeType is string && data.mimeType.size() <= 120 &&
         data.fileSize is number && data.fileSize >= 0 &&
         data.durationSec is number && data.durationSec >= 0 &&
@@ -237,7 +253,7 @@ service cloud.firestore {
         data.keys().hasOnly(['name', 'description', 'style', 'isDefault', 'isActive', 'ownerId', 'updatedAt']) &&
         data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
         data.description is string && data.description.size() <= 300 &&
-        data.style is map &&
+        data.style is map && data.style.keys().size() <= 30 &&
         data.isDefault is bool &&
         data.isActive is bool &&
         data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
@@ -274,7 +290,7 @@ service cloud.firestore {
         data.action is string && data.action.size() >= 1 && data.action.size() <= 80 &&
         data.entityType is string && data.entityType.size() <= 60 &&
         data.entityId is string && data.entityId.size() <= 128 &&
-        data.details is map &&
+        data.details is map && data.details.keys().size() <= 25 &&
         data.createdAt is timestamp;
     }
 
@@ -283,9 +299,13 @@ service cloud.firestore {
         data.keys().hasOnly(['uiTheme', 'projection', 'obs', 'stage', 'audio', 'updatedBy', 'updatedAt']) &&
         data.uiTheme in ['original', 'minimalist', 'colorful'] &&
         data.projection is map &&
-        data.obs is map &&
-        data.stage is map &&
-        data.audio is map &&
+        data.projection.keys().size() <= 65 &&
+        (!('backgroundUrl' in data.projection) || (data.projection.backgroundUrl is string && data.projection.backgroundUrl.size() <= 750000 && isSafeMediaUrl(data.projection.backgroundUrl, true))) &&
+        (!('mediaUrl' in data.projection) || (data.projection.mediaUrl is string && data.projection.mediaUrl.size() <= 750000 && isSafeMediaUrl(data.projection.mediaUrl, true))) &&
+        (!('slideImageUrl' in data.projection) || (data.projection.slideImageUrl is string && data.projection.slideImageUrl.size() <= 750000 && isSafeMediaUrl(data.projection.slideImageUrl, true))) &&
+        data.obs is map && data.obs.keys().size() <= 15 &&
+        data.stage is map && data.stage.keys().size() <= 20 &&
+        data.audio is map && data.audio.keys().size() <= 10 &&
         data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128 &&
         data.updatedAt is timestamp;
     }
@@ -511,8 +531,12 @@ service cloud.firestore {
     }
 
     match /settings/{settingKey} {
-      allow get: if isValidId(settingKey) && (settingKey == 'public_bootstrap' || isActiveMember());
-      allow list: if isActiveMember();
+      allow get: if isValidId(settingKey) && (
+        settingKey in ['public_bootstrap', 'screen_lock'] ||
+        (settingKey in ['ui_theme', 'church_name'] && isActiveMember()) ||
+        isAdmin()
+      );
+      allow list: if isAdmin();
       allow create, update: if isValidId(settingKey) && isAdmin() &&
         isValidSetting(incoming(), settingKey) &&
         incoming().updatedAt == request.time;
@@ -551,7 +575,16 @@ service cloud.firestore {
         isValidBibleChapter(incoming(), chapterId) &&
         incoming().ownerId == existing().ownerId &&
         incoming().updatedAt == request.time &&
-        (isAdmin() || incoming().diff(existing()).affectedKeys().hasOnly(['verses', 'isActive', 'updatedAt']));
+        (
+          isAdmin() ||
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['verses', 'isActive', 'updatedAt']) &&
+            (
+              existing().ownerId == request.auth.uid ||
+              (incoming().isActive == true && incoming().verses.size() >= existing().verses.size())
+            )
+          )
+        );
       allow delete: if isValidId(chapterId) && isAdmin();
     }
   }

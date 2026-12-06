@@ -105,13 +105,11 @@ export function useMediaSocket(surface: 'operator' | 'projection' | 'obs' | 'sta
         const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
         wsBase = `${protocol}//${window.location.host}`;
       }
-      const token = getAuthToken() || '';
       const params = new URLSearchParams({ surface });
-      if (token) params.set('token', token);
-      if (screenKey) params.set('key', screenKey);
 
       const ws = new WebSocket(`${wsBase}/ws?${params.toString()}`);
       wsRef.current = ws;
+      let rejectedAuth = false;
 
       ws.onopen = () => {
         if (unmounted) return;
@@ -120,12 +118,21 @@ export function useMediaSocket(surface: 'operator' | 'projection' | 'obs' | 'sta
         setConnected(true);
         setAuthError(null);
         setBackendError(null);
+        const token = getAuthToken() || undefined;
+        if (token || screenKey) {
+          try {
+            ws.send(JSON.stringify({ event: 'auth', token, key: screenKey || undefined }));
+          } catch {
+            // ignore send race on closing socket
+          }
+        }
       };
 
       ws.onmessage = (ev) => {
         try {
           const msg = JSON.parse(ev.data);
           if (msg.event === 'auth:required') {
+            rejectedAuth = true;
             setAuthError(msg.payload?.message || 'Autorización de pantalla requerida');
             return;
           }
@@ -179,9 +186,13 @@ export function useMediaSocket(surface: 'operator' | 'projection' | 'obs' | 'sta
         }
       };
 
-      ws.onclose = async () => {
+      ws.onclose = async (ev) => {
         if (unmounted) return;
         setConnected(false);
+
+        if (rejectedAuth || ev.code === 4001) {
+          return;
+        }
 
         // Fall back immediately to Firebase Cloud (or standalone) if WS backend isn't reachable on initial connect
         if (!hasEverOpenedRef.current && getDataModePreference() !== 'server') {

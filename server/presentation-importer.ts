@@ -30,12 +30,15 @@ export interface ImportedPresentationResult {
 
 const TARGET_W = 1920;
 const TARGET_H = 1080;
+const MAX_ZIP_ENTRIES = 2500;
+const MAX_DECOMPRESSED_BYTES = 180 * 1024 * 1024;
 
 const objParser = new XMLParser({
   ignoreAttributes: false,
   attributeNamePrefix: '@_',
   removeNSPrefix: false,
   trimValues: false,
+  processEntities: false,
 });
 
 const orderedParser = new XMLParser({
@@ -43,6 +46,7 @@ const orderedParser = new XMLParser({
   attributeNamePrefix: '@_',
   preserveOrder: true,
   trimValues: false,
+  processEntities: false,
 });
 
 function asArray<T>(v: T | T[] | undefined | null): T[] {
@@ -81,9 +85,30 @@ async function resolveCommandExists(cmd: string): Promise<boolean> {
 
 function resolveZipRelativePath(baseFilePath: string, target: string): string {
   if (!target) return '';
-  if (target.startsWith('/')) return target.replace(/^\/+/, '');
+  if (target.startsWith('/')) {
+    const clean = path.posix.normalize(target.replace(/^\/+/, ''));
+    return clean.startsWith('..') ? '' : clean;
+  }
   const baseDir = path.posix.dirname(baseFilePath);
-  return path.posix.normalize(path.posix.join(baseDir, target));
+  const clean = path.posix.normalize(path.posix.join(baseDir, target));
+  return clean.startsWith('..') ? '' : clean;
+}
+
+function assertSafeZipArchive(zip: JSZip): void {
+  const entries = Object.values(zip.files);
+  if (entries.length > MAX_ZIP_ENTRIES) {
+    throw new Error('El archivo PPTX contiene demasiadas entradas internas y excede el límite de seguridad.');
+  }
+  let declaredTotal = 0;
+  for (const entry of entries) {
+    const uSize = Number((entry as any)?._data?.uncompressedSize || 0);
+    if (Number.isFinite(uSize) && uSize > 0) {
+      declaredTotal += uSize;
+      if (declaredTotal > MAX_DECOMPRESSED_BYTES) {
+        throw new Error('El archivo PPTX excede el límite máximo de descompresión permitido (180 MB).');
+      }
+    }
+  }
 }
 
 async function readRelsMap(
@@ -428,6 +453,9 @@ async function resolveBackgroundSvg(
 }
 
 export async function importPdfSlides(buffer: Buffer, originalName: string): Promise<ImportedPresentationResult> {
+  if (buffer.length < 5 || buffer.subarray(0, 5).toString('ascii') !== '%PDF-') {
+    throw new Error('El archivo PDF no tiene una cabecera %PDF- válida.');
+  }
   const hasGs = await resolveCommandExists('gs');
   if (!hasGs) {
     throw new Error('Ghostscript no está disponible en el servidor para convertir PDF.');
@@ -473,6 +501,9 @@ export async function importPdfSlides(buffer: Buffer, originalName: string): Pro
       const srcPath = path.join(tempDir, files[i]);
       const destName = `slide-${uuid()}.png`;
       const destPath = path.resolve(UPLOADS_DIR, destName);
+      if (!destPath.startsWith(UPLOADS_DIR + path.sep)) {
+        throw new Error('Ruta de archivo de destino inválida.');
+      }
       fs.copyFileSync(srcPath, destPath);
       const url = `/uploads/${destName}`;
       slides.push({
@@ -500,6 +531,7 @@ export async function importPdfSlides(buffer: Buffer, originalName: string): Pro
 
 export async function importPptxSlides(buffer: Buffer, originalName: string): Promise<ImportedPresentationResult> {
   const zip = await JSZip.loadAsync(buffer);
+  assertSafeZipArchive(zip);
   const presFile = zip.file('ppt/presentation.xml');
   if (!presFile) {
     throw new Error('El archivo PPTX no contiene estructura válida de PowerPoint.');
@@ -931,6 +963,9 @@ export async function importPptxSlides(buffer: Buffer, originalName: string): Pr
     const pngBuffer = resvg.render().asPng();
     const destName = `slide-${uuid()}.png`;
     const destPath = path.resolve(UPLOADS_DIR, destName);
+    if (!destPath.startsWith(UPLOADS_DIR + path.sep)) {
+      throw new Error('Ruta de archivo de destino inválida.');
+    }
     fs.writeFileSync(destPath, pngBuffer);
     const url = `/uploads/${destName}`;
 

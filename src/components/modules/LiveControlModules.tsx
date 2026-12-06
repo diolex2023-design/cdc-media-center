@@ -145,6 +145,26 @@ const PreviewVideoMonitor: React.FC<{
 
 const BUNDLED_SANCTUARY_BACKDROPS = [
   {
+    id: 'bk-cielo-lago',
+    title: 'Cielo Nocturno y Lago',
+    url: '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku_089a0741.jfif',
+  },
+  {
+    id: 'bk-via-lactea',
+    title: 'Vía Láctea en las Montañas',
+    url: '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku__1__e4f6adaf.jfif',
+  },
+  {
+    id: 'bk-oceano-amanecer',
+    title: 'Océano al Amanecer',
+    url: '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku__2__c2145bbb.jfif',
+  },
+  {
+    id: 'bk-bokeh-dorado',
+    title: 'Destellos Dorados Bokeh',
+    url: '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku__3__7f1715bc.jfif',
+  },
+  {
     id: 'bk-worship',
     title: 'Adoración Dorada',
     url: '/src/assets/images/worship_golden_rays_1795892933164.jpg',
@@ -383,13 +403,20 @@ export const DashboardModule: React.FC<{
     onNavigate('projection');
   };
 
-  const backdropPool = [
-    ...BUNDLED_SANCTUARY_BACKDROPS,
-    ...mediaAssets
-      .filter((m) => m.media_type === 'image')
-      .slice(0, 5)
-      .map((img) => ({ id: img.id, title: img.title, url: img.url })),
-  ];
+  const backdropPool = (() => {
+    const combined = [
+      ...mediaAssets
+        .filter((m) => m.media_type === 'image')
+        .map((img) => ({ id: img.id, title: img.title, url: img.url })),
+      ...BUNDLED_SANCTUARY_BACKDROPS,
+    ];
+    const seen = new Set<string>();
+    return combined.filter((item) => {
+      if (!item.url || seen.has(item.url)) return false;
+      seen.add(item.url);
+      return true;
+    });
+  })();
 
   return (
     <div className="space-y-5">
@@ -825,8 +852,8 @@ export const DashboardModule: React.FC<{
                     Cerrar
                   </button>
                 </div>
-                <div className="grid grid-cols-5 gap-1.5">
-                  {backdropPool.slice(0, 5).map((bg) => (
+                <div className="grid grid-cols-4 sm:grid-cols-5 gap-1.5 max-h-36 overflow-y-auto pr-0.5">
+                  {backdropPool.slice(0, 15).map((bg) => (
                     <button
                       key={bg.id}
                       type="button"
@@ -3139,11 +3166,23 @@ export const ProjectionControlModule: React.FC<{
                       Restablecer todo
                     </button>
                   </div>
-                  <div className="grid grid-cols-3 gap-1.5">
-                    {media
-                      .filter((m) => m.media_type === 'image')
-                      .slice(0, 6)
-                      .map((img) => (
+                  <div className="grid grid-cols-3 gap-1.5 max-h-44 overflow-y-auto pr-0.5">
+                    {(() => {
+                      const combined = [
+                        ...media
+                          .filter((m) => m.media_type === 'image')
+                          .map((img) => ({ id: img.id, title: img.title, url: img.url })),
+                        ...BUNDLED_SANCTUARY_BACKDROPS,
+                      ];
+                      const seen = new Set<string>();
+                      return combined
+                        .filter((item) => {
+                          if (!item.url || seen.has(item.url)) return false;
+                          seen.add(item.url);
+                          return true;
+                        })
+                        .slice(0, 12);
+                    })().map((img) => (
                         <button
                           type="button"
                           key={img.id}

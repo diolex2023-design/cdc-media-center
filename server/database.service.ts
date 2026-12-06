@@ -184,6 +184,7 @@ export class DatabaseService {
     this.createIndexes();
     this.seedInitialData();
     this.ensureExpandedBibleCatalog();
+    this.ensureCustomBackgrounds();
     this.initialized = true;
     this.lastReport = this.verifyCompatibility();
 
@@ -1291,7 +1292,7 @@ export class DatabaseService {
       insertSetting.run(uuid(), 'church_name', 'Casa de Campeones', 0, 'Nombre oficial de la congregación', ts, ts);
       insertSetting.run(uuid(), 'ui_theme', 'original', 0, 'Apariencia global de la interfaz (original | minimalist | colorful)', ts, ts);
       insertSetting.run(uuid(), 'require_screen_token', 'false', 0, 'Exigir clave de acceso para /obs/lyrics y /stage', ts, ts);
-      insertSetting.run(uuid(), 'screen_access_token', encryptSecret('CDC-LIVE-2026'), 1, 'Clave protegida para pantallas OBS y Tarima', ts, ts);
+      insertSetting.run(uuid(), 'screen_access_token', encryptSecret(crypto.randomBytes(12).toString('hex')), 1, 'Clave protegida para pantallas OBS y Tarima', ts, ts);
       insertSetting.run(uuid(), 'cloud_sync_url', process.env.CDC_CLOUD_SYNC_URL || '', 0, 'Endpoint remoto PostgreSQL Sync', ts, ts);
     });
   }
@@ -1677,6 +1678,65 @@ export class DatabaseService {
           }
         }
       }
+    });
+  }
+
+  public ensureCustomBackgrounds(): void {
+    const existingFlag = this.connection
+      .prepare(`SELECT id FROM Settings WHERE key = 'custom_backgrounds_v1' AND deleted_at IS NULL LIMIT 1`)
+      .get();
+    if (existingFlag) return;
+
+    const ts = nowIso();
+    const presets = [
+      {
+        id: 'media_bg_cielo_lago_nocturno',
+        title: 'Cielo Nocturno y Lago',
+        url: '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku_089a0741.jfif',
+        category: 'fondos',
+        tags: 'noche,lago,montanas,adoracion,cielo',
+      },
+      {
+        id: 'media_bg_via_lactea_montanas',
+        title: 'Vía Láctea en las Montañas',
+        url: '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku__1__e4f6adaf.jfif',
+        category: 'fondos',
+        tags: 'estrellas,via lactea,montanas,adoracion',
+      },
+      {
+        id: 'media_bg_oceano_amanecer',
+        title: 'Océano al Amanecer',
+        url: '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku__2__c2145bbb.jfif',
+        category: 'oracion',
+        tags: 'oceano,amanecer,oracion,calma',
+      },
+      {
+        id: 'media_bg_destellos_dorados_bokeh',
+        title: 'Destellos Dorados Bokeh',
+        url: '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku__3__7f1715bc.jfif',
+        category: 'fondos',
+        tags: 'bokeh,dorado,azul,adoracion',
+      },
+    ];
+
+    const findByUrl = this.connection.prepare(
+      `SELECT id FROM MediaAssets WHERE url = ? AND deleted_at IS NULL LIMIT 1`
+    );
+    const insertMedia = this.connection.prepare(
+      `INSERT OR IGNORE INTO MediaAssets (id, title, media_type, source_type, url, mime_type, duration_sec, category, tags, youtube_id, offline_cached, created_at, updated_at)
+       VALUES (?, ?, 'image', 'local', ?, 'image/jpeg', 0, ?, ?, '', 1, ?, ?)`
+    );
+    const insertSetting = this.connection.prepare(
+      `INSERT OR IGNORE INTO Settings (id, key, value_encrypted, is_secret, description, created_at, updated_at) VALUES (?, 'custom_backgrounds_v1', 'seeded', 0, 'Fondos personalizados CDC incluidos', ?, ?)`
+    );
+
+    this.transaction(() => {
+      for (const bg of presets) {
+        if (!findByUrl.get(bg.url)) {
+          insertMedia.run(bg.id, bg.title, bg.url, bg.category, bg.tags, ts, ts);
+        }
+      }
+      insertSetting.run(uuid(), ts, ts);
     });
   }
 }

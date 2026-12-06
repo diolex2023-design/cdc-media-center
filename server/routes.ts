@@ -14,7 +14,7 @@ import {
   requirePermission,
   userHasPermission,
 } from './auth';
-import { encryptSecret, hashPassword } from './crypto';
+import { encryptSecret, hashPassword, timingSafeEqualStrings } from './crypto';
 import { UPLOADS_DIR, db, enqueueSync, getSchemaCompatibilityReport, nowIso, uuid, writeAuditLog } from './db';
 import {
   broadcastFullState,
@@ -40,6 +40,7 @@ import {
   EventItemsReorderSchema,
   EventStatusUpdateSchema,
   EventUpdateSchema,
+  MediaUrlCreateSchema,
   MinistryCreateSchema,
   MinistryMemberInputSchema,
   ObsTemplateCreateSchema,
@@ -127,6 +128,96 @@ function resolveSafeUploadExt(filename: string, mediaType: 'image' | 'audio' | '
   return DEFAULT_EXT_BY_TYPE[mediaType];
 }
 
+function bufferMatchesMediaMagicBytes(buf: Buffer, mediaType: 'image' | 'audio' | 'video', ext: string): boolean {
+  if (buf.length < 4) return false;
+  // Block HTML, XML, SVG, scripts masquerading as binary media
+  const headText = buf.subarray(0, Math.min(buf.length, 64)).toString('utf8').trimStart().toLowerCase();
+  if (headText.startsWith('<!doctype') || headText.startsWith('<html') || headText.startsWith('<svg') || headText.startsWith('<script') || headText.startsWith('<?xml')) {
+    return false;
+  }
+  const hasAt = (offset: number, ascii: string) =>
+    buf.length >= offset + ascii.length && buf.subarray(offset, offset + ascii.length).toString('ascii') === ascii;
+
+  if (mediaType === 'image') {
+    if (ext === '.jpg' || ext === '.jpeg') return buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
+    if (ext === '.png') return buf.length >= 8 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47;
+    if (ext === '.gif') return hasAt(0, 'GIF8');
+    if (ext === '.bmp') return buf[0] === 0x42 && buf[1] === 0x4d;
+    if (ext === '.webp') return hasAt(0, 'RIFF') && hasAt(8, 'WEBP');
+    if (ext === '.avif') return hasAt(4, 'ftyp');
+    return false;
+  }
+
+  if (mediaType === 'audio') {
+    if (ext === '.mp3') {
+      return hasAt(0, 'ID3') || (buf[0] === 0xff && (buf[1] & 0xe0) === 0xe0);
+    }
+    if (ext === '.wav') return hasAt(0, 'RIFF') && hasAt(8, 'WAVE');
+    if (ext === '.ogg') return hasAt(0, 'OggS');
+    if (ext === '.flac') return hasAt(0, 'fLaC');
+    if (ext === '.m4a') return hasAt(4, 'ftyp');
+    if (ext === '.aac') return hasAt(0, 'ADIF') || (buf[0] === 0xff && (buf[1] & 0xf6) === 0xf0) || hasAt(4, 'ftyp');
+    if (ext === '.webm') return buf[0] === 0x1a && buf[1] === 0x45 && buf[2] === 0xdf && buf[3] === 0xa3;
+    return false;
+  }
+
+  // video
+  if (ext === '.mp4' || ext === '.m4v') return hasAt(4, 'ftyp');
+  if (ext === '.mov') return hasAt(4, 'ftyp') || hasAt(4, 'moov') || hasAt(4, 'mdat') || hasAt(4, 'wide') || hasAt(4, 'free');
+  if (ext === '.webm' || ext === '.mkv') return buf[0] === 0x1a && buf[1] === 0x45 && buf[2] === 0xdf && buf[3] === 0xa3;
+  if (ext === '.ogv') return hasAt(0, 'OggS');
+  return false;
+}
+
+function fileMatchesMediaMagicBytes(filePath: string, mediaType: 'image' | 'audio' | 'video', ext: string): boolean {
+  let fd: number | null = null;
+  try {
+    fd = fs.openSync(filePath, 'r');
+    const header = Buffer.alloc(64);
+    const bytesRead = fs.readSync(fd, header, 0, 64, 0);
+    return bufferMatchesMediaMagicBytes(header.subarray(0, bytesRead), mediaType, ext);
+  } catch {
+    return false;
+  } finally {
+    if (fd !== null) {
+      try {
+        fs.closeSync(fd);
+      } catch {
+        // ignore
+      }
+    }
+  }
+}
+
+const AUTH_RATE_WINDOW_MS = 15 * 60 * 1000;
+const AUTH_MAX_ATTEMPTS = 12;
+const authAttemptsMap = new Map<string, number[]>();
+
+function isAuthRateLimited(key: string): boolean {
+  const now = Date.now();
+  if (authAttemptsMap.size > 500) {
+    for (const [k, stamps] of authAttemptsMap.entries()) {
+      const fresh = stamps.filter((t) => now - t < AUTH_RATE_WINDOW_MS);
+      if (fresh.length === 0) authAttemptsMap.delete(k);
+      else authAttemptsMap.set(k, fresh);
+    }
+  }
+  const list = (authAttemptsMap.get(key) || []).filter((t) => now - t < AUTH_RATE_WINDOW_MS);
+  authAttemptsMap.set(key, list);
+  return list.length >= AUTH_MAX_ATTEMPTS;
+}
+
+function recordAuthAttempt(key: string): void {
+  const now = Date.now();
+  const list = (authAttemptsMap.get(key) || []).filter((t) => now - t < AUTH_RATE_WINDOW_MS);
+  list.push(now);
+  authAttemptsMap.set(key, list);
+}
+
+function clearAuthAttempts(key: string): void {
+  authAttemptsMap.delete(key);
+}
+
 function isSafeAssetUrl(rawUrl: string): boolean {
   const trimmed = String(rawUrl || '').trim();
   if (!trimmed) return true;
@@ -201,13 +292,17 @@ export async function registerApiRoutes(app: FastifyInstance) {
     const uiTheme = rawTheme === 'minimalist' || rawTheme === 'colorful' ? rawTheme : 'original';
     return {
       needsBootstrap: !hasAnyUsers(),
-      hasEnvPasscode: Boolean(process.env.CDC_ADMIN_PASSCODE?.trim()),
       churchName: getSettingValue('church_name', 'Casa de Campeones'),
       uiTheme,
     };
   });
 
   app.post('/api/auth/bootstrap', async (req, reply) => {
+    const rateKey = `bootstrap:${req.ip}`;
+    if (isAuthRateLimited(rateKey)) {
+      return reply.code(429).send({ error: 'Demasiados intentos. Espera unos minutos antes de reintentar.' });
+    }
+    recordAuthAttempt(rateKey);
     const parsed = parseWithSchema(AuthBootstrapSchema, req.body || {});
     if (!parsed.success) {
       return reply.code(400).send({ error: parsed.error });
@@ -219,6 +314,7 @@ export async function registerApiRoutes(app: FastifyInstance) {
         parsed.data.password,
         req.ip
       );
+      clearAuthAttempts(rateKey);
       return result;
     } catch (err: any) {
       return reply.code(400).send({ error: err.message || 'Error al configurar administrador inicial.' });
@@ -230,20 +326,32 @@ export async function registerApiRoutes(app: FastifyInstance) {
     if (!parsed.success) {
       return reply.code(400).send({ error: parsed.error });
     }
+    const rateKey = `login:${req.ip}:${parsed.data.email.toLowerCase()}`;
+    if (isAuthRateLimited(rateKey)) {
+      return reply.code(429).send({ error: 'Demasiados intentos fallidos. Espera 15 minutos e intenta nuevamente.' });
+    }
     const res = loginWithCredentials(parsed.data.email, parsed.data.password, req.ip);
     if (!res) {
+      recordAuthAttempt(rateKey);
       return reply.code(401).send({ error: 'Credenciales inválidas o cuenta desactivada.' });
     }
+    clearAuthAttempts(rateKey);
     return res;
   });
 
   app.post('/api/auth/register', async (req, reply) => {
+    const rateKey = `register:${req.ip}`;
+    if (isAuthRateLimited(rateKey)) {
+      return reply.code(429).send({ error: 'Demasiados registros desde esta dirección. Intenta más tarde.' });
+    }
+    recordAuthAttempt(rateKey);
     const parsed = parseWithSchema(AuthRegisterSchema, req.body || {});
     if (!parsed.success) {
       return reply.code(400).send({ error: parsed.error });
     }
     try {
       const res = registerNewUser(parsed.data.email, parsed.data.displayName, parsed.data.password, req.ip);
+      clearAuthAttempts(rateKey);
       return res;
     } catch (err: any) {
       const code = err?.statusCode === 409 ? 409 : 400;
@@ -266,11 +374,15 @@ export async function registerApiRoutes(app: FastifyInstance) {
 
   // Live State & Screen Token verification
   app.get('/api/live/state', async (req: AuthenticatedRequest, reply) => {
-    const key = (req.query as any)?.key || '';
+    const key = String((req.query as any)?.key || '');
     const requireScreenToken = getSettingValue('require_screen_token', 'false') === 'true';
-    const expectedKey = getSettingValue('screen_access_token', 'CDC-LIVE-2026');
-    const authUser = req.headers.authorization ? requireAuth(req, reply) : null;
-    if (!authUser && requireScreenToken && key !== expectedKey) {
+    const expectedKey = getSettingValue('screen_access_token', '');
+    let authUser = null;
+    if (req.headers.authorization) {
+      authUser = requireAuth(req, reply);
+      if (!authUser) return;
+    }
+    if (!authUser && requireScreenToken && (!expectedKey || !timingSafeEqualStrings(key, expectedKey))) {
       return reply.code(401).send({ error: 'Clave de acceso de pantalla requerida.' });
     }
     return getLiveState();
@@ -1054,6 +1166,17 @@ export async function registerApiRoutes(app: FastifyInstance) {
       return reply.code(400).send({ error: 'El archivo subido está vacío.' });
     }
 
+    if (!fileMatchesMediaMagicBytes(destPath, mediaType, ext)) {
+      try {
+        fs.unlinkSync(destPath);
+      } catch {
+        // ignore
+      }
+      return reply.code(400).send({
+        error: 'El contenido real del archivo no coincide con el formato multimedia declarado.',
+      });
+    }
+
     const id = uuid();
     const ts = nowIso();
     const rawTitle = String((data.fields?.title as any)?.value || data.filename.replace(/\.[^.]+$/, '') || 'Archivo').trim();
@@ -1122,9 +1245,10 @@ export async function registerApiRoutes(app: FastifyInstance) {
           );
           const views = String(vr.shortViewCountText?.simpleText || vr.viewCountText?.simpleText || '');
           const thumbs = vr.thumbnail?.thumbnails;
-          const thumbnail =
-            (Array.isArray(thumbs) && thumbs.length > 0 ? String(thumbs[thumbs.length - 1]?.url || '') : '') ||
-            `https://i.ytimg.com/vi/${encodeURIComponent(videoId)}/hqdefault.jpg`;
+          const rawThumb =
+            Array.isArray(thumbs) && thumbs.length > 0 ? String(thumbs[thumbs.length - 1]?.url || '') : '';
+          const fallbackThumb = `https://i.ytimg.com/vi/${encodeURIComponent(videoId)}/hqdefault.jpg`;
+          const thumbnail = /^https:\/\//i.test(rawThumb) ? rawThumb : fallbackThumb;
 
           out.push({
             videoId,
@@ -1202,10 +1326,14 @@ export async function registerApiRoutes(app: FastifyInstance) {
               channel: String(it.snippet?.channelTitle || ''),
               duration: '',
               views: '',
-              thumbnail:
-                it.snippet?.thumbnails?.high?.url ||
-                it.snippet?.thumbnails?.medium?.url ||
-                `https://i.ytimg.com/vi/${encodeURIComponent(it.id.videoId)}/hqdefault.jpg`,
+              thumbnail: (() => {
+                const candidate = String(
+                  it.snippet?.thumbnails?.high?.url || it.snippet?.thumbnails?.medium?.url || ''
+                );
+                return /^https:\/\//i.test(candidate)
+                  ? candidate
+                  : `https://i.ytimg.com/vi/${encodeURIComponent(it.id.videoId)}/hqdefault.jpg`;
+              })(),
               url: `https://www.youtube.com/watch?v=${encodeURIComponent(it.id.videoId)}`,
             }));
           if (results.length > 0) return { results };
@@ -1247,14 +1375,21 @@ export async function registerApiRoutes(app: FastifyInstance) {
   });
 
   app.post('/api/media/url', async (req: AuthenticatedRequest, reply) => {
-    const body = (req.body || {}) as Record<string, unknown>;
+    const parsedBody = parseWithSchema(MediaUrlCreateSchema, req.body || {});
+    if (!parsedBody.success) {
+      return reply.code(400).send({ error: parsedBody.error });
+    }
+    const body = parsedBody.data;
     const rawType = String(body.media_type || body.mediaType || body.category || 'image').toLowerCase();
     const mediaType = rawType === 'video' ? 'video' : rawType === 'audio' ? 'audio' : 'image';
     const permModule = mediaType === 'video' ? 'videos' : mediaType === 'audio' ? 'audio' : 'images';
     const user = requirePermission(req, reply, permModule, 'create');
     if (!user) return;
 
-    const rawUrl = String(body.url || '').trim();
+    const rawUrl = body.url;
+    if (!isSafeAssetUrl(rawUrl)) {
+      return reply.code(400).send({ error: 'La URL debe comenzar con http:// o https://.' });
+    }
     let parsedUrl: URL;
     try {
       parsedUrl = new URL(rawUrl);
@@ -1382,7 +1517,14 @@ export async function registerApiRoutes(app: FastifyInstance) {
       return reply.code(413).send({ error: 'El archivo de Google Drive excede el límite máximo de 150 MB.' });
     }
 
-    fs.writeFileSync(destPath, Buffer.from(arrayBuf));
+    const rawBuf = Buffer.from(arrayBuf);
+    if (!bufferMatchesMediaMagicBytes(rawBuf, mediaType, ext)) {
+      return reply.code(400).send({
+        error: 'El archivo importado desde Google Drive no coincide con un formato multimedia válido.',
+      });
+    }
+
+    fs.writeFileSync(destPath, rawBuf);
 
     const id = uuid();
     const ts = nowIso();

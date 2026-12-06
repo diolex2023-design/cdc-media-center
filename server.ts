@@ -27,6 +27,18 @@ async function startServer() {
     },
   });
 
+  app.setErrorHandler((err: any, _req, reply) => {
+    if (err?.code === 'FST_REQ_FILE_TOO_LARGE') {
+      return reply.code(413).send({ error: 'El archivo excede el límite máximo permitido de 150 MB.' });
+    }
+    const status = typeof err?.statusCode === 'number' ? err.statusCode : 500;
+    if (status >= 400 && status < 500) {
+      return reply.code(status).send({ error: err?.message || 'Solicitud inválida.' });
+    }
+    console.error('[server error]', err?.message || err);
+    return reply.code(500).send({ error: 'Error interno del servidor.' });
+  });
+
   await app.register(middie);
 
   const allowedCorsOrigins = String(process.env.CORS_ORIGIN || '')

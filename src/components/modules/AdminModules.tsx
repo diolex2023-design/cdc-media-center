@@ -1245,6 +1245,10 @@ export const SettingsAuditModule: React.FC = () => {
     e.preventDefault();
     setSavedMsg('');
     setSavedErr('');
+    if (settings.require_screen_token === 'true' && !String(settings.screen_access_token || '').trim()) {
+      setSavedErr('Define una clave de acceso de pantallas antes de activar el bloqueo.');
+      return;
+    }
     setSavingSettings(true);
     try {
       const payload = { ...settings, ui_theme: uiTheme };
@@ -1254,6 +1258,17 @@ export const SettingsAuditModule: React.FC = () => {
           ? 'Configuración guardada en la nube (Firebase) para todos los navegadores.'
           : 'Configuración cifrada y guardada en SQLite.'
       );
+      apiFetch('/api/settings')
+        .then((rows) => {
+          const map: Record<string, string> = {};
+          if (Array.isArray(rows)) {
+            rows.forEach((r: any) => {
+              if (r?.key) map[r.key] = String(r.value ?? '');
+            });
+          }
+          setSettings(map);
+        })
+        .catch(() => {});
       apiFetch('/api/audit').then((rows) => setAudits(Array.isArray(rows) ? rows : [])).catch(() => {});
     } catch (err: any) {
       setSavedErr(err?.message || 'No se pudo guardar la configuración.');

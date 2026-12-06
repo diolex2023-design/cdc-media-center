@@ -189,6 +189,142 @@ function nowIso(): string {
   return new Date().toISOString();
 }
 
+function sanitizeCloudAssetUrl(raw: unknown, allowDataUri = true): string {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  if (/^\/[^/]/.test(trimmed)) return trimmed;
+  if (/^https?:\/\//i.test(trimmed)) {
+    if (/^https?:\/\/169\.254\.169\.254(?:[:/]|$)/i.test(trimmed)) return '';
+    return trimmed;
+  }
+  if (
+    allowDataUri &&
+    /^data:(image\/(png|jpeg|jpg|webp|gif|bmp|avif)|audio\/(mpeg|mp3|wav|x-wav|wave|aac|mp4|x-m4a|ogg|flac|webm)|video\/(mp4|webm|quicktime|ogg|x-matroska|x-m4v));base64,[A-Za-z0-9+/=]+$/i.test(
+      trimmed
+    )
+  ) {
+    return trimmed;
+  }
+  return '';
+}
+
+function sha256FallbackHex(input: string): string {
+  const bytes = new TextEncoder().encode(input);
+  const K = new Uint32Array([
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+  ]);
+  const H = new Uint32Array([
+    0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
+  ]);
+  const bitLen = bytes.length * 8;
+  const paddedLen = Math.ceil((bytes.length + 9) / 64) * 64;
+  const padded = new Uint8Array(paddedLen);
+  padded.set(bytes);
+  padded[bytes.length] = 0x80;
+  const view = new DataView(padded.buffer);
+  view.setUint32(paddedLen - 8, Math.floor(bitLen / 0x100000000), false);
+  view.setUint32(paddedLen - 4, bitLen >>> 0, false);
+
+  const w = new Uint32Array(64);
+  const rotr = (n: number, x: number) => (x >>> n) | (x << (32 - n));
+  for (let offset = 0; offset < paddedLen; offset += 64) {
+    for (let i = 0; i < 16; i++) w[i] = view.getUint32(offset + i * 4, false);
+    for (let i = 16; i < 64; i++) {
+      const s0 = rotr(7, w[i - 15]) ^ rotr(18, w[i - 15]) ^ (w[i - 15] >>> 3);
+      const s1 = rotr(17, w[i - 2]) ^ rotr(19, w[i - 2]) ^ (w[i - 2] >>> 10);
+      w[i] = (w[i - 16] + s0 + w[i - 7] + s1) >>> 0;
+    }
+    let [a, b, c, d, e, f, g, h] = H;
+    for (let i = 0; i < 64; i++) {
+      const S1 = rotr(6, e) ^ rotr(11, e) ^ rotr(25, e);
+      const ch = (e & f) ^ (~e & g);
+      const temp1 = (h + S1 + ch + K[i] + w[i]) >>> 0;
+      const S0 = rotr(2, a) ^ rotr(13, a) ^ rotr(22, a);
+      const maj = (a & b) ^ (a & c) ^ (b & c);
+      const temp2 = (S0 + maj) >>> 0;
+      h = g; g = f; f = e; e = (d + temp1) >>> 0;
+      d = c; c = b; b = a; a = (temp1 + temp2) >>> 0;
+    }
+    H[0] = (H[0] + a) >>> 0; H[1] = (H[1] + b) >>> 0;
+    H[2] = (H[2] + c) >>> 0; H[3] = (H[3] + d) >>> 0;
+    H[4] = (H[4] + e) >>> 0; H[5] = (H[5] + f) >>> 0;
+    H[6] = (H[6] + g) >>> 0; H[7] = (H[7] + h) >>> 0;
+  }
+  return Array.from(H).map((v) => v.toString(16).padStart(8, '0')).join('');
+}
+
+async function sha256Hex(input: string): Promise<string> {
+  if (typeof globalThis.crypto !== 'undefined' && globalThis.crypto.subtle) {
+    try {
+      const digest = await globalThis.crypto.subtle.digest('SHA-256', new TextEncoder().encode(input));
+      return Array.from(new Uint8Array(digest))
+        .map((b) => b.toString(16).padStart(2, '0'))
+        .join('');
+    } catch {
+      // Fallback for restricted contexts
+    }
+  }
+  return sha256FallbackHex(input);
+}
+
+async function createScreenLockVerifier(secret: string): Promise<string> {
+  const salt = uuid().replace(/-/g, '').slice(0, 16);
+  const digest = await sha256Hex(`${salt}:${secret}`);
+  return `v1:${salt}:${digest}`;
+}
+
+async function verifyScreenLockSecret(input: string, verifier: string): Promise<boolean> {
+  const parts = String(verifier || '').split(':');
+  if (parts.length !== 3 || parts[0] !== 'v1' || !parts[1] || !parts[2]) {
+    return false;
+  }
+  const actualHex = await sha256Hex(`${parts[1]}:${input}`);
+  const expectedHex = parts[2];
+  if (actualHex.length !== expectedHex.length) return false;
+  let diff = 0;
+  for (let i = 0; i < actualHex.length; i++) {
+    diff |= actualHex.charCodeAt(i) ^ expectedHex.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+let cachedCloudSession: UserSessionInfo | null = null;
+
+function hasCloudPermission(session: UserSessionInfo | null, mod: AppModule, act: PermissionAction): boolean {
+  if (!session) return false;
+  if (session.roles?.some((r) => r.slug === 'admin_total')) return true;
+  const allowed = session.permissions?.[mod];
+  return Array.isArray(allowed) && allowed.includes(act);
+}
+
+async function ensureCloudSessionUser(fbUser: User): Promise<UserSessionInfo> {
+  if (cachedCloudSession && cachedCloudSession.id === fbUser.uid) {
+    return cachedCloudSession;
+  }
+  return await syncFirebaseUserToSession(fbUser);
+}
+
+async function assertCloudPermission(
+  fbUser: User,
+  mod: AppModule,
+  act: PermissionAction,
+  message?: string
+): Promise<UserSessionInfo> {
+  const session = await ensureCloudSessionUser(fbUser);
+  if (!hasCloudPermission(session, mod, act)) {
+    throw new ApiError(message || 'No tienes permiso para realizar esta acción.', 403);
+  }
+  return session;
+}
+
 function createDefaultLiveState(): LiveBroadcastState {
   const ts = nowIso();
   const makeDeck = (deck: 'primary' | 'secondary'): AudioDeckState => ({
@@ -369,6 +505,94 @@ async function loadRolePermissionsMap(roleSlug: RoleSlug): Promise<{ id: string;
   };
 }
 
+const CUSTOM_CLOUD_BACKGROUNDS = [
+  {
+    id: 'media_bg_cielo_lago_nocturno',
+    title: 'Cielo Nocturno y Lago',
+    url: '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku_089a0741.jfif',
+    category: 'fondos',
+    tags: 'noche,lago,montanas,adoracion,cielo',
+  },
+  {
+    id: 'media_bg_via_lactea_montanas',
+    title: 'Vía Láctea en las Montañas',
+    url: '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku__1__e4f6adaf.jfif',
+    category: 'fondos',
+    tags: 'estrellas,via lactea,montanas,adoracion',
+  },
+  {
+    id: 'media_bg_oceano_amanecer',
+    title: 'Océano al Amanecer',
+    url: '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku__2__c2145bbb.jfif',
+    category: 'oracion',
+    tags: 'oceano,amanecer,oracion,calma',
+  },
+  {
+    id: 'media_bg_destellos_dorados_bokeh',
+    title: 'Destellos Dorados Bokeh',
+    url: '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku__3__7f1715bc.jfif',
+    category: 'fondos',
+    tags: 'bokeh,dorado,azul,adoracion',
+  },
+] as const;
+
+let cloudBackgroundsCheckedThisSession = false;
+
+async function ensureBundledCloudBackgroundsOnce(user: User): Promise<void> {
+  if (cloudBackgroundsCheckedThisSession) return;
+  const db = getDbOrThrow();
+  const sentinelRef = doc(db, 'settings', 'custom_backgrounds_v1');
+  try {
+    const sentinelSnap = await getDoc(sentinelRef);
+    if (sentinelSnap.exists()) {
+      cloudBackgroundsCheckedThisSession = true;
+      return;
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, 'settings/custom_backgrounds_v1');
+  }
+
+  const batch = writeBatch(db);
+  for (const bg of CUSTOM_CLOUD_BACKGROUNDS) {
+    const assetRef = doc(db, 'mediaAssets', bg.id);
+    const existing = await getDoc(assetRef);
+    if (!existing.exists()) {
+      batch.set(assetRef, {
+        title: bg.title,
+        mediaType: 'image',
+        sourceType: 'local',
+        url: bg.url,
+        mimeType: 'image/jpeg',
+        fileSize: 0,
+        durationSec: 0,
+        category: bg.category,
+        tags: bg.tags,
+        driveFileId: '',
+        youtubeId: '',
+        ownerId: user.uid,
+        isActive: true,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  }
+
+  batch.set(sentinelRef, {
+    key: 'custom_backgrounds_v1',
+    value: 'seeded',
+    description: 'Fondos personalizados CDC sincronizados en la nube',
+    updatedBy: user.uid,
+    updatedAt: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+    cloudBackgroundsCheckedThisSession = true;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, 'custom_backgrounds_v1');
+  }
+}
+
 async function seedChurchCatalogOnce(user: User): Promise<void> {
   const db = getDbOrThrow();
   const sentinelRef = doc(db, 'settings', 'public_bootstrap');
@@ -402,6 +626,13 @@ async function seedChurchCatalogOnce(user: User): Promise<void> {
     updatedBy: user.uid,
     updatedAt: serverTimestamp(),
   });
+  batch.set(doc(db, 'settings', 'custom_backgrounds_v1'), {
+    key: 'custom_backgrounds_v1',
+    value: 'seeded',
+    description: 'Fondos personalizados CDC sincronizados en la nube',
+    updatedBy: user.uid,
+    updatedAt: serverTimestamp(),
+  });
 
   for (const r of ROLE_META) {
     batch.set(doc(db, 'roles', r.slug), {
@@ -410,6 +641,26 @@ async function seedChurchCatalogOnce(user: User): Promise<void> {
       description: r.description,
       isSystem: true,
       permissions: buildDefaultPermissionsForRole(r.slug),
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  for (const bg of CUSTOM_CLOUD_BACKGROUNDS) {
+    batch.set(doc(db, 'mediaAssets', bg.id), {
+      title: bg.title,
+      mediaType: 'image',
+      sourceType: 'local',
+      url: bg.url,
+      mimeType: 'image/jpeg',
+      fileSize: 0,
+      durationSec: 0,
+      category: bg.category,
+      tags: bg.tags,
+      driveFileId: '',
+      youtubeId: '',
+      ownerId: user.uid,
+      isActive: true,
+      createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
   }
@@ -564,6 +815,7 @@ async function seedChurchCatalogOnce(user: User): Promise<void> {
 
   try {
     await batch.commit();
+    cloudBackgroundsCheckedThisSession = true;
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, 'initial_seed');
   }
@@ -581,7 +833,7 @@ export async function syncFirebaseUserToSession(firebaseUser: User): Promise<Use
   const isOwnerEmail = emailLower === BOOTSTRAP_ADMIN_EMAIL;
   const uid = firebaseUser.uid;
   const displayName = (firebaseUser.displayName || emailLower.split('@')[0] || 'Operador').slice(0, 120);
-  const avatarUrl = (firebaseUser.photoURL || '').slice(0, 500);
+  const avatarUrl = sanitizeCloudAssetUrl(firebaseUser.photoURL || '', false).slice(0, 500);
 
   let isAdminUser = isOwnerEmail;
   if (!isAdminUser) {
@@ -677,11 +929,12 @@ export async function syncFirebaseUserToSession(firebaseUser: User): Promise<Use
 
   if (isAdminUser || roleSlug === 'admin_total') {
     await seedChurchCatalogOnce(firebaseUser);
+    await ensureBundledCloudBackgroundsOnce(firebaseUser);
   }
 
   const roleInfo = await loadRolePermissionsMap(roleSlug);
 
-  return {
+  const sessionInfo: UserSessionInfo = {
     id: uid,
     email: emailLower,
     displayName,
@@ -690,6 +943,8 @@ export async function syncFirebaseUserToSession(firebaseUser: User): Promise<Use
     ministries: ministryIds.map((mId) => ({ id: mId, name: mId, roleInMinistry: 'miembro' })),
     permissions: roleInfo.permissions,
   };
+  cachedCloudSession = sessionInfo;
+  return sessionInfo;
 }
 
 export async function signInCloudWithGoogle(): Promise<{ token: string; user: UserSessionInfo }> {
@@ -700,6 +955,7 @@ export async function signInCloudWithGoogle(): Promise<{ token: string; user: Us
 }
 
 export async function signOutCloud(): Promise<void> {
+  cachedCloudSession = null;
   await signOutFirebase();
 }
 
@@ -811,26 +1067,219 @@ function sanitizeForFirestore(value: unknown): any {
   return null;
 }
 
+function sanitizeCloudProjectionPatch(raw: Record<string, any>): Partial<ProjectionState> {
+  const patch: Partial<ProjectionState> = {};
+  if (
+    raw.mode === 'idle' ||
+    raw.mode === 'live' ||
+    raw.mode === 'blackout' ||
+    raw.mode === 'clear_text' ||
+    raw.mode === 'logo' ||
+    raw.mode === 'freeze'
+  ) {
+    patch.mode = raw.mode;
+  }
+  if (
+    raw.itemType === 'song' ||
+    raw.itemType === 'bible' ||
+    raw.itemType === 'slide' ||
+    raw.itemType === 'image' ||
+    raw.itemType === 'video' ||
+    raw.itemType === 'youtube' ||
+    raw.itemType === 'welcome'
+  ) {
+    patch.itemType = raw.itemType;
+  }
+  if (raw.itemId !== undefined) patch.itemId = raw.itemId === null ? null : String(raw.itemId).slice(0, 128);
+  if (typeof raw.title === 'string') patch.title = raw.title.slice(0, 240);
+  if (typeof raw.subtitle === 'string') patch.subtitle = raw.subtitle.slice(0, 300);
+  if (typeof raw.content === 'string') patch.content = raw.content.slice(0, 12000);
+  if (typeof raw.chords === 'string') patch.chords = raw.chords.slice(0, 8000);
+  if (typeof raw.reference === 'string') patch.reference = raw.reference.slice(0, 240);
+  if (typeof raw.sectionLabel === 'string') patch.sectionLabel = raw.sectionLabel.slice(0, 120);
+  if (typeof raw.slideIndex === 'number' && Number.isFinite(raw.slideIndex)) patch.slideIndex = Math.max(0, Math.min(1000, Math.floor(raw.slideIndex)));
+  if (typeof raw.totalSlides === 'number' && Number.isFinite(raw.totalSlides)) patch.totalSlides = Math.max(1, Math.min(1000, Math.floor(raw.totalSlides)));
+  if (typeof raw.nextLabel === 'string') patch.nextLabel = raw.nextLabel.slice(0, 120);
+  if (typeof raw.nextContent === 'string') patch.nextContent = raw.nextContent.slice(0, 4000);
+  if (typeof raw.nextItemTitle === 'string') patch.nextItemTitle = raw.nextItemTitle.slice(0, 240);
+  if (typeof raw.backgroundUrl === 'string') patch.backgroundUrl = sanitizeCloudAssetUrl(raw.backgroundUrl, true).slice(0, 740000);
+  if (raw.slideRenderMode === 'text' || raw.slideRenderMode === 'image_slide' || raw.slideRenderMode === 'canvas') {
+    patch.slideRenderMode = raw.slideRenderMode;
+  }
+  if (typeof raw.slideImageUrl === 'string') patch.slideImageUrl = sanitizeCloudAssetUrl(raw.slideImageUrl, true).slice(0, 740000);
+  if (raw.slideCanvas !== undefined) {
+    patch.slideCanvas = raw.slideCanvas === null ? null : parseSlideCanvasJson(raw.slideCanvas);
+  }
+  if (raw.mediaType === 'none' || raw.mediaType === 'image' || raw.mediaType === 'video' || raw.mediaType === 'youtube') patch.mediaType = raw.mediaType;
+  if (typeof raw.mediaUrl === 'string') patch.mediaUrl = sanitizeCloudAssetUrl(raw.mediaUrl, true).slice(0, 740000);
+  if (typeof raw.youtubeId === 'string') {
+    const cleanYt = raw.youtubeId.trim();
+    patch.youtubeId = /^[A-Za-z0-9_-]{6,20}$/.test(cleanYt) ? cleanYt : '';
+  }
+  if (
+    raw.transition === 'fade' ||
+    raw.transition === 'slide-up' ||
+    raw.transition === 'slide-left' ||
+    raw.transition === 'zoom' ||
+    raw.transition === 'blur' ||
+    raw.transition === 'none'
+  ) {
+    patch.transition = raw.transition;
+  }
+  if (typeof raw.transitionMs === 'number' && Number.isFinite(raw.transitionMs)) patch.transitionMs = Math.max(0, Math.min(5000, Math.round(raw.transitionMs)));
+  if (typeof raw.bgDarkness === 'number' && Number.isFinite(raw.bgDarkness)) patch.bgDarkness = Math.max(0, Math.min(100, Math.round(raw.bgDarkness)));
+  if (typeof raw.bgBrightness === 'number' && Number.isFinite(raw.bgBrightness)) patch.bgBrightness = Math.max(20, Math.min(200, Math.round(raw.bgBrightness)));
+  if (typeof raw.fontFamily === 'string') patch.fontFamily = raw.fontFamily.slice(0, 80) as ProjectionState['fontFamily'];
+  if (typeof raw.fontSize === 'number' && Number.isFinite(raw.fontSize)) patch.fontSize = Math.max(12, Math.min(200, Math.round(raw.fontSize)));
+  if (typeof raw.textColor === 'string') patch.textColor = raw.textColor.slice(0, 32);
+  if (raw.textAlign === 'left' || raw.textAlign === 'center' || raw.textAlign === 'right') patch.textAlign = raw.textAlign;
+  if (raw.textPosition === 'center' || raw.textPosition === 'lower-third' || raw.textPosition === 'top') patch.textPosition = raw.textPosition;
+  if (raw.textTransform === 'none' || raw.textTransform === 'uppercase') patch.textTransform = raw.textTransform;
+  if (raw.textBackdrop === 'shadow' || raw.textBackdrop === 'box' || raw.textBackdrop === 'gradient') patch.textBackdrop = raw.textBackdrop;
+  if (raw.lyricsSplitMode === 'full' || raw.lyricsSplitMode === '1-line' || raw.lyricsSplitMode === '2-lines' || raw.lyricsSplitMode === '4-lines') patch.lyricsSplitMode = raw.lyricsSplitMode;
+  if (typeof raw.showSongMeta === 'boolean') patch.showSongMeta = raw.showSongMeta;
+  if (typeof raw.videoPlaying === 'boolean') patch.videoPlaying = raw.videoPlaying;
+  if (typeof raw.videoMuted === 'boolean') patch.videoMuted = raw.videoMuted;
+  if (typeof raw.videoVolume === 'number' && Number.isFinite(raw.videoVolume)) patch.videoVolume = Math.max(0, Math.min(100, Math.round(raw.videoVolume)));
+  if (typeof raw.videoLoop === 'boolean') patch.videoLoop = raw.videoLoop;
+  if (typeof raw.videoPositionSec === 'number' && Number.isFinite(raw.videoPositionSec)) patch.videoPositionSec = Math.max(0, raw.videoPositionSec);
+  if (typeof raw.videoDurationSec === 'number' && Number.isFinite(raw.videoDurationSec)) patch.videoDurationSec = Math.max(0, raw.videoDurationSec);
+  if (typeof raw.videoAutoplayMuted === 'boolean') patch.videoAutoplayMuted = raw.videoAutoplayMuted;
+  if (raw.activeEventId !== undefined) patch.activeEventId = raw.activeEventId === null ? null : String(raw.activeEventId).slice(0, 128);
+  if (typeof raw.activeEventName === 'string') patch.activeEventName = raw.activeEventName.slice(0, 200);
+  if (typeof raw.activeEventItemIndex === 'number' && Number.isFinite(raw.activeEventItemIndex)) patch.activeEventItemIndex = Math.max(0, Math.floor(raw.activeEventItemIndex));
+  return patch;
+}
+
+function sanitizeCloudObsStyle(raw: Record<string, any>): Partial<ObsStyleConfig> {
+  const patch: Partial<ObsStyleConfig> = {};
+  if (raw.position === 'lower-third' || raw.position === 'center' || raw.position === 'top-banner') patch.position = raw.position;
+  if (typeof raw.fontFamily === 'string') patch.fontFamily = raw.fontFamily.slice(0, 80) as ObsStyleConfig['fontFamily'];
+  if (typeof raw.fontSize === 'number' && Number.isFinite(raw.fontSize)) patch.fontSize = Math.max(12, Math.min(120, Math.round(raw.fontSize)));
+  if (raw.fontWeight === 'normal' || raw.fontWeight === 'semibold' || raw.fontWeight === 'bold' || raw.fontWeight === 'extrabold') patch.fontWeight = raw.fontWeight;
+  if (raw.fontStyle === 'normal' || raw.fontStyle === 'italic') patch.fontStyle = raw.fontStyle;
+  if (raw.textTransform === 'none' || raw.textTransform === 'uppercase') patch.textTransform = raw.textTransform;
+  if (raw.lineMode === 'auto' || raw.lineMode === '2-lines') patch.lineMode = raw.lineMode;
+  if (typeof raw.textColor === 'string') patch.textColor = raw.textColor.slice(0, 32);
+  if (typeof raw.accentColor === 'string') patch.accentColor = raw.accentColor.slice(0, 32);
+  if (typeof raw.bgOpacity === 'number' && Number.isFinite(raw.bgOpacity)) patch.bgOpacity = Math.max(0, Math.min(1, raw.bgOpacity));
+  if (typeof raw.bgColor === 'string') patch.bgColor = raw.bgColor.slice(0, 32);
+  if (typeof raw.textShadow === 'boolean') patch.textShadow = raw.textShadow;
+  if (raw.animation === 'fade' || raw.animation === 'slide-up' || raw.animation === 'blur' || raw.animation === 'none') patch.animation = raw.animation;
+  if (typeof raw.showReference === 'boolean') patch.showReference = raw.showReference;
+  if (typeof raw.showAccentLine === 'boolean') patch.showAccentLine = raw.showAccentLine;
+  return patch;
+}
+
+function sanitizeCloudAudioTrack(raw: any): AudioDeckState['currentTrack'] {
+  if (!raw || typeof raw !== 'object') return null;
+  const safeUrl = sanitizeCloudAssetUrl(raw.url, true);
+  if (!safeUrl && raw.url && !raw.synthPreset) return null;
+  const category =
+    raw.category === 'ambiental' ||
+    raw.category === 'bienvenida' ||
+    raw.category === 'oracion' ||
+    raw.category === 'transicion' ||
+    raw.category === 'video' ||
+    raw.category === 'general'
+      ? raw.category
+      : 'general';
+  const synthPreset =
+    raw.synthPreset === 'warm-pad' ||
+    raw.synthPreset === 'soft-piano' ||
+    raw.synthPreset === 'strings-amber' ||
+    raw.synthPreset === 'deep-worship'
+      ? raw.synthPreset
+      : undefined;
+  return {
+    id: String(raw.id || uuid()).slice(0, 128),
+    title: String(raw.title || 'Pista').slice(0, 200),
+    artist: typeof raw.artist === 'string' ? raw.artist.slice(0, 150) : '',
+    category,
+    url: safeUrl,
+    durationSec: typeof raw.durationSec === 'number' && Number.isFinite(raw.durationSec) ? Math.max(0, raw.durationSec) : 0,
+    ...(synthPreset ? { synthPreset } : {}),
+  };
+}
+
+function sanitizeCloudAudioPatch(raw: Record<string, any>): Partial<AudioDeckState> {
+  const patch: Partial<AudioDeckState> = {};
+  if (raw.status === 'playing' || raw.status === 'paused' || raw.status === 'stopped') patch.status = raw.status;
+  if (raw.currentTrack !== undefined) {
+    patch.currentTrack = raw.currentTrack === null ? null : sanitizeCloudAudioTrack(raw.currentTrack);
+  }
+  if (raw.playlistId !== undefined) patch.playlistId = raw.playlistId === null ? null : String(raw.playlistId).slice(0, 128);
+  if (typeof raw.playlistName === 'string') patch.playlistName = raw.playlistName.slice(0, 120);
+  if (typeof raw.volume === 'number' && Number.isFinite(raw.volume)) patch.volume = Math.max(0, Math.min(100, Math.round(raw.volume)));
+  if (typeof raw.muted === 'boolean') patch.muted = raw.muted;
+  if (typeof raw.loop === 'boolean') patch.loop = raw.loop;
+  if (typeof raw.continuous === 'boolean') patch.continuous = raw.continuous;
+  if (typeof raw.fadeMs === 'number' && Number.isFinite(raw.fadeMs)) patch.fadeMs = Math.max(0, Math.min(10000, Math.round(raw.fadeMs)));
+  if (typeof raw.outputDeviceId === 'string') patch.outputDeviceId = raw.outputDeviceId.slice(0, 200);
+  if (typeof raw.outputDeviceLabel === 'string') patch.outputDeviceLabel = raw.outputDeviceLabel.slice(0, 200);
+  if (typeof raw.positionSec === 'number' && Number.isFinite(raw.positionSec)) patch.positionSec = Math.max(0, raw.positionSec);
+  if (Array.isArray(raw.queue)) {
+    patch.queue = raw.queue
+      .slice(0, 100)
+      .map(sanitizeCloudAudioTrack)
+      .filter((t): t is NonNullable<AudioDeckState['currentTrack']> => Boolean(t));
+  }
+  return patch;
+}
+
 export async function dispatchCloudLiveEvent(event: string, payload: any): Promise<void> {
   const prev = latestCloudLiveState;
   const ts = nowIso();
   let next: LiveBroadcastState = prev;
   let shouldSyncFirestore = true;
 
+  const auth = getFirebaseAuth();
+  const db = getFirestoreDb();
+  const currentUser = auth?.currentUser;
+
+  const permModuleByEvent: Record<string, AppModule> = {
+    'projection:set': 'projection',
+    'projection:mode': 'projection',
+    'projection:video_command': 'projection',
+    'obs:update': 'obs',
+    'stage:profile': 'stage',
+    'stage:message': 'stage',
+    'stage:message_clear': 'stage',
+    'stage:timer': 'stage',
+    'audio:command': 'audio',
+  };
+  const requiredMod = permModuleByEvent[event];
+  if (requiredMod && currentUser?.emailVerified) {
+    const session = await ensureCloudSessionUser(currentUser).catch(() => null);
+    if (session && !hasCloudPermission(session, requiredMod, 'operate')) {
+      throw new ApiError('No tienes permiso de operación para este canal en vivo.', 403);
+    }
+  }
+
   if (event === 'projection:set') {
-    next = { ...prev, projection: { ...prev.projection, ...(payload || {}), updatedAt: ts } };
+    const safePatch = payload && typeof payload === 'object' ? sanitizeCloudProjectionPatch(payload) : {};
+    next = { ...prev, projection: { ...prev.projection, ...safePatch, updatedAt: ts } };
   } else if (event === 'projection:mode') {
-    next = { ...prev, projection: { ...prev.projection, mode: payload?.mode || 'live', updatedAt: ts } };
+    const mode: ProjectionState['mode'] =
+      payload?.mode === 'idle' ||
+      payload?.mode === 'blackout' ||
+      payload?.mode === 'clear_text' ||
+      payload?.mode === 'logo' ||
+      payload?.mode === 'freeze'
+        ? payload.mode
+        : 'live';
+    next = { ...prev, projection: { ...prev.projection, mode, updatedAt: ts } };
   } else if (event === 'projection:video_command') {
     const patch: Partial<ProjectionState> = {};
-    if (payload?.action) {
-      patch.videoCommand = { seq: Date.now(), action: payload.action, timeSec: payload.timeSec };
+    if (payload?.action === 'play' || payload?.action === 'pause' || payload?.action === 'restart' || payload?.action === 'seek') {
+      const timeSec = typeof payload.timeSec === 'number' && Number.isFinite(payload.timeSec) ? Math.max(0, payload.timeSec) : undefined;
+      patch.videoCommand = { seq: Date.now(), action: payload.action, timeSec };
       if (payload.action === 'play' || payload.action === 'restart') patch.videoPlaying = true;
       if (payload.action === 'pause') patch.videoPlaying = false;
-      if (payload.action === 'seek' && typeof payload.timeSec === 'number') patch.videoPositionSec = payload.timeSec;
+      if (payload.action === 'seek' && timeSec !== undefined) patch.videoPositionSec = timeSec;
     }
     if (typeof payload?.muted === 'boolean') patch.videoMuted = payload.muted;
-    if (typeof payload?.volume === 'number') patch.videoVolume = payload.volume;
+    if (typeof payload?.volume === 'number' && Number.isFinite(payload.volume)) patch.videoVolume = Math.max(0, Math.min(100, Math.round(payload.volume)));
     if (typeof payload?.loop === 'boolean') patch.videoLoop = payload.loop;
     next = { ...prev, projection: { ...prev.projection, ...patch, updatedAt: ts } };
   } else if (event === 'projection:video_telemetry') {
@@ -840,46 +1289,57 @@ export async function dispatchCloudLiveEvent(event: string, payload: any): Promi
       ...prev,
       projection: {
         ...prev.projection,
-        ...(typeof payload?.positionSec === 'number' ? { videoPositionSec: payload.positionSec } : {}),
-        ...(typeof payload?.durationSec === 'number' ? { videoDurationSec: payload.durationSec } : {}),
+        ...(typeof payload?.positionSec === 'number' && Number.isFinite(payload.positionSec) ? { videoPositionSec: Math.max(0, payload.positionSec) } : {}),
+        ...(typeof payload?.durationSec === 'number' && Number.isFinite(payload.durationSec) ? { videoDurationSec: Math.max(0, payload.durationSec) } : {}),
         ...(typeof payload?.playing === 'boolean' ? { videoPlaying: payload.playing } : {}),
         ...(typeof payload?.autoplayMuted === 'boolean' ? { videoAutoplayMuted: payload.autoplayMuted } : {}),
       },
     };
   } else if (event === 'obs:update') {
+    const safeStyle = payload?.style && typeof payload.style === 'object' ? sanitizeCloudObsStyle(payload.style) : {};
     next = {
       ...prev,
       obs: {
         ...prev.obs,
         ...(typeof payload?.visible === 'boolean' ? { visible: payload.visible } : {}),
-        ...(payload?.templateId ? { templateId: payload.templateId } : {}),
-        ...(payload?.templateName ? { templateName: payload.templateName } : {}),
-        style: payload?.style ? { ...prev.obs.style, ...payload.style } : prev.obs.style,
+        ...(typeof payload?.templateId === 'string' && payload.templateId ? { templateId: payload.templateId.slice(0, 128) } : {}),
+        ...(typeof payload?.templateName === 'string' && payload.templateName ? { templateName: payload.templateName.slice(0, 120) } : {}),
+        style: Object.keys(safeStyle).length > 0 ? { ...prev.obs.style, ...safeStyle } : prev.obs.style,
         updatedAt: ts,
       },
     };
   } else if (event === 'stage:profile') {
+    const activeProfile = payload?.activeProfile === 'pastor' || payload?.activeProfile === 'musicos' || payload?.activeProfile === 'produccion'
+      ? (payload.activeProfile as StageProfile)
+      : undefined;
     next = {
       ...prev,
       stage: {
         ...prev.stage,
-        ...(payload?.activeProfile ? { activeProfile: payload.activeProfile as StageProfile } : {}),
+        ...(activeProfile ? { activeProfile } : {}),
         ...(typeof payload?.showClock === 'boolean' ? { showClock: payload.showClock } : {}),
         ...(typeof payload?.showNextStanza === 'boolean' ? { showNextStanza: payload.showNextStanza } : {}),
         ...(typeof payload?.showNextItem === 'boolean' ? { showNextItem: payload.showNextItem } : {}),
         ...(typeof payload?.showChords === 'boolean' ? { showChords: payload.showChords } : {}),
-        ...(typeof payload?.marqueeSpeedSec === 'number' ? { marqueeSpeedSec: payload.marqueeSpeedSec } : {}),
-        ...(typeof payload?.fontSize === 'number' ? { fontSize: payload.fontSize } : {}),
+        ...(typeof payload?.marqueeSpeedSec === 'number' && Number.isFinite(payload.marqueeSpeedSec)
+          ? { marqueeSpeedSec: Math.max(5, Math.min(30, Math.round(payload.marqueeSpeedSec))) }
+          : {}),
+        ...(typeof payload?.fontSize === 'number' && Number.isFinite(payload.fontSize)
+          ? { fontSize: Math.max(18, Math.min(72, Math.round(payload.fontSize))) }
+          : {}),
         updatedAt: ts,
       },
     };
   } else if (event === 'stage:message') {
+    const targetProfile = payload?.targetProfile === 'pastor' || payload?.targetProfile === 'musicos' || payload?.targetProfile === 'produccion'
+      ? payload.targetProfile
+      : 'all';
     const msgItem: StageMessageItem = {
       id: uuid(),
-      text: String(payload?.text || '').trim(),
-      senderName: getFirebaseAuth()?.currentUser?.displayName || 'Consola',
+      text: String(payload?.text || '').trim().slice(0, 600),
+      senderName: (currentUser?.displayName || 'Consola').slice(0, 80),
       priority: payload?.priority === 'urgent' ? 'urgent' : 'normal',
-      targetProfile: payload?.targetProfile || 'all',
+      targetProfile,
       requiresAck: Boolean(payload?.requiresAck ?? true),
       ackedBy: [],
       ackedAt: null,
@@ -895,22 +1355,29 @@ export async function dispatchCloudLiveEvent(event: string, payload: any): Promi
       },
     };
   } else if (event === 'stage:message_clear') {
+    const msgId = String(payload?.id || '').slice(0, 128);
     next = {
       ...prev,
       stage: {
         ...prev.stage,
-        messages: prev.stage.messages.filter((m) => m.id !== payload?.id),
+        messages: prev.stage.messages.filter((m) => m.id !== msgId),
         updatedAt: ts,
       },
     };
   } else if (event === 'stage:message_ack') {
+    const msgId = String(payload?.id || '').slice(0, 128);
+    const readerName = String(payload?.reader || 'Tarima').trim().slice(0, 60) || 'Tarima';
     next = {
       ...prev,
       stage: {
         ...prev.stage,
         messages: prev.stage.messages.map((m) =>
-          m.id === payload?.id
-            ? { ...m, ackedBy: [...m.ackedBy, String(payload?.reader || 'Tarima')], ackedAt: ts }
+          m.id === msgId
+            ? {
+                ...m,
+                ackedBy: m.ackedBy.includes(readerName) ? m.ackedBy : [...m.ackedBy, readerName].slice(-25),
+                ackedAt: ts,
+              }
             : m
         ),
         updatedAt: ts,
@@ -919,11 +1386,11 @@ export async function dispatchCloudLiveEvent(event: string, payload: any): Promi
   } else if (event === 'stage:timer') {
     const act = payload?.action;
     let timers: StageTimerItem[] = [...prev.stage.timers];
-    if (act === 'create') {
-      const dur = Math.max(10, Number(payload?.durationSec) || 300);
+    if (act === 'create' && timers.length < 25) {
+      const dur = Math.max(10, Math.min(86400, Number(payload?.durationSec) || 300));
       timers.push({
         id: uuid(),
-        label: String(payload?.label || 'Temporizador'),
+        label: String(payload?.label || 'Temporizador').slice(0, 80),
         mode: payload?.mode === 'countup' ? 'countup' : 'countdown',
         durationSec: dur,
         remainingSec: payload?.mode === 'countup' ? 0 : dur,
@@ -955,11 +1422,12 @@ export async function dispatchCloudLiveEvent(event: string, payload: any): Promi
     next = { ...prev, stage: { ...prev.stage, timers, updatedAt: ts } };
   } else if (event === 'audio:command') {
     const deck = payload?.deck === 'secondary' ? 'secondary' : 'primary';
+    const safeAudio = payload?.patch && typeof payload.patch === 'object' ? sanitizeCloudAudioPatch(payload.patch) : {};
     next = {
       ...prev,
       audio: {
         ...prev.audio,
-        [deck]: { ...prev.audio[deck], ...(payload?.patch || {}), updatedAt: ts },
+        [deck]: { ...prev.audio[deck], ...safeAudio, updatedAt: ts },
       },
     };
   }
@@ -973,9 +1441,6 @@ export async function dispatchCloudLiveEvent(event: string, payload: any): Promi
   }
 
   if (!shouldSyncFirestore) return;
-  const auth = getFirebaseAuth();
-  const db = getFirestoreDb();
-  const currentUser = auth?.currentUser;
   if (!db || !currentUser || !currentUser.emailVerified) return;
 
   try {
@@ -1037,19 +1502,21 @@ export function subscribeCloudLive(
   const checkScreenLock = async (): Promise<boolean> => {
     if (!db) return true;
     try {
-      const cfgSnap = await getDoc(doc(db, 'settings', 'require_screen_token'));
-      if (cfgSnap.exists() && cfgSnap.data()?.value === 'true') {
-        const tokSnap = await getDoc(doc(db, 'settings', 'screen_access_token'));
-        const expected = String(tokSnap.data()?.value || '');
-        if ((surface === 'obs' || surface === 'stage' || surface === 'projection') && expected) {
-          if (screenKey.trim() !== expected) {
+      const lockSnap = await getDoc(doc(db, 'settings', 'screen_lock'));
+      if (lockSnap.exists()) {
+        const parsed = JSON.parse(String(lockSnap.data()?.value || '{}'));
+        const requireToken = Boolean(parsed?.required);
+        const verifier = String(parsed?.verifier || '');
+        if ((surface === 'obs' || surface === 'stage' || surface === 'projection') && requireToken) {
+          const valid = await verifyScreenLockSecret(screenKey.trim(), verifier);
+          if (!valid) {
             onAuthError('Ingresa la clave de acceso de pantalla configurada en Ajustes.');
             return false;
           }
         }
       }
     } catch {
-      // Unauthenticated screen displays skip admin-only settings read cleanly
+      // Keep surface resilient if screen_lock isn't configured yet
     }
     onAuthError(null);
     return true;
@@ -1183,7 +1650,89 @@ function buildBibleCatalogLists() {
 // IMAGE COMPRESSION HELPER (keeps cloud-synced images safely < 500 KB)
 // ============================================================================
 
+const CLOUD_ALLOWED_MEDIA_MIME = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/jpg',
+  'image/webp',
+  'image/gif',
+  'image/bmp',
+  'image/avif',
+  'audio/mpeg',
+  'audio/mp3',
+  'audio/wav',
+  'audio/x-wav',
+  'audio/wave',
+  'audio/aac',
+  'audio/mp4',
+  'audio/x-m4a',
+  'audio/ogg',
+  'audio/flac',
+  'audio/webm',
+  'video/mp4',
+  'video/webm',
+  'video/quicktime',
+  'video/ogg',
+  'video/x-matroska',
+  'video/x-m4v',
+]);
+
+function fileBytesMatchCloudMedia(bytes: Uint8Array, mime: string): boolean {
+  if (bytes.length < 4) return false;
+  if (mime === 'image/png') return bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47;
+  if (mime === 'image/jpeg' || mime === 'image/jpg') return bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+  if (mime === 'image/gif') return bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x38;
+  if (mime === 'image/bmp') return bytes[0] === 0x42 && bytes[1] === 0x4d;
+  if (mime === 'image/webp') {
+    return (
+      bytes.length >= 12 &&
+      bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 &&
+      bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50
+    );
+  }
+  if (mime.startsWith('image/')) {
+    return bytes.length >= 12 && bytes[4] === 0x66 && bytes[5] === 0x74 && bytes[6] === 0x79 && bytes[7] === 0x70;
+  }
+  if (mime === 'audio/mpeg' || mime === 'audio/mp3') {
+    const isId3 = bytes[0] === 0x49 && bytes[1] === 0x44 && bytes[2] === 0x33;
+    const isFrameSync = bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0;
+    return isId3 || isFrameSync;
+  }
+  if (mime.includes('wav') || mime === 'audio/wave') {
+    return bytes.length >= 12 && bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46;
+  }
+  if (mime === 'audio/ogg' || mime === 'video/ogg') {
+    return bytes[0] === 0x4f && bytes[1] === 0x67 && bytes[2] === 0x67 && bytes[3] === 0x53;
+  }
+  if (mime === 'audio/flac') {
+    return bytes[0] === 0x66 && bytes[1] === 0x4c && bytes[2] === 0x61 && bytes[3] === 0x43;
+  }
+  if (mime === 'video/webm' || mime === 'audio/webm' || mime === 'video/x-matroska') {
+    return bytes[0] === 0x1a && bytes[1] === 0x45 && bytes[2] === 0xdf && bytes[3] === 0xa3;
+  }
+  if (mime === 'video/mp4' || mime === 'video/quicktime' || mime === 'video/x-m4v' || mime === 'audio/mp4' || mime === 'audio/x-m4a') {
+    return bytes.length >= 8 && bytes[4] === 0x66 && bytes[5] === 0x74 && bytes[6] === 0x79 && bytes[7] === 0x70;
+  }
+  if (mime === 'audio/aac') {
+    return (bytes[0] === 0xff && (bytes[1] & 0xf0) === 0xf0) || (bytes[0] === 0x49 && bytes[1] === 0x44 && bytes[2] === 0x33);
+  }
+  return false;
+}
+
 async function fileToCloudDataUrl(file: File): Promise<string> {
+  const mime = String(file.type || '').toLowerCase();
+  if (!CLOUD_ALLOWED_MEDIA_MIME.has(mime)) {
+    throw new ApiError('Tipo de archivo no permitido. Usa PNG, JPG, WebP, GIF, MP3, WAV, M4A, OGG, MP4 o WebM.', 400);
+  }
+  if (file.size > 20 * 1024 * 1024) {
+    throw new ApiError('El archivo supera el límite máximo permitido de 20 MB.', 400);
+  }
+
+  const headerBytes = new Uint8Array(await file.slice(0, 16).arrayBuffer());
+  if (!fileBytesMatchCloudMedia(headerBytes, mime)) {
+    throw new ApiError('El contenido binario del archivo no coincide con su formato multimedia.', 400);
+  }
+
   const rawDataUrl = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result || ''));
@@ -1191,7 +1740,7 @@ async function fileToCloudDataUrl(file: File): Promise<string> {
     reader.readAsDataURL(file);
   });
 
-  if (!file.type.startsWith('image/')) {
+  if (!mime.startsWith('image/')) {
     if (file.size > 480 * 1024) {
       throw new ApiError(
         'En el modo nube compartido, los archivos de video o audio mayores a 480 KB deben guardarse usando «Agregar por URL» (MP4/WebM en Google Drive o servidor web) o desde YouTube.',
@@ -1558,6 +2107,7 @@ export async function handleCloudApiRequest<T = any>(url: string, options: Reque
   }
 
   if (pathname === '/api/songs' && method === 'POST') {
+    await assertCloudPermission(currentUser, 'songs', 'create');
     const id = `song_${uuid().replace(/-/g, '').slice(0, 16)}`;
     const sections = (Array.isArray(jsonBody.sections) ? jsonBody.sections : [])
       .slice(0, 40)
@@ -1577,7 +2127,7 @@ export async function handleCloudApiRequest<T = any>(url: string, options: Reque
         musicalKey: String(jsonBody.musical_key || 'C').slice(0, 24),
         bpm: Number(jsonBody.bpm) || 72,
         category: String(jsonBody.category || 'adoracion').slice(0, 60),
-        backgroundUrl: String(jsonBody.background_url || '').slice(0, 1000),
+        backgroundUrl: sanitizeCloudAssetUrl(jsonBody.background_url || '', false).slice(0, 1000),
         sections,
         ownerId: currentUser.uid,
         isActive: true,
@@ -1593,6 +2143,7 @@ export async function handleCloudApiRequest<T = any>(url: string, options: Reque
   }
 
   if (pathname.startsWith('/api/songs/') && method === 'PUT') {
+    await assertCloudPermission(currentUser, 'songs', 'edit');
     const id = safeId(pathname.split('/')[3] || '');
     const sections = Array.isArray(jsonBody.sections)
       ? jsonBody.sections.slice(0, 40).map((sec: any, idx: number) => ({
@@ -1611,13 +2162,17 @@ export async function handleCloudApiRequest<T = any>(url: string, options: Reque
       if (!snap.exists()) throw new ApiError('Canción no encontrada.', 404);
       const cur = snap.data() as any;
       const nextVersion = Number(cur.version || 1) + 1;
+      const nextBgUrl =
+        jsonBody.background_url !== undefined
+          ? sanitizeCloudAssetUrl(jsonBody.background_url, false).slice(0, 1000)
+          : String(cur.backgroundUrl || '').slice(0, 1000);
       await updateDoc(songRef, {
         title: String(jsonBody.title ?? cur.title).slice(0, 160),
         author: String(jsonBody.author ?? cur.author).slice(0, 160),
         musicalKey: String(jsonBody.musical_key ?? cur.musicalKey).slice(0, 24),
         bpm: Number(jsonBody.bpm ?? cur.bpm) || 72,
         category: String(jsonBody.category ?? cur.category).slice(0, 60),
-        backgroundUrl: String(jsonBody.background_url ?? cur.backgroundUrl).slice(0, 1000),
+        backgroundUrl: nextBgUrl,
         sections: sections ?? cur.sections ?? [],
         version: nextVersion,
         updatedAt: serverTimestamp(),
@@ -1631,6 +2186,7 @@ export async function handleCloudApiRequest<T = any>(url: string, options: Reque
   }
 
   if (pathname.startsWith('/api/songs/') && method === 'DELETE') {
+    await assertCloudPermission(currentUser, 'songs', 'delete');
     const id = safeId(pathname.split('/')[3] || '');
     try {
       await updateDoc(doc(db, 'songs', id), { isActive: false, updatedAt: serverTimestamp() });
@@ -1699,6 +2255,7 @@ export async function handleCloudApiRequest<T = any>(url: string, options: Reque
   }
 
   if (pathname === '/api/presentations' && method === 'POST') {
+    await assertCloudPermission(currentUser, 'presentations', 'create');
     const id = `pres_${uuid().replace(/-/g, '').slice(0, 16)}`;
     const slidesInput = Array.isArray(jsonBody.slides) ? jsonBody.slides : [];
     try {
@@ -1725,10 +2282,10 @@ export async function handleCloudApiRequest<T = any>(url: string, options: Reque
           title: String(sl.title || `Diapositiva ${idx + 1}`).slice(0, 200),
           body: String(sl.body || '').slice(0, 8000),
           notes: String(sl.notes || '').slice(0, 4000),
-          backgroundUrl: String(sl.background_url || '').slice(0, 2000),
+          backgroundUrl: sanitizeCloudAssetUrl(sl.background_url || '', false).slice(0, 2000),
           layoutType: String(sl.layout_type || 'center').slice(0, 40),
           renderMode: sl.render_mode === 'image_slide' || sl.render_mode === 'canvas' ? sl.render_mode : 'text',
-          slideImageUrl: String(sl.slide_image_url || '').slice(0, 350000),
+          slideImageUrl: sanitizeCloudAssetUrl(sl.slide_image_url || '', true).slice(0, 350000),
           sortOrder: idx,
           ownerId: currentUser.uid,
           updatedAt: serverTimestamp(),
@@ -1746,9 +2303,13 @@ export async function handleCloudApiRequest<T = any>(url: string, options: Reque
   }
 
   if (pathname === '/api/presentations/import' && method === 'POST') {
+    await assertCloudPermission(currentUser, 'presentations', 'create');
     const fd = options.body instanceof FormData ? options.body : null;
     const file = fd?.get('file') as File | null;
     if (!file) throw new ApiError('No se recibió archivo para importar.', 400);
+    if (file.size > 35 * 1024 * 1024) {
+      throw new ApiError('El archivo de presentación supera el límite de 35 MB.', 400);
+    }
     const ext = file.name.split('.').pop()?.toLowerCase() || '';
     const targetPresId = String(fd?.get('presentationId') || '').trim();
     const customTitle = String(fd?.get('title') || file.name.replace(/\.[^.]+$/, '')).trim();
@@ -1761,7 +2322,11 @@ export async function handleCloudApiRequest<T = any>(url: string, options: Reque
     }
 
     const zip = await JSZip.loadAsync(await file.arrayBuffer());
-    const slideFiles = Object.keys(zip.files)
+    const allZipNames = Object.keys(zip.files);
+    if (allZipNames.length > 2500 || allZipNames.some((n) => n.includes('..') || n.startsWith('/'))) {
+      throw new ApiError('Archivo .pptx inválido o demasiado grande.', 400);
+    }
+    const slideFiles = allZipNames
       .filter((name) => /^ppt\/slides\/slide\d+\.xml$/i.test(name))
       .sort((a, b) => {
         const na = Number(a.match(/slide(\d+)\.xml/i)?.[1] || 0);
@@ -1770,9 +2335,14 @@ export async function handleCloudApiRequest<T = any>(url: string, options: Reque
       });
     if (slideFiles.length === 0) throw new ApiError('El archivo .pptx no contiene diapositivas legibles.', 400);
 
+    let totalSlideXmlBytes = 0;
     const extracted = await Promise.all(
       slideFiles.slice(0, 120).map(async (sf, idx) => {
         const xml = await zip.files[sf].async('text');
+        totalSlideXmlBytes += xml.length;
+        if (totalSlideXmlBytes > 50 * 1024 * 1024) {
+          throw new ApiError('El contenido XML del archivo .pptx excede el límite seguro permitido.', 400);
+        }
         const texts = Array.from(xml.matchAll(/<a:t[^>]*>([\s\S]*?)<\/a:t>/g))
           .map((m) => m[1].replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').trim())
           .filter(Boolean);
@@ -1835,6 +2405,7 @@ export async function handleCloudApiRequest<T = any>(url: string, options: Reque
   }
 
   if (pathname.startsWith('/api/presentations/') && method === 'PUT') {
+    await assertCloudPermission(currentUser, 'presentations', 'edit');
     const id = safeId(pathname.split('/')[3] || '');
     try {
       const presRef = doc(db, 'presentations', id);
@@ -1872,10 +2443,10 @@ export async function handleCloudApiRequest<T = any>(url: string, options: Reque
             title: String(sl.title || '').slice(0, 200),
             body: String(sl.body || '').slice(0, 8000),
             notes: String(sl.notes || '').slice(0, 4000),
-            backgroundUrl: String(sl.background_url || '').slice(0, 2000),
+            backgroundUrl: sanitizeCloudAssetUrl(sl.background_url || '', false).slice(0, 2000),
             layoutType: String(sl.layout_type || 'center').slice(0, 40),
             renderMode: sl.render_mode === 'image_slide' || sl.render_mode === 'canvas' ? sl.render_mode : 'text',
-            slideImageUrl: String(sl.slide_image_url || '').slice(0, 350000),
+            slideImageUrl: sanitizeCloudAssetUrl(sl.slide_image_url || '', true).slice(0, 350000),
             sortOrder: idx,
             ownerId: slideOwnerId,
             updatedAt: serverTimestamp(),
@@ -1899,6 +2470,7 @@ export async function handleCloudApiRequest<T = any>(url: string, options: Reque
   }
 
   if (pathname.startsWith('/api/presentations/') && method === 'DELETE') {
+    await assertCloudPermission(currentUser, 'presentations', 'delete');
     const id = safeId(pathname.split('/')[3] || '');
     try {
       await updateDoc(doc(db, 'presentations', id), { isActive: false, updatedAt: serverTimestamp() });
@@ -1911,6 +2483,7 @@ export async function handleCloudApiRequest<T = any>(url: string, options: Reque
 
   // ---- MEDIA & YOUTUBE ----
   if (pathname === '/api/media/youtube' && method === 'POST') {
+    await assertCloudPermission(currentUser, 'youtube', 'create');
     const rawUrl = String(jsonBody.url || '').trim();
     const directId = String(jsonBody.youtubeId || '').trim();
     const match = rawUrl.match(/(?:v=|youtu\.be\/|shorts\/|embed\/|live\/)([A-Za-z0-9_-]{6,20})/);
@@ -1947,8 +2520,9 @@ export async function handleCloudApiRequest<T = any>(url: string, options: Reque
 
   if (pathname === '/api/media/url' && method === 'POST') {
     const rawUrl = String(jsonBody.url || '').trim();
-    if (!/^https?:\/\//i.test(rawUrl)) {
-      throw new ApiError('Ingresa una URL válida que empiece con https:// o http://.', 400);
+    const safeRemoteUrl = sanitizeCloudAssetUrl(rawUrl, false);
+    if (!safeRemoteUrl || !/^https?:\/\//i.test(safeRemoteUrl)) {
+      throw new ApiError('Ingresa una URL pública válida que empiece con https:// o http://.', 400);
     }
     const mediaType: 'image' | 'video' | 'audio' =
       jsonBody.media_type === 'video' || jsonBody.mediaType === 'video'
@@ -1956,6 +2530,8 @@ export async function handleCloudApiRequest<T = any>(url: string, options: Reque
         : jsonBody.media_type === 'audio' || jsonBody.mediaType === 'audio'
         ? 'audio'
         : 'image';
+    const permMod: AppModule = mediaType === 'video' ? 'videos' : mediaType === 'audio' ? 'audio' : 'images';
+    await assertCloudPermission(currentUser, permMod, 'create');
     const id = `media_${uuid().replace(/-/g, '').slice(0, 16)}`;
     const title = String(jsonBody.title || (mediaType === 'video' ? 'Video en la nube' : 'Imagen en la nube')).slice(0, 180);
     const mime =
@@ -1965,7 +2541,7 @@ export async function handleCloudApiRequest<T = any>(url: string, options: Reque
         title,
         mediaType,
         sourceType: 'url',
-        url: rawUrl.slice(0, 2000),
+        url: safeRemoteUrl.slice(0, 2000),
         mimeType: mime,
         fileSize: 0,
         durationSec: 0,
@@ -1979,7 +2555,7 @@ export async function handleCloudApiRequest<T = any>(url: string, options: Reque
         updatedAt: serverTimestamp(),
       });
       await appendAuditLog(currentUser, 'ADD_MEDIA_URL', 'MediaAssets', id, { title, mediaType });
-      return { id, title, media_type: mediaType, url: rawUrl } as unknown as T;
+      return { id, title, media_type: mediaType, url: safeRemoteUrl } as unknown as T;
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, `mediaAssets/${id}`);
     }
@@ -1989,13 +2565,15 @@ export async function handleCloudApiRequest<T = any>(url: string, options: Reque
     const fd = options.body instanceof FormData ? options.body : null;
     const file = fd?.get('file') as File | null;
     if (!file) throw new ApiError('No se recibió archivo.', 400);
-    const dataUrl = await fileToCloudDataUrl(file);
-    const mime = file.type || 'application/octet-stream';
+    const mime = String(file.type || '').toLowerCase();
     const mediaType: 'image' | 'video' | 'audio' = mime.startsWith('video/')
       ? 'video'
       : mime.startsWith('audio/')
       ? 'audio'
       : 'image';
+    const permMod: AppModule = mediaType === 'video' ? 'videos' : mediaType === 'audio' ? 'audio' : 'images';
+    await assertCloudPermission(currentUser, permMod, 'create');
+    const dataUrl = await fileToCloudDataUrl(file);
     const id = `media_${uuid().replace(/-/g, '').slice(0, 16)}`;
     const title = String(fd?.get('title') || file.name.replace(/\.[^.]+$/, '')).slice(0, 180);
     const category = String(fd?.get('category') || mediaType).slice(0, 60);
@@ -2059,6 +2637,14 @@ export async function handleCloudApiRequest<T = any>(url: string, options: Reque
   }
 
   if (pathname.startsWith('/api/media/') && method === 'DELETE') {
+    const session = await ensureCloudSessionUser(currentUser);
+    if (
+      !hasCloudPermission(session, 'images', 'delete') &&
+      !hasCloudPermission(session, 'videos', 'delete') &&
+      !hasCloudPermission(session, 'audio', 'delete')
+    ) {
+      throw new ApiError('No tienes permiso para eliminar archivos multimedia.', 403);
+    }
     const id = safeId(pathname.split('/')[3] || '');
     try {
       await updateDoc(doc(db, 'mediaAssets', id), { isActive: false, updatedAt: serverTimestamp() });
@@ -2071,16 +2657,24 @@ export async function handleCloudApiRequest<T = any>(url: string, options: Reque
 
   if (pathname === '/api/drive/connections') {
     if (method === 'POST') {
+      await assertCloudPermission(currentUser, 'drive', 'operate');
       return { ok: true, accountEmail: jsonBody.accountEmail || '' } as unknown as T;
     }
     return [] as unknown as T;
   }
 
   if (pathname === '/api/drive/cache' && method === 'POST') {
+    await assertCloudPermission(currentUser, 'drive', 'operate');
     const id = `media_${uuid().replace(/-/g, '').slice(0, 16)}`;
-    const fileId = String(jsonBody.fileId || '').slice(0, 180);
+    const fileId = String(jsonBody.fileId || '').trim();
+    if (!/^[A-Za-z0-9_-]{4,180}$/.test(fileId)) {
+      throw new ApiError('Identificador de Google Drive inválido.', 400);
+    }
     const title = String(jsonBody.name || jsonBody.fileName || 'Archivo de Google Drive').slice(0, 180);
-    const mime = String(jsonBody.mimeType || 'application/octet-stream').slice(0, 120);
+    const mime = String(jsonBody.mimeType || 'image/jpeg').toLowerCase().slice(0, 120);
+    if (!CLOUD_ALLOWED_MEDIA_MIME.has(mime)) {
+      throw new ApiError('Tipo MIME de Google Drive no permitido para caché multimedia.', 400);
+    }
     const mediaType: 'image' | 'video' | 'audio' = mime.startsWith('video/')
       ? 'video'
       : mime.startsWith('audio/')
@@ -2552,10 +3146,14 @@ export async function handleCloudApiRequest<T = any>(url: string, options: Reque
   }
 
   if (pathname.match(/^\/api\/users\/[^/]+\/role$/) && method === 'PUT') {
+    await assertCloudPermission(currentUser, 'users', 'edit');
     const uid = safeId(pathname.split('/')[3] || '');
     const roleSlug = String(jsonBody.roleId || 'colaborador') as RoleSlug;
     if (!ROLE_META.some((r) => r.slug === roleSlug)) {
       throw new ApiError('Rol no válido.', 400);
+    }
+    if (uid === currentUser.uid && roleSlug !== 'admin_total') {
+      throw new ApiError('No puedes reducir tu propio rol de Administrador Total.', 400);
     }
     try {
       let userEmail = 'admin@casadecampeones.org';
@@ -2578,7 +3176,7 @@ export async function handleCloudApiRequest<T = any>(url: string, options: Reque
           email: userEmail,
           createdAt: serverTimestamp(),
         });
-      } else if (uid !== currentUser.uid) {
+      } else {
         await deleteDoc(doc(db, 'admins', uid)).catch(() => {});
       }
       await appendAuditLog(currentUser, 'UPDATE_USER_ROLE', 'Users', uid, { roleSlug });
@@ -2590,6 +3188,7 @@ export async function handleCloudApiRequest<T = any>(url: string, options: Reque
   }
 
   if (pathname.match(/^\/api\/users\/[^/]+\/status$/) && method === 'PUT') {
+    await assertCloudPermission(currentUser, 'users', 'edit');
     const uid = safeId(pathname.split('/')[3] || '');
     const nextActive = Boolean(jsonBody.isActive);
     if (uid === currentUser.uid && !nextActive) {
@@ -2657,6 +3256,7 @@ export async function handleCloudApiRequest<T = any>(url: string, options: Reque
   }
 
   if (pathname.match(/^\/api\/roles\/[^/]+\/toggle-permission$/) && method === 'POST') {
+    await assertCloudPermission(currentUser, 'roles', 'edit');
     const roleId = safeId(pathname.split('/')[3] || '') as RoleSlug;
     const permId = String(jsonBody.permissionId || '');
     const enabled = Boolean(jsonBody.enabled);
@@ -2815,6 +3415,7 @@ export async function handleCloudApiRequest<T = any>(url: string, options: Reque
   }
 
   if (pathname === '/api/backup/restore' && method === 'POST') {
+    await assertCloudPermission(currentUser, 'sync', 'operate');
     const t = jsonBody?.tables || {};
     let restored = 0;
     if (Array.isArray(t.Ministries)) {
@@ -2852,7 +3453,7 @@ export async function handleCloudApiRequest<T = any>(url: string, options: Reque
             body: JSON.stringify({ title: ma.title, url: ma.url, youtubeId: ma.youtube_id }),
           }).catch(() => {});
           restored++;
-        } else if (typeof ma.url === 'string' && /^https?:\/\//i.test(ma.url)) {
+        } else if (typeof ma.url === 'string' && sanitizeCloudAssetUrl(ma.url, false)) {
           await handleCloudApiRequest('/api/media/url', {
             method: 'POST',
             body: JSON.stringify({ title: ma.title, url: ma.url, mediaType: ma.media_type, category: ma.category }),
@@ -2925,30 +3526,133 @@ export async function handleCloudApiRequest<T = any>(url: string, options: Reque
   }
 
   if (pathname === '/api/settings' && method === 'GET') {
+    await assertCloudPermission(currentUser, 'settings', 'view');
     try {
-      const snap = await getDocs(query(collection(db, 'settings'), limit(50)));
-      return snap.docs.map((d) => ({
-        key: d.data().key || d.id,
-        value: d.data().value ?? '',
-        is_secret: false,
-        description: d.data().description || '',
-        updated_at: tsToIso(d.data().updatedAt),
-      })) as unknown as T;
+      let docs: any[] = [];
+      try {
+        const snap = await getDocs(query(collection(db, 'settings'), limit(50)));
+        docs = snap.docs.map((d) => ({ id: d.id, data: d.data() }));
+      } catch {
+        // Non-admin roles with settings:view read only allowed non-secret keys individually
+        const readableKeys = ['church_name', 'ui_theme', 'screen_lock'];
+        const snaps = await Promise.all(readableKeys.map((k) => getDoc(doc(db, 'settings', k)).catch(() => null)));
+        docs = snaps
+          .filter((s): s is NonNullable<typeof s> => Boolean(s && s.exists()))
+          .map((s) => ({ id: s.id, data: s.data() }));
+      }
+
+      const out: any[] = [];
+      let lockRequiredFromDoc: string | null = null;
+      let hasVerifier = false;
+
+      for (const entry of docs) {
+        const k = entry.data.key || entry.id;
+        if (k === 'screen_lock') {
+          try {
+            const parsed = JSON.parse(String(entry.data.value || '{}'));
+            lockRequiredFromDoc = parsed?.required ? 'true' : 'false';
+            hasVerifier = Boolean(parsed?.verifier);
+          } catch {
+            // ignore
+          }
+          continue;
+        }
+        const isSecret = k.includes('token') && k !== 'require_screen_token';
+        if (k === 'screen_access_token' && entry.data.value) {
+          hasVerifier = true;
+        }
+        out.push({
+          key: k,
+          value: isSecret ? (entry.data.value ? '••••••••' : '') : (entry.data.value ?? ''),
+          is_secret: isSecret,
+          description: entry.data.description || '',
+          updated_at: tsToIso(entry.data.updatedAt),
+        });
+      }
+
+      if (lockRequiredFromDoc !== null && !out.some((r) => r.key === 'require_screen_token')) {
+        out.push({
+          key: 'require_screen_token',
+          value: lockRequiredFromDoc,
+          is_secret: false,
+          description: 'Exigir clave de acceso para /obs/lyrics y /stage',
+          updated_at: nowIso(),
+        });
+      }
+      if (hasVerifier && !out.some((r) => r.key === 'screen_access_token')) {
+        out.push({
+          key: 'screen_access_token',
+          value: '••••••••',
+          is_secret: true,
+          description: 'Clave protegida para pantallas OBS y Tarima',
+          updated_at: nowIso(),
+        });
+      }
+      return out as unknown as T;
     } catch (err) {
       handleFirestoreError(err, OperationType.LIST, 'settings');
     }
   }
 
   if (pathname === '/api/settings' && method === 'PUT') {
+    await assertCloudPermission(currentUser, 'settings', 'edit', 'Solo un Administrador Total puede guardar la configuración global.');
     let updatedUiTheme: UiTheme | null = null;
     let updatedChurchName: string | null = null;
     try {
       const rawSettings = (jsonBody?.settings || {}) as Record<string, unknown>;
       const batch = writeBatch(db);
+
+      const currentLockSnap = await getDoc(doc(db, 'settings', 'screen_lock')).catch(() => null);
+      let existingRequired = false;
+      let existingVerifier = '';
+      if (currentLockSnap?.exists()) {
+        try {
+          const parsed = JSON.parse(String(currentLockSnap.data()?.value || '{}'));
+          existingRequired = Boolean(parsed?.required);
+          existingVerifier = String(parsed?.verifier || '');
+        } catch {
+          // ignore
+        }
+      }
+
+      let nextRequired = existingRequired;
+      let nextVerifier = existingVerifier;
+      let lockTouched = false;
+
+      if ('require_screen_token' in rawSettings) {
+        nextRequired = String(rawSettings.require_screen_token) === 'true';
+        lockTouched = true;
+      }
+
+      const rawToken = rawSettings.screen_access_token;
+      if (typeof rawToken === 'string' && rawToken.trim() && rawToken.trim() !== '••••••••') {
+        nextVerifier = await createScreenLockVerifier(rawToken.trim());
+        lockTouched = true;
+      }
+
+      if (lockTouched && nextRequired && !nextVerifier) {
+        throw new ApiError('Ingresa una clave de acceso de pantallas antes de activar la protección.', 400);
+      }
+
       for (const [rawKey, rawVal] of Object.entries(rawSettings)) {
         const key = safeId(rawKey);
+        if (key === 'screen_lock') continue;
         if (key === 'public_bootstrap' && 'church_name' in rawSettings) continue;
         const val = String(rawVal ?? '').slice(0, 1000);
+        if (key === 'screen_access_token') {
+          if (!val.trim() || val.trim() === '••••••••') continue;
+          batch.set(doc(db, 'settings', 'screen_access_token'), {
+            key: 'screen_access_token',
+            value: nextVerifier,
+            description: 'Verificador criptográfico SHA-256 de pantallas',
+            updatedBy: currentUser.uid,
+            updatedAt: serverTimestamp(),
+          });
+          continue;
+        }
+        if (key === 'cloud_sync_url' && val.trim() && !/^https?:\/\//i.test(val.trim())) {
+          throw new ApiError('La URL del servidor remoto debe iniciar con https:// o http://.', 400);
+        }
         if (key === 'ui_theme') {
           updatedUiTheme = val === 'minimalist' || val === 'colorful' ? val : 'original';
         }
@@ -2957,7 +3661,7 @@ export async function handleCloudApiRequest<T = any>(url: string, options: Reque
         }
         batch.set(doc(db, 'settings', key), {
           key,
-          value: key === 'ui_theme' && updatedUiTheme ? updatedUiTheme : val,
+          value: key === 'ui_theme' && updatedUiTheme ? updatedUiTheme : key === 'require_screen_token' ? String(nextRequired) : val,
           description: '',
           updatedBy: currentUser.uid,
           updatedAt: serverTimestamp(),
@@ -2972,6 +3676,17 @@ export async function handleCloudApiRequest<T = any>(url: string, options: Reque
           });
         }
       }
+
+      if (lockTouched) {
+        batch.set(doc(db, 'settings', 'screen_lock'), {
+          key: 'screen_lock',
+          value: JSON.stringify({ required: nextRequired, verifier: nextVerifier }),
+          description: 'Estado y verificador SHA-256 de bloqueo de pantallas',
+          updatedBy: currentUser.uid,
+          updatedAt: serverTimestamp(),
+        });
+      }
+
       await batch.commit();
       if (updatedChurchName) {
         window.dispatchEvent(new CustomEvent('cdc-church-name', { detail: updatedChurchName }));
@@ -2987,6 +3702,7 @@ export async function handleCloudApiRequest<T = any>(url: string, options: Reque
       });
       return { ok: true, ...(updatedUiTheme ? { uiTheme: updatedUiTheme } : {}) } as unknown as T;
     } catch (err) {
+      if (err instanceof ApiError) throw err;
       handleFirestoreError(err, OperationType.WRITE, 'settings');
     }
   }

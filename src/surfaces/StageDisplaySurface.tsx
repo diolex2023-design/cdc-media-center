@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Bell, CheckCircle2, Clock, Lock, Maximize2, Minimize2, Music, Timer, Youtube } from 'lucide-react';
 import { useMediaSocket } from '../hooks/useMediaSocket';
-import { resolveAssetUrl } from '../services/api';
+import { getAuthToken, isCloudModeEnabled, resolveAssetUrl } from '../services/api';
+import { getFirebaseAuth } from '../services/firebaseClient';
 import { DEFAULT_STAGE_MARQUEE_SPEED_SEC, type StageProfile } from '../../shared/types';
 import { SlideCanvasRenderer } from '../components/presentations/SlideCanvasRenderer';
 
@@ -169,7 +170,10 @@ export const StageDisplaySurface: React.FC = () => {
               key={p}
               onClick={() => {
                 setLocalProfile(p);
-                setStageProfile({ activeProfile: p });
+                const canSyncCloud = isCloudModeEnabled() && Boolean(getFirebaseAuth()?.currentUser?.emailVerified);
+                if (getAuthToken() || canSyncCloud) {
+                  setStageProfile({ activeProfile: p });
+                }
               }}
               className={`px-3 py-1.5 min-h-[36px] text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
                 profile === p ? 'bg-cyan-500 text-slate-950' : 'text-slate-300 hover:text-white'

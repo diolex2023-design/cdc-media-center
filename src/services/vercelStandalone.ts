@@ -307,6 +307,10 @@ function buildInitialDb(): StandaloneDbState {
   const bgPrayer = '/src/assets/images/prayer_ambient_bokeh_1795892934435.jpg';
 
   const mediaAssets: StandaloneDbState['mediaAssets'] = [
+    { id: 'media_bg_cielo_lago_nocturno', title: 'Cielo Nocturno y Lago', media_type: 'image', source_type: 'local', url: '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku_089a0741.jfif', mime_type: 'image/jpeg', file_size: 0, duration_sec: 0, category: 'fondos', tags: 'noche,lago,montanas,adoracion,cielo', drive_file_id: '', youtube_id: '', offline_cached: 1, created_at: ts, updated_at: ts },
+    { id: 'media_bg_via_lactea_montanas', title: 'Vía Láctea en las Montañas', media_type: 'image', source_type: 'local', url: '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku__1__e4f6adaf.jfif', mime_type: 'image/jpeg', file_size: 0, duration_sec: 0, category: 'fondos', tags: 'estrellas,via lactea,montanas,adoracion', drive_file_id: '', youtube_id: '', offline_cached: 1, created_at: ts, updated_at: ts },
+    { id: 'media_bg_oceano_amanecer', title: 'Océano al Amanecer', media_type: 'image', source_type: 'local', url: '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku__2__c2145bbb.jfif', mime_type: 'image/jpeg', file_size: 0, duration_sec: 0, category: 'oracion', tags: 'oceano,amanecer,oracion,calma', drive_file_id: '', youtube_id: '', offline_cached: 1, created_at: ts, updated_at: ts },
+    { id: 'media_bg_destellos_dorados_bokeh', title: 'Destellos Dorados Bokeh', media_type: 'image', source_type: 'local', url: '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku__3__7f1715bc.jfif', mime_type: 'image/jpeg', file_size: 0, duration_sec: 0, category: 'fondos', tags: 'bokeh,dorado,azul,adoracion', drive_file_id: '', youtube_id: '', offline_cached: 1, created_at: ts, updated_at: ts },
     { id: uuid(), title: 'Luces Doradas de Adoración', media_type: 'image', source_type: 'local', url: bgWorship, mime_type: 'image/jpeg', file_size: 0, duration_sec: 0, category: 'fondos', tags: 'adoracion,ambar,escenario', drive_file_id: '', youtube_id: '', offline_cached: 1, created_at: ts, updated_at: ts },
     { id: uuid(), title: 'Santuario Cian Profundo', media_type: 'image', source_type: 'local', url: bgCyan, mime_type: 'image/jpeg', file_size: 0, duration_sec: 0, category: 'fondos', tags: 'santuario,cian,moderno', drive_file_id: '', youtube_id: '', offline_cached: 1, created_at: ts, updated_at: ts },
     { id: uuid(), title: 'Piedra Oscura Bíblica', media_type: 'image', source_type: 'local', url: bgScripture, mime_type: 'image/jpeg', file_size: 0, duration_sec: 0, category: 'biblia', tags: 'escritura,piedra,dorado', drive_file_id: '', youtube_id: '', offline_cached: 1, created_at: ts, updated_at: ts },
@@ -591,8 +595,9 @@ function buildInitialDb(): StandaloneDbState {
     church_name: { value: 'Casa de Campeones', is_secret: false, description: 'Nombre oficial de la congregación', updated_at: ts },
     ui_theme: { value: 'original', is_secret: false, description: 'Apariencia global de la interfaz', updated_at: ts },
     require_screen_token: { value: 'false', is_secret: false, description: 'Exigir clave de acceso para /obs/lyrics y /stage', updated_at: ts },
-    screen_access_token: { value: 'CDC-LIVE-2026', is_secret: true, description: 'Clave protegida para pantallas OBS y Tarima', updated_at: ts },
+    screen_access_token: { value: uuid().replace(/-/g, '').slice(0, 16), is_secret: true, description: 'Clave protegida para pantallas OBS y Tarima', updated_at: ts },
     cloud_sync_url: { value: '', is_secret: false, description: 'Endpoint remoto opcional', updated_at: ts },
+    custom_backgrounds_v1: { value: 'seeded', is_secret: false, description: 'Fondos personalizados CDC incluidos', updated_at: ts },
   };
 
   return {
@@ -653,6 +658,23 @@ async function loadDb(): Promise<StandaloneDbState> {
         req.onerror = () => resolve(null);
       });
       if (existing && Array.isArray(existing.roles) && existing.roles.length > 0) {
+        if (!existing.settings?.custom_backgrounds_v1) {
+          const ts = nowIso();
+          const presets: StandaloneDbState['mediaAssets'] = [
+            { id: 'media_bg_cielo_lago_nocturno', title: 'Cielo Nocturno y Lago', media_type: 'image', source_type: 'local', url: '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku_089a0741.jfif', mime_type: 'image/jpeg', file_size: 0, duration_sec: 0, category: 'fondos', tags: 'noche,lago,montanas,adoracion,cielo', drive_file_id: '', youtube_id: '', offline_cached: 1, created_at: ts, updated_at: ts },
+            { id: 'media_bg_via_lactea_montanas', title: 'Vía Láctea en las Montañas', media_type: 'image', source_type: 'local', url: '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku__1__e4f6adaf.jfif', mime_type: 'image/jpeg', file_size: 0, duration_sec: 0, category: 'fondos', tags: 'estrellas,via lactea,montanas,adoracion', drive_file_id: '', youtube_id: '', offline_cached: 1, created_at: ts, updated_at: ts },
+            { id: 'media_bg_oceano_amanecer', title: 'Océano al Amanecer', media_type: 'image', source_type: 'local', url: '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku__2__c2145bbb.jfif', mime_type: 'image/jpeg', file_size: 0, duration_sec: 0, category: 'oracion', tags: 'oceano,amanecer,oracion,calma', drive_file_id: '', youtube_id: '', offline_cached: 1, created_at: ts, updated_at: ts },
+            { id: 'media_bg_destellos_dorados_bokeh', title: 'Destellos Dorados Bokeh', media_type: 'image', source_type: 'local', url: '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku__3__7f1715bc.jfif', mime_type: 'image/jpeg', file_size: 0, duration_sec: 0, category: 'fondos', tags: 'bokeh,dorado,azul,adoracion', drive_file_id: '', youtube_id: '', offline_cached: 1, created_at: ts, updated_at: ts },
+          ];
+          const existingUrls = new Set((existing.mediaAssets || []).map((m) => m.url));
+          const toAdd = presets.filter((p) => !existingUrls.has(p.url));
+          existing.mediaAssets = [...toAdd, ...(existing.mediaAssets || [])];
+          existing.settings = {
+            ...(existing.settings || {}),
+            custom_backgrounds_v1: { value: 'seeded', is_secret: false, description: 'Fondos personalizados CDC incluidos', updated_at: ts },
+          };
+          await saveDb(existing);
+        }
         dbCache = existing;
         return existing;
       }
@@ -1158,8 +1180,8 @@ export function subscribeStandaloneLive(
     if (stopped) return true;
     const requireToken = db.settings.require_screen_token?.value === 'true';
     const expected = db.settings.screen_access_token?.value || '';
-    if ((surface === 'obs' || surface === 'stage' || surface === 'projection') && requireToken && expected) {
-      if (screenKey.trim() !== expected) {
+    if ((surface === 'obs' || surface === 'stage' || surface === 'projection') && requireToken) {
+      if (!expected || screenKey.trim() !== expected) {
         onAuthError('Ingresa la clave de acceso de pantalla configurada en Ajustes.');
         return false;
       }
