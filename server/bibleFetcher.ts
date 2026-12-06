@@ -79,6 +79,89 @@ function extractBibleGatewayVerses(html: string): FetchedBibleVerse[] {
     .map(([verse, text]) => ({ verse, text }));
 }
 
+function stripInlineBibleMarkup(raw: string): string {
+  return String(raw || '')
+    .replace(/<S>[\s\S]*?<\/S>/gi, '')
+    .replace(/<sup[^>]*>[\s\S]*?<\/sup>/gi, '')
+    .replace(/<[^>]+>/g, ' ');
+}
+
+const BOLLS_VERSION_MAP: Record<string, string> = {
+  RVR1960: 'RV1960',
+  RV1960: 'RV1960',
+  NVI: 'NVI',
+  NTV: 'NTV',
+};
+
+type CachedTranslationIndex = Map<number, Map<number, FetchedBibleVerse[]>>;
+const translationCache = new Map<string, { expiresAt: number; books: CachedTranslationIndex }>();
+const inFlightTranslations = new Map<string, Promise<CachedTranslationIndex | null>>();
+
+async function getCachedBollsTranslation(bollsCode: string): Promise<CachedTranslationIndex | null> {
+  const existing = translationCache.get(bollsCode);
+  if (existing && existing.expiresAt > Date.now()) {
+    return existing.books;
+  }
+
+  let pending = inFlightTranslations.get(bollsCode);
+  if (!pending) {
+    pending = (async () => {
+      try {
+        const res = await fetch(`https://bolls.life/static/translations/${encodeURIComponent(bollsCode)}.json`, {
+          signal: AbortSignal.timeout(20000),
+        });
+        if (!res.ok) return null;
+        const rows = (await res.json()) as Array<{
+          book?: number;
+          chapter?: number;
+          verse?: number;
+          text?: string;
+        }>;
+        if (!Array.isArray(rows) || rows.length === 0) return null;
+
+        const booksMap: CachedTranslationIndex = new Map();
+        for (const row of rows) {
+          const b = Number(row.book);
+          const ch = Number(row.chapter);
+          const vs = Number(row.verse);
+          if (!Number.isFinite(b) || !Number.isFinite(ch) || !Number.isFinite(vs)) continue;
+          const cleaned = cleanVerseText(stripInlineBibleMarkup(String(row.text || '')));
+          if (!cleaned) continue;
+          let chMap = booksMap.get(b);
+          if (!chMap) {
+            chMap = new Map();
+            booksMap.set(b, chMap);
+          }
+          let vsArr = chMap.get(ch);
+          if (!vsArr) {
+            vsArr = [];
+            chMap.set(ch, vsArr);
+          }
+          vsArr.push({ verse: vs, text: cleaned });
+        }
+
+        for (const chMap of booksMap.values()) {
+          for (const arr of chMap.values()) {
+            arr.sort((a, b) => a.verse - b.verse);
+          }
+        }
+
+        translationCache.set(bollsCode, {
+          expiresAt: Date.now() + 30 * 60 * 1000,
+          books: booksMap,
+        });
+        return booksMap;
+      } catch {
+        return null;
+      } finally {
+        inFlightTranslations.delete(bollsCode);
+      }
+    })();
+    inFlightTranslations.set(bollsCode, pending);
+  }
+  return pending;
+}
+
 export async function fetchBibleChapterFromSource(
   versionCode: string,
   bookOrder: number,
@@ -88,6 +171,18 @@ export async function fetchBibleChapterFromSource(
   if (!bookSpec) return [];
 
   const safeChapter = Math.max(1, Math.min(bookSpec.chapters, Math.floor(chapter)));
+  const upperCode = versionCode.toUpperCase();
+  const bollsCode = BOLLS_VERSION_MAP[upperCode];
+
+  // Fast path: cached full translation index (RV1960, NVI, NTV)
+  if (bollsCode) {
+    const cachedFull = translationCache.get(bollsCode);
+    if (cachedFull && cachedFull.expiresAt > Date.now()) {
+      const hit = cachedFull.books.get(bookOrder)?.get(safeChapter);
+      if (hit && hit.length > 0) return hit;
+    }
+  }
+
   const bgVersionMap: Record<string, string> = {
     RVR1960: 'RVR1960',
     RV1960: 'RVR1960',
@@ -95,9 +190,9 @@ export async function fetchBibleChapterFromSource(
     DHH: 'DHH',
     NTV: 'NTV',
   };
-  const bgCode = bgVersionMap[versionCode.toUpperCase()] || versionCode.toUpperCase();
+  const bgCode = bgVersionMap[upperCode] || upperCode;
 
-  // Primary source: BibleGateway (supports RVR1960, NVI, DHH, NTV)
+  // Primary source for single chapter: BibleGateway (supports RVR1960, NVI, DHH, NTV)
   try {
     const query = `${bookSpec.engName} ${safeChapter}`;
     const url = `https://www.biblegateway.com/passage/?search=${encodeURIComponent(query)}&version=${encodeURIComponent(
@@ -120,14 +215,7 @@ export async function fetchBibleChapterFromSource(
     // fall through to backup source
   }
 
-  // Backup source: bolls.life (supports RV1960, NVI, NTV)
-  const bollsMap: Record<string, string> = {
-    RVR1960: 'RV1960',
-    RV1960: 'RV1960',
-    NVI: 'NVI',
-    NTV: 'NTV',
-  };
-  const bollsCode = bollsMap[versionCode.toUpperCase()];
+  // Backup source: bolls.life per-chapter (supports RV1960, NVI, NTV)
   if (bollsCode) {
     try {
       const url = `https://bolls.life/get-chapter/${encodeURIComponent(bollsCode)}/${bookOrder}/${safeChapter}/`;
@@ -139,7 +227,7 @@ export async function fetchBibleChapterFromSource(
             .filter((r) => typeof r.verse === 'number' && typeof r.text === 'string')
             .map((r) => ({
               verse: Number(r.verse),
-              text: cleanVerseText(String(r.text).replace(/<[^>]+>/g, ' ')),
+              text: cleanVerseText(stripInlineBibleMarkup(String(r.text))),
             }))
             .filter((r) => r.text.length > 0)
             .sort((a, b) => a.verse - b.verse);
@@ -151,4 +239,49 @@ export async function fetchBibleChapterFromSource(
   }
 
   return [];
+}
+
+/**
+ * Fetches all chapters of a book at once so full-Bible offline caching completes in seconds.
+ */
+export async function fetchBibleBookFromSource(
+  versionCode: string,
+  bookOrder: number
+): Promise<Record<number, FetchedBibleVerse[]>> {
+  const bookSpec = CANONICAL_BIBLE_BOOKS.find((b) => b.order === bookOrder);
+  if (!bookSpec) return {};
+
+  const upperCode = versionCode.toUpperCase();
+  const bollsCode = BOLLS_VERSION_MAP[upperCode];
+
+  if (bollsCode) {
+    const booksIndex = await getCachedBollsTranslation(bollsCode);
+    const bookMap = booksIndex?.get(bookOrder);
+    if (bookMap && bookMap.size > 0) {
+      const out: Record<number, FetchedBibleVerse[]> = {};
+      for (const [ch, verses] of bookMap.entries()) {
+        out[ch] = verses;
+      }
+      return out;
+    }
+  }
+
+  // Fallback (e.g. DHH or if bolls bulk fetch failed): fetch chapters in bounded batches
+  const out: Record<number, FetchedBibleVerse[]> = {};
+  const totalChapters = bookSpec.chapters;
+  const concurrency = 4;
+  let nextCh = 1;
+
+  const workers = Array.from({ length: Math.min(concurrency, totalChapters) }, async () => {
+    while (nextCh <= totalChapters) {
+      const ch = nextCh++;
+      const verses = await fetchBibleChapterFromSource(upperCode, bookOrder, ch);
+      if (verses.length > 0) {
+        out[ch] = verses;
+      }
+    }
+  });
+  await Promise.all(workers);
+
+  return out;
 }

@@ -20,6 +20,7 @@ interface EventResourcePickerProps {
     subtitle: string,
     payload?: Record<string, unknown>
   ) => Promise<void> | void;
+  onProjectBibleItem?: (patch: Record<string, unknown>) => void;
   onRefreshLibrary: () => Promise<void> | void;
   accent?: 'amber' | 'cyan';
 }
@@ -38,6 +39,7 @@ export const EventResourcePicker: React.FC<EventResourcePickerProps> = ({
   media,
   bibles,
   onAddResource,
+  onProjectBibleItem,
   onRefreshLibrary,
   accent = 'amber',
 }) => {
@@ -641,6 +643,7 @@ export const EventResourcePicker: React.FC<EventResourcePickerProps> = ({
         <BibleResourcePicker
           bibles={bibles}
           onAddBibleItem={onAddResource}
+          onProjectBibleItem={onProjectBibleItem}
           onVerseCreated={onRefreshLibrary}
           accent={accent}
         />

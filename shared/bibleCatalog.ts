@@ -90,12 +90,39 @@ export const CANONICAL_BIBLE_BOOKS: CanonicalBibleBookSpec[] = [
   { order: 66, name: 'Apocalipsis', engName: 'Revelation', short: 'Ap', testament: 'NT', chapters: 22, aliases: ['ap', 'apoc', 'apocalipsis'] },
 ];
 
+export const TOTAL_BIBLE_CHAPTERS = CANONICAL_BIBLE_BOOKS.reduce((sum, b) => sum + b.chapters, 0);
+
 export function normalizeBibleText(input: string): string {
   return String(input || '')
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
     .trim();
+}
+
+function normalizeBookQueryPrefix(cleaned: string): string {
+  return cleaned
+    .replace(/\b([1-3])(?:ra|da|ta|a|o|º|ª)?\s+/g, '$1 ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function findCanonicalBibleBook(rawBookPart: string): CanonicalBibleBookSpec | undefined {
+  const bookPart = normalizeBookQueryPrefix(normalizeBibleText(rawBookPart).replace(/\./g, ' '));
+  if (!bookPart) return undefined;
+  const bookPartNoSpace = bookPart.replace(/\s+/g, '');
+
+  return CANONICAL_BIBLE_BOOKS.find((b) => {
+    const normName = normalizeBibleText(b.name);
+    const normShort = normalizeBibleText(b.short);
+    if (normName === bookPart || normShort === bookPart || normName.replace(/\s+/g, '') === bookPartNoSpace) {
+      return true;
+    }
+    if (b.aliases.includes(bookPart) || b.aliases.includes(bookPartNoSpace)) {
+      return true;
+    }
+    return bookPart.length >= 3 && normName.startsWith(bookPart);
+  });
 }
 
 export interface ParsedBibleCitation {
@@ -107,32 +134,21 @@ export interface ParsedBibleCitation {
 }
 
 export function parseBibleCitation(raw: string): ParsedBibleCitation | null {
-  const cleaned = normalizeBibleText(raw).replace(/\./g, ' ').replace(/\s+/g, ' ');
+  const cleaned = normalizeBookQueryPrefix(
+    normalizeBibleText(raw).replace(/\./g, ' ').replace(/\s+/g, ' ')
+  );
   if (!cleaned) return null;
 
   // Match patterns like: "juan 3:16", "juan 3 16", "1 cor 13:4-7", "sal 23"
   const m = cleaned.match(/^([1-3]?\s*[a-z]+(?:\s+de\s+los\s+[a-z]+)?)\s+(\d{1,3})(?:[:\s](\d{1,3})(?:\s*-\s*(\d{1,3}))?)?$/);
   if (!m) return null;
 
-  const bookPart = m[1].replace(/\s+/g, ' ').trim();
-  const bookPartNoSpace = bookPart.replace(/\s+/g, '');
+  const matchedBook = findCanonicalBibleBook(m[1]);
+  if (!matchedBook) return null;
+
   const chapter = Number(m[2]);
   const verseStart = m[3] ? Number(m[3]) : undefined;
   const verseEnd = m[4] ? Number(m[4]) : verseStart;
-
-  const matchedBook = CANONICAL_BIBLE_BOOKS.find((b) => {
-    const normName = normalizeBibleText(b.name);
-    const normShort = normalizeBibleText(b.short);
-    if (normName === bookPart || normShort === bookPart || normName.replace(/\s+/g, '') === bookPartNoSpace) {
-      return true;
-    }
-    if (b.aliases.includes(bookPart) || b.aliases.includes(bookPartNoSpace)) {
-      return true;
-    }
-    return bookPart.length >= 3 && normName.startsWith(bookPart);
-  });
-
-  if (!matchedBook) return null;
   const safeChapter = Math.max(1, Math.min(matchedBook.chapters, chapter));
   return {
     bookOrder: matchedBook.order,
@@ -141,6 +157,172 @@ export function parseBibleCitation(raw: string): ParsedBibleCitation | null {
     verseStart,
     verseEnd: verseEnd && verseStart ? Math.max(verseStart, verseEnd) : verseStart,
   };
+}
+
+export interface BibleReferenceOption {
+  id: string;
+  kind: 'citation' | 'book';
+  bookOrder: number;
+  bookName: string;
+  shortName: string;
+  testament: 'AT' | 'NT';
+  chaptersCount: number;
+  chapter: number;
+  verseStart?: number;
+  verseEnd?: number;
+  label: string;
+}
+
+export function searchBibleReferenceOptions(rawQuery: string, maxBooks = 6): BibleReferenceOption[] {
+  const cleaned = normalizeBookQueryPrefix(
+    normalizeBibleText(rawQuery).replace(/\./g, ' ').replace(/\s+/g, ' ')
+  );
+  if (!cleaned) return [];
+
+  const options: BibleReferenceOption[] = [];
+  const parsed = parseBibleCitation(cleaned);
+  if (parsed) {
+    const spec = CANONICAL_BIBLE_BOOKS.find((b) => b.order === parsed.bookOrder);
+    if (spec) {
+      const verseSuffix = parsed.verseStart
+        ? `:${parsed.verseStart}${
+            parsed.verseEnd && parsed.verseEnd !== parsed.verseStart ? `-${parsed.verseEnd}` : ''
+          }`
+        : '';
+      options.push({
+        id: `cit-${spec.order}-${parsed.chapter}-${parsed.verseStart || 0}-${parsed.verseEnd || 0}`,
+        kind: 'citation',
+        bookOrder: spec.order,
+        bookName: spec.name,
+        shortName: spec.short,
+        testament: spec.testament,
+        chaptersCount: spec.chapters,
+        chapter: parsed.chapter,
+        verseStart: parsed.verseStart,
+        verseEnd: parsed.verseEnd,
+        label: `${spec.name} ${parsed.chapter}${verseSuffix}`,
+      });
+    }
+  }
+
+  // Also match book-only or partial book queries like "Juan", "Salmo", "1 Cor", "Apoc"
+  const onlyBookQuery = cleaned.replace(/\s+\d.*$/, '').trim();
+  if (onlyBookQuery.length >= 2 && !/^\d+$/.test(onlyBookQuery)) {
+    const noSpace = onlyBookQuery.replace(/\s+/g, '');
+    const scoredBooks: Array<{ book: CanonicalBibleBookSpec; score: number }> = [];
+    for (const b of CANONICAL_BIBLE_BOOKS) {
+      if (parsed && parsed.bookOrder === b.order) continue;
+      const normName = normalizeBibleText(b.name);
+      const normShort = normalizeBibleText(b.short);
+      let score = 0;
+      if (normName === onlyBookQuery || normShort === onlyBookQuery || b.aliases.includes(onlyBookQuery) || b.aliases.includes(noSpace)) {
+        score = 100;
+      } else if (normName.startsWith(onlyBookQuery) || normName.replace(/\s+/g, '').startsWith(noSpace)) {
+        score = 80;
+      } else if (b.aliases.some((a) => a.startsWith(onlyBookQuery) || a.startsWith(noSpace))) {
+        score = 70;
+      } else if (onlyBookQuery.length >= 3 && normName.includes(onlyBookQuery)) {
+        score = 50;
+      }
+      if (score > 0) scoredBooks.push({ book: b, score });
+    }
+    scoredBooks.sort((a, b) => b.score - a.score || a.book.order - b.book.order);
+    for (const entry of scoredBooks.slice(0, maxBooks)) {
+      const b = entry.book;
+      options.push({
+        id: `book-${b.order}`,
+        kind: 'book',
+        bookOrder: b.order,
+        bookName: b.name,
+        shortName: b.short,
+        testament: b.testament,
+        chaptersCount: b.chapters,
+        chapter: 1,
+        label: `${b.name} (${b.chapters} cap.)`,
+      });
+    }
+  }
+
+  return options;
+}
+
+export interface BibleTextSegment {
+  text: string;
+  highlighted: boolean;
+}
+
+/**
+ * Splits `rawText` into highlighted/plain segments matching `rawQuery` accent-insensitively.
+ */
+export function splitBibleHighlightSegments(rawText: string, rawQuery: string): BibleTextSegment[] {
+  const text = String(rawText || '');
+  const normQuery = normalizeBibleText(rawQuery);
+  if (!text || normQuery.length < 2) return [{ text, highlighted: false }];
+
+  // Build index map from normalized characters back to original UTF-16 string indices
+  const normChars: string[] = [];
+  const origIdxMap: number[] = [];
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    const stripped = ch.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    for (let k = 0; k < stripped.length; k++) {
+      normChars.push(stripped[k]);
+      origIdxMap.push(i);
+    }
+  }
+  const normFull = normChars.join('');
+
+  const terms = Array.from(
+    new Set(
+      [normQuery, ...normQuery.split(/\s+/).filter((t) => t.length >= 2)]
+    )
+  ).sort((a, b) => b.length - a.length);
+
+  const ranges: Array<[number, number]> = [];
+  for (const term of terms) {
+    let searchFrom = 0;
+    while (searchFrom < normFull.length) {
+      const idx = normFull.indexOf(term, searchFrom);
+      if (idx === -1) break;
+      const startOrig = origIdxMap[idx];
+      const endNormIdx = idx + term.length - 1;
+      const endOrigBase = origIdxMap[endNormIdx];
+      // Advance endOrig past any combining diacritics attached to the last matched char
+      let endOrig = endOrigBase + 1;
+      while (endOrig < text.length && /[\u0300-\u036f]/.test(text[endOrig])) {
+        endOrig++;
+      }
+      ranges.push([startOrig, endOrig]);
+      searchFrom = idx + term.length;
+    }
+  }
+
+  if (ranges.length === 0) return [{ text, highlighted: false }];
+
+  ranges.sort((a, b) => a[0] - b[0] || b[1] - a[1]);
+  const merged: Array<[number, number]> = [];
+  for (const r of ranges) {
+    const last = merged[merged.length - 1];
+    if (!last || r[0] > last[1]) {
+      merged.push([r[0], r[1]]);
+    } else if (r[1] > last[1]) {
+      last[1] = r[1];
+    }
+  }
+
+  const out: BibleTextSegment[] = [];
+  let cursor = 0;
+  for (const [start, end] of merged) {
+    if (start > cursor) {
+      out.push({ text: text.slice(cursor, start), highlighted: false });
+    }
+    out.push({ text: text.slice(start, end), highlighted: true });
+    cursor = end;
+  }
+  if (cursor < text.length) {
+    out.push({ text: text.slice(cursor), highlighted: false });
+  }
+  return out;
 }
 
 export function formatVerseNumbers(nums: number[]): string {

@@ -3,12 +3,14 @@ import {
   AlignLeft,
   BookOpen,
   Check,
+  CheckCircle2,
   CheckSquare,
   ChevronLeft,
   ChevronRight,
   CloudDownload,
   Columns2,
   Copy,
+  Download,
   Edit3,
   ExternalLink,
   FileSliders,
@@ -43,7 +45,27 @@ import { SlideCanvasRenderer } from '../presentations/SlideCanvasRenderer';
 import { SlideStudio } from '../presentations/SlideStudio';
 import { ImportDeckModal } from '../presentations/ImportDeckModal';
 import { SLIDE_TEMPLATES_16_9 } from '../presentations/slideTemplates';
-import { formatVerseNumbers, normalizeBibleText, parseBibleCitation } from '../../../shared/bibleCatalog';
+import {
+  BibleReferenceOption,
+  formatVerseNumbers,
+  parseBibleCitation,
+  searchBibleReferenceOptions,
+  splitBibleHighlightSegments,
+  TOTAL_BIBLE_CHAPTERS,
+} from '../../../shared/bibleCatalog';
+import {
+  BibleDownloadProgress,
+  BiblePhraseSearchResult,
+  BibleVersionCacheStats,
+  BibleVersionUsageRecord,
+  downloadFullBibleVersion,
+  getAllCachedVersionStats,
+  getBibleVersionHistory,
+  getRememberedBibleVersionCode,
+  recordBibleVersionChoice,
+  searchBiblePhrasesOffline,
+  subscribeBibleCacheUpdates,
+} from '../../services/bibleCache';
 import {
   DriveFileItem,
   deleteDriveFile,
@@ -571,6 +593,17 @@ export const BiblesModule: React.FC<{
   const [selectedVerseNums, setSelectedVerseNums] = useState<number[]>([]);
   const [search, setSearch] = useState('');
 
+  // Version history, full-Bible offline cache & phrase search state
+  const [statsByCode, setStatsByCode] = useState<Record<string, BibleVersionCacheStats>>({});
+  const [versionHistory, setVersionHistory] = useState<BibleVersionUsageRecord[]>(() =>
+    getBibleVersionHistory()
+  );
+  const [downloadProgress, setDownloadProgress] = useState<BibleDownloadProgress | null>(null);
+  const downloadAbortRef = useRef<AbortController | null>(null);
+  const [phraseResults, setPhraseResults] = useState<BiblePhraseSearchResult[]>([]);
+  const [searchedChaptersCount, setSearchedChaptersCount] = useState(0);
+  const [searchingPhrases, setSearchingPhrases] = useState(false);
+
   // Chapter on-demand fetch state
   const fetchedKeysRef = useRef<Set<string>>(new Set());
   const pendingSelectionRef = useRef<{
@@ -607,25 +640,60 @@ export const BiblesModule: React.FC<{
   } | null>(null);
   const [loadingCompare, setLoadingCompare] = useState(false);
 
+  const refreshCacheMeta = useCallback(async (versionsList: any[]) => {
+    const codes = versionsList.map((v) => v.code).filter(Boolean);
+    if (codes.length > 0) {
+      const stats = await getAllCachedVersionStats(codes);
+      setStatsByCode(stats);
+    }
+    setVersionHistory(getBibleVersionHistory());
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      downloadAbortRef.current?.abort();
+    };
+  }, []);
+
   const loadBibles = useCallback(() => {
+    const pickInitialVersion = (versionsList: any[]) => {
+      const remembered = getRememberedBibleVersionCode();
+      const matched = remembered
+        ? versionsList.find((v) => String(v.code).toUpperCase() === remembered)
+        : undefined;
+      const chosen = matched || versionsList?.[0];
+      if (chosen?.code) recordBibleVersionChoice(chosen.code);
+      return chosen?.id || '';
+    };
+
     apiFetch('/api/bibles')
       .then((res) => {
         setData(res);
         saveOfflineSnapshot('bibles', res);
-        setVersionId((prev) => prev || res.versions?.[0]?.id || '');
+        setVersionId((prev) => prev || pickInitialVersion(res.versions || []));
+        refreshCacheMeta(res.versions || []);
       })
       .catch(async () => {
         const cached = await loadOfflineSnapshot('bibles');
         if (cached) {
           setData(cached);
-          setVersionId((prev) => prev || cached.versions?.[0]?.id || '');
+          setVersionId((prev) => prev || pickInitialVersion(cached.versions || []));
+          refreshCacheMeta(cached.versions || []);
         }
       });
-  }, []);
+  }, [refreshCacheMeta]);
 
   useEffect(() => {
     loadBibles();
   }, [loadBibles]);
+
+  useEffect(() => {
+    if (data.versions.length === 0) return;
+    refreshCacheMeta(data.versions);
+    return subscribeBibleCacheUpdates(() => {
+      refreshCacheMeta(data.versions);
+    });
+  }, [data.versions, refreshCacheMeta]);
 
   const booksById = useMemo(() => {
     const map = new Map<string, any>();
@@ -807,24 +875,79 @@ export const BiblesModule: React.FC<{
   }, [activeBook, chapter, chapterVerses]);
 
   const parsedCitation = useMemo(() => parseBibleCitation(search), [search]);
+  const referenceOptions = useMemo(() => searchBibleReferenceOptions(search, 6), [search]);
+
+  const activeStats = useMemo(() => {
+    const code = String(activeVersion?.code || '').toUpperCase();
+    return code ? statsByCode[code] : undefined;
+  }, [activeVersion, statsByCode]);
+
+  const historyCodesSet = useMemo(
+    () => new Set(versionHistory.map((h) => h.code.toUpperCase())),
+    [versionHistory]
+  );
+
+  const incompleteHistoryVersions = useMemo(
+    () =>
+      data.versions.filter((v) => {
+        const code = String(v.code || '').toUpperCase();
+        return historyCodesSet.has(code) && !statsByCode[code]?.isComplete;
+      }),
+    [data.versions, historyCodesSet, statsByCode]
+  );
+
+  useEffect(() => {
+    const trimmed = search.trim();
+    if (trimmed.length < 2 || !activeVersion || !versionId) {
+      setPhraseResults([]);
+      setSearchedChaptersCount(0);
+      setSearchingPhrases(false);
+      return;
+    }
+
+    let cancelled = false;
+    setSearchingPhrases(true);
+    const timer = window.setTimeout(async () => {
+      try {
+        const res = await searchBiblePhrasesOffline({
+          query: trimmed,
+          versionCode: activeVersion.code,
+          versionId,
+          books: data.books,
+          extraVerses: data.verses,
+          maxResults: 80,
+        });
+        if (!cancelled) {
+          setPhraseResults(res.results);
+          setSearchedChaptersCount(res.searchedChapters);
+        }
+      } finally {
+        if (!cancelled) setSearchingPhrases(false);
+      }
+    }, 150);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [search, activeVersion, versionId, data.books, data.verses, activeStats?.cachedChapters]);
 
   const displayedVerses = useMemo(() => {
-    const q = normalizeBibleText(search);
-    if (q) {
-      return data.verses
-        .filter((v) => {
-          if (v.version_id !== versionId) return false;
-          const book = booksById.get(v.book_id);
-          const refStr = normalizeBibleText(`${book?.name || ''} ${book?.short_name || ''} ${v.chapter}:${v.verse}`);
-          return normalizeBibleText(v.text).includes(q) || refStr.includes(q);
-        })
-        .slice(0, 120);
+    if (search.trim()) {
+      return phraseResults.map((r) => ({
+        id: r.id,
+        version_id: r.versionId,
+        book_id: r.bookId,
+        chapter: r.chapter,
+        verse: r.verse,
+        text: r.text,
+      }));
     }
     if (verseFilter !== 'all') {
       return chapterVerses.filter((v) => String(v.verse) === verseFilter);
     }
     return chapterVerses;
-  }, [search, data.verses, booksById, versionId, verseFilter, chapterVerses]);
+  }, [search, phraseResults, verseFilter, chapterVerses]);
 
   const selectedVerses = useMemo(
     () =>
@@ -834,8 +957,35 @@ export const BiblesModule: React.FC<{
     [chapterVerses, selectedVerseNums]
   );
 
+  const handleDownloadVersion = async (targetVer: any) => {
+    if (!targetVer?.code) return;
+    downloadAbortRef.current?.abort();
+    const ctrl = new AbortController();
+    downloadAbortRef.current = ctrl;
+    const verBooks = data.books.filter((b) => b.version_id === targetVer.id);
+    await downloadFullBibleVersion({
+      versionCode: targetVer.code,
+      versionId: targetVer.id,
+      booksForVersion: verBooks,
+      signal: ctrl.signal,
+      onProgress: (prog) => setDownloadProgress(prog),
+    });
+    await refreshCacheMeta(data.versions);
+  };
+
+  const handleDownloadUsedVersions = async () => {
+    for (const ver of incompleteHistoryVersions) {
+      if (downloadAbortRef.current?.signal.aborted) break;
+      await handleDownloadVersion(ver);
+    }
+  };
+
   const handleSwitchVersion = (nextVersionId: string) => {
     if (nextVersionId === versionId) return;
+    const nextVer = versionsById.get(nextVersionId);
+    if (nextVer?.code) {
+      recordBibleVersionChoice(nextVer.code);
+    }
     const currentOrder = activeBook?.book_order;
     const nextBooks = data.books.filter((b) => b.version_id === nextVersionId);
     const matchingBook =
@@ -848,7 +998,6 @@ export const BiblesModule: React.FC<{
       setBookId(matchingBook.id);
       setChapter((prev) => Math.max(1, Math.min(matchingBook.chapters_count || 1, prev)));
     }
-    setSearch('');
     setVerseFilter('all');
     setEditingVerseId(null);
   };
@@ -865,7 +1014,7 @@ export const BiblesModule: React.FC<{
     setEditingVerseId(null);
   };
 
-  const jumpToCitation = (cit: NonNullable<typeof parsedCitation>) => {
+  const jumpToCitation = (cit: { bookOrder: number; chapter: number; verseStart?: number; verseEnd?: number }) => {
     const targetBook = versionBooks.find((b) => b.book_order === cit.bookOrder);
     if (!targetBook) return;
     if (testamentFilter !== 'all' && targetBook.testament !== testamentFilter) {
@@ -889,6 +1038,67 @@ export const BiblesModule: React.FC<{
         : []
     );
     setSearch('');
+  };
+
+  const projectReferenceOption = async (opt: BibleReferenceOption) => {
+    const targetBook = versionBooks.find((b) => b.book_order === opt.bookOrder);
+    if (!targetBook || !activeVersion) return;
+    jumpToCitation(opt);
+    let chVerses = data.verses
+      .filter(
+        (v) =>
+          v.version_id === activeVersion.id &&
+          v.book_id === targetBook.id &&
+          Number(v.chapter) === Number(opt.chapter)
+      )
+      .sort((a, b) => Number(a.verse) - Number(b.verse));
+
+    if (chVerses.length === 0) {
+      const params = new URLSearchParams({
+        versionId: activeVersion.id,
+        bookId: targetBook.id,
+        chapter: String(opt.chapter),
+      });
+      try {
+        const res = await apiFetch(`/api/bibles/chapter?${params.toString()}`);
+        if (Array.isArray(res?.verses)) {
+          mergeFetchedChapter(activeVersion.id, targetBook.id, opt.chapter, res.verses);
+          chVerses = res.verses;
+        }
+      } catch {
+        // ignore network error
+      }
+    }
+
+    const toShow = opt.verseStart
+      ? chVerses.filter(
+          (v) =>
+            Number(v.verse) >= opt.verseStart! &&
+            Number(v.verse) <= (opt.verseEnd || opt.verseStart!)
+        )
+      : chVerses.slice(0, 1);
+
+    if (toShow.length === 1) {
+      projectSingleVerse(toShow[0]);
+    } else if (toShow.length > 1) {
+      const rangeStr = formatVerseNumbers(toShow.map((v) => Number(v.verse)));
+      const refLabel = `${targetBook.name} ${opt.chapter}:${rangeStr} (${activeVersion.code})`;
+      onProject({
+        mode: 'live',
+        itemType: 'bible',
+        itemId: `${toShow[0].id}-multi`,
+        title: refLabel,
+        content: toShow.map((v) => `${v.verse} ${v.text}`).join(' '),
+        reference: refLabel,
+        sectionLabel: 'Escritura',
+        slideIndex: 0,
+        totalSlides: 1,
+        nextLabel: '',
+        nextContent: '',
+        backgroundUrl: '/src/assets/images/scripture_dark_stone_1795892933441.jpg',
+        mediaType: 'image',
+      });
+    }
   };
 
   const toggleSelectVerse = (verseNum: number) => {
@@ -1087,19 +1297,31 @@ export const BiblesModule: React.FC<{
             <div className="flex flex-wrap items-center gap-1 rounded-lg border border-[#1E2942] bg-[#070B12] p-1">
               {data.versions.map((v) => {
                 const active = v.id === versionId;
+                const code = String(v.code || '').toUpperCase();
+                const st = statsByCode[code];
+                const usedBefore = historyCodesSet.has(code);
                 return (
                   <button
                     key={v.id}
                     type="button"
-                    title={v.name}
+                    title={`${v.name} · ${st?.cachedChapters || 0}/${TOTAL_BIBLE_CHAPTERS} cap. en caché`}
                     onClick={() => handleSwitchVersion(v.id)}
-                    className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-colors ${
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-bold transition-colors ${
                       active
                         ? 'bg-cyan-500 text-slate-950'
                         : 'text-slate-300 hover:text-white hover:bg-[#151D2E]'
                     }`}
                   >
-                    {v.code}
+                    <span>{v.code}</span>
+                    {st?.isComplete ? (
+                      <CheckCircle2 className={`w-3 h-3 ${active ? 'text-slate-900' : 'text-emerald-400'}`} />
+                    ) : st && st.cachedChapters > 0 ? (
+                      <span className={`text-[10px] font-mono-tabular ${active ? 'text-slate-900' : 'text-cyan-300'}`}>
+                        {st.percent}%
+                      </span>
+                    ) : usedBefore ? (
+                      <span className={`text-[10px] ${active ? 'text-slate-900' : 'text-amber-300'}`}>·</span>
+                    ) : null}
                   </button>
                 );
               })}
@@ -1114,12 +1336,17 @@ export const BiblesModule: React.FC<{
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter' && parsedCitation) {
-                    e.preventDefault();
-                    jumpToCitation(parsedCitation);
+                  if (e.key === 'Enter') {
+                    if (parsedCitation) {
+                      e.preventDefault();
+                      jumpToCitation(parsedCitation);
+                    } else if (referenceOptions.length > 0) {
+                      e.preventDefault();
+                      jumpToCitation(referenceOptions[0]);
+                    }
                   }
                 }}
-                placeholder="Buscar cita (ej. Juan 3:16, Sal 23) o palabra..."
+                placeholder="Buscar cita (Juan 3:16, Salmo 23) o frase..."
                 className="w-full rounded-lg border border-[#1E2942] bg-[#070B12] pl-9 pr-8 py-2 text-xs text-white"
               />
               {search && (
@@ -1151,6 +1378,156 @@ export const BiblesModule: React.FC<{
             )}
           </div>
         </div>
+
+        {/* Full-Bible Offline Cache Bar */}
+        <div className="rounded-lg border border-[#1E2942] bg-[#070B12] px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+          <div className="text-xs text-slate-300 flex flex-wrap items-center gap-2">
+            {activeStats?.isComplete ? (
+              <span className="inline-flex items-center gap-1.5 text-emerald-300 font-semibold">
+                <CheckCircle2 className="w-4 h-4" />
+                {activeVersion?.code} descargada completa (66 libros · {TOTAL_BIBLE_CHAPTERS} cap. offline)
+              </span>
+            ) : (
+              <span>
+                Caché offline <strong className="text-white">{activeVersion?.code}</strong>:{' '}
+                <strong className="text-cyan-300 font-mono-tabular">
+                  {activeStats?.cachedChapters || 0}/{TOTAL_BIBLE_CHAPTERS}
+                </strong>{' '}
+                capítulos ({activeStats?.cachedBooks || 0}/66 libros)
+              </span>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {activeVersion && !activeStats?.isComplete && (
+              <button
+                type="button"
+                disabled={downloadProgress?.status === 'downloading'}
+                onClick={() => handleDownloadVersion(activeVersion)}
+                className="inline-flex items-center gap-1.5 rounded-md border border-cyan-500/40 bg-cyan-500/15 px-3 py-1 text-[11px] font-semibold text-cyan-200 hover:bg-cyan-500/25 disabled:opacity-50"
+              >
+                <Download className="w-3.5 h-3.5" />
+                Descargar {activeVersion.code} completa
+              </button>
+            )}
+            {incompleteHistoryVersions.length > 1 && downloadProgress?.status !== 'downloading' && (
+              <button
+                type="button"
+                onClick={handleDownloadUsedVersions}
+                className="inline-flex items-center gap-1 rounded-md border border-[#1E2942] bg-[#0E1420] px-2.5 py-1 text-[11px] text-slate-300 hover:text-white"
+              >
+                Descargar versiones usadas ({incompleteHistoryVersions.length})
+              </button>
+            )}
+          </div>
+        </div>
+
+        {downloadProgress && (
+          <div className="rounded-lg border border-[#1E2942] bg-[#070B12] px-3 py-2 space-y-1.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="text-slate-200">
+                {downloadProgress.status === 'downloading' ? (
+                  <>
+                    Descargando <strong className="text-cyan-300">{downloadProgress.versionCode}</strong> ·{' '}
+                    {downloadProgress.currentBookName} ({downloadProgress.completedBooks}/
+                    {downloadProgress.totalBooks} libros · {downloadProgress.completedChapters}/
+                    {downloadProgress.totalChapters} cap.)
+                  </>
+                ) : downloadProgress.status === 'completed' ? (
+                  <span className="text-emerald-300 font-semibold">
+                    {downloadProgress.versionCode} lista offline ({downloadProgress.totalChapters} capítulos).
+                  </span>
+                ) : downloadProgress.status === 'cancelled' ? (
+                  <span className="text-amber-300">
+                    Descarga de {downloadProgress.versionCode} pausada ({downloadProgress.completedChapters}/
+                    {downloadProgress.totalChapters} cap.).
+                  </span>
+                ) : (
+                  <span className="text-rose-300">{downloadProgress.error}</span>
+                )}
+              </span>
+              {downloadProgress.status === 'downloading' ? (
+                <button
+                  type="button"
+                  onClick={() => downloadAbortRef.current?.abort()}
+                  className="rounded px-2 py-0.5 text-[11px] border border-rose-500/40 text-rose-300 hover:bg-rose-500/15"
+                >
+                  Cancelar
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setDownloadProgress(null)}
+                  className="text-[11px] text-slate-400 hover:text-white"
+                >
+                  Ocultar
+                </button>
+              )}
+            </div>
+            <div className="h-1.5 w-full rounded-full bg-[#0E1420] overflow-hidden">
+              <div
+                className={`h-full transition-all ${
+                  downloadProgress.status === 'completed'
+                    ? 'bg-emerald-400'
+                    : downloadProgress.status === 'error'
+                    ? 'bg-rose-400'
+                    : 'bg-cyan-400'
+                }`}
+                style={{
+                  width: `${Math.min(
+                    100,
+                    Math.round((downloadProgress.completedChapters / downloadProgress.totalChapters) * 100)
+                  )}%`,
+                }}
+              />
+            </div>
+          </div>
+        )}
+
+        {/* Smart Reference/Book Options when searching */}
+        {search.trim().length > 0 && referenceOptions.length > 0 && (
+          <div className="rounded-lg border border-cyan-500/30 bg-[#070B12] p-3 space-y-2">
+            <div className="text-[11px] font-bold uppercase tracking-wider text-cyan-300">
+              Citas y libros coincidentes ({referenceOptions.length})
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2">
+              {referenceOptions.map((opt) => (
+                <div
+                  key={opt.id}
+                  className="rounded-lg border border-[#1E2942] bg-[#0E1420] px-3 py-2 flex items-center justify-between gap-2"
+                >
+                  <button
+                    type="button"
+                    onClick={() => jumpToCitation(opt)}
+                    className="text-left min-w-0 flex-1"
+                  >
+                    <div className="text-xs font-semibold text-white truncate">{opt.label}</div>
+                    <div className="text-[10px] text-slate-400">
+                      {opt.testament} · Cap. {opt.chapter} de {opt.chaptersCount}
+                    </div>
+                  </button>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => jumpToCitation(opt)}
+                      className="rounded px-2 py-1 text-[10px] border border-[#1E2942] text-slate-300 hover:text-white"
+                    >
+                      Abrir
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => projectReferenceOption(opt)}
+                      className="inline-flex items-center gap-1 rounded px-2 py-1 text-[10px] font-semibold bg-cyan-500 text-slate-950 hover:bg-cyan-400"
+                    >
+                      <Play className="w-2.5 h-2.5" />
+                      Proyectar
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* Testament Filter + 4-Step Cascading Selectors */}
         <div className="space-y-2.5">
@@ -1298,12 +1675,13 @@ export const BiblesModule: React.FC<{
 
         {/* Multi-verse, Step & Quick-add Action Row */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#1E2942] pt-3">
-          <div className="flex items-center gap-2 text-xs text-slate-300">
-            {loadingChapter && <Loader2 className="w-3.5 h-3.5 text-cyan-400 animate-spin" />}
+          <div className="flex flex-wrap items-center gap-2 text-xs text-slate-300">
+            {(loadingChapter || searchingPhrases) && <Loader2 className="w-3.5 h-3.5 text-cyan-400 animate-spin" />}
             {search.trim() ? (
               <span>
-                Resultados en caché ({activeVersion?.code || ''}) para{' '}
-                <strong className="text-white">“{search}”</strong> ({displayedVerses.length})
+                Coincidencias de frase ({activeVersion?.code || ''}) para{' '}
+                <strong className="text-white">“{search}”</strong> ({displayedVerses.length} ·{' '}
+                {searchedChaptersCount}/{TOTAL_BIBLE_CHAPTERS} cap. buscados)
               </span>
             ) : (
               <span>
@@ -1628,7 +2006,22 @@ export const BiblesModule: React.FC<{
                         </div>
                       </div>
                     ) : (
-                      <p className="mt-1.5 text-sm text-slate-100 leading-relaxed">{v.text}</p>
+                      <p className="mt-1.5 text-sm text-slate-100 leading-relaxed">
+                        {search.trim()
+                          ? splitBibleHighlightSegments(v.text, search).map((seg, idx) =>
+                              seg.highlighted ? (
+                                <mark
+                                  key={idx}
+                                  className="rounded bg-amber-400/25 px-0.5 text-amber-200 font-semibold"
+                                >
+                                  {seg.text}
+                                </mark>
+                              ) : (
+                                <React.Fragment key={idx}>{seg.text}</React.Fragment>
+                              )
+                            )
+                          : v.text}
+                      </p>
                     )}
                   </div>
                 </div>

@@ -1,4 +1,4 @@
-import { fetchBibleChapterFromSource } from '../../server/bibleFetcher';
+import { fetchBibleBookFromSource, fetchBibleChapterFromSource } from '../../server/bibleFetcher';
 
 interface VercelReq {
   method?: string;
@@ -26,9 +26,27 @@ export default async function handler(req: VercelReq, res: VercelRes) {
   const versionCode = getQueryString(req.query, 'versionCode').trim().toUpperCase();
   const bookOrder = Number(getQueryString(req.query, 'bookOrder'));
   const chapter = Number(getQueryString(req.query, 'chapter') || '1');
+  const scope = getQueryString(req.query, 'scope').trim().toLowerCase();
 
   if (!versionCode || !Number.isFinite(bookOrder) || bookOrder < 1) {
     res.status(400).json({ error: 'Se requiere versionCode y bookOrder válidos.' });
+    return;
+  }
+
+  if (scope === 'book') {
+    try {
+      const chapters = await fetchBibleBookFromSource(versionCode, bookOrder);
+      const count = Object.keys(chapters).length;
+      res.setHeader('Cache-Control', 's-maxage=86400, stale-while-revalidate=604800');
+      res.status(200).json({
+        chapters,
+        versionCode,
+        bookOrder,
+        fetched: count > 0,
+      });
+    } catch {
+      res.status(200).json({ chapters: {}, versionCode, bookOrder, fetched: false });
+    }
     return;
   }
 

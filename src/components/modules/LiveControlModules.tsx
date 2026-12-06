@@ -7,12 +7,14 @@ import {
   Bell,
   BookOpen,
   Check,
+  CheckCircle2,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   ChevronUp,
   Clock,
   Copy,
+  Download,
   Eye,
   EyeOff,
   ExternalLink,
@@ -39,6 +41,7 @@ import {
   Video,
   Volume2,
   VolumeX,
+  X,
 } from 'lucide-react';
 import { apiFetch, loadOfflineSnapshot, resolveAssetUrl, saveOfflineSnapshot } from '../../services/api';
 import { getSurfaceAbsoluteUrl, getSurfaceHref } from '../../utils/surfaceRoute';
@@ -49,7 +52,25 @@ import {
   getObsFontWeightCss,
   shouldShowObsOverlay,
 } from '../../utils/obsFormat';
-import { formatVerseNumbers, parseBibleCitation } from '../../../shared/bibleCatalog';
+import {
+  BibleReferenceOption,
+  formatVerseNumbers,
+  parseBibleCitation,
+  searchBibleReferenceOptions,
+  splitBibleHighlightSegments,
+  TOTAL_BIBLE_CHAPTERS,
+} from '../../../shared/bibleCatalog';
+import {
+  BibleDownloadProgress,
+  BiblePhraseSearchResult,
+  BibleVersionCacheStats,
+  downloadFullBibleVersion,
+  getAllCachedVersionStats,
+  getRememberedBibleVersionCode,
+  recordBibleVersionChoice,
+  searchBiblePhrasesOffline,
+  subscribeBibleCacheUpdates,
+} from '../../services/bibleCache';
 import { EventResourcePicker } from '../EventResourcePicker';
 import type { ConsoleAudioController } from '../../hooks/useConsoleAudio';
 import { SlideCanvasRenderer } from '../presentations/SlideCanvasRenderer';
@@ -967,6 +988,12 @@ export const ProjectionControlModule: React.FC<{
   const [quickBibleFetchedVerses, setQuickBibleFetchedVerses] = useState<any[]>([]);
   const [quickBibleLoading, setQuickBibleLoading] = useState(false);
   const [quickBibleFeedback, setQuickBibleFeedback] = useState('');
+  const [quickBibleStats, setQuickBibleStats] = useState<Record<string, BibleVersionCacheStats>>({});
+  const [quickBibleDownloadProgress, setQuickBibleDownloadProgress] = useState<BibleDownloadProgress | null>(null);
+  const [quickBiblePhraseResults, setQuickBiblePhraseResults] = useState<BiblePhraseSearchResult[]>([]);
+  const [quickBibleSearchedChapters, setQuickBibleSearchedChapters] = useState(0);
+  const [quickBibleSearchingPhrases, setQuickBibleSearchingPhrases] = useState(false);
+  const quickBibleDownloadAbortRef = useRef<AbortController | null>(null);
   const quickBibleFetchedKeysRef = useRef<Set<string>>(new Set());
 
   const loadData = async (preferEventId?: string) => {
@@ -1354,9 +1381,31 @@ export const ProjectionControlModule: React.FC<{
   // Quick Bible derived data & loader
   useEffect(() => {
     if (!quickBibleVersionId && bibles.versions.length > 0) {
-      setQuickBibleVersionId(bibles.versions[0].id);
+      const remembered = getRememberedBibleVersionCode();
+      const matched = remembered
+        ? bibles.versions.find((v) => String(v.code).toUpperCase() === remembered)
+        : undefined;
+      const chosen = matched || bibles.versions[0];
+      setQuickBibleVersionId(chosen.id);
+      if (chosen.code) recordBibleVersionChoice(chosen.code);
     }
   }, [bibles.versions, quickBibleVersionId]);
+
+  useEffect(() => {
+    if (bibles.versions.length === 0) return;
+    const codes = bibles.versions.map((v) => v.code).filter(Boolean);
+    const refresh = () => {
+      getAllCachedVersionStats(codes).then(setQuickBibleStats).catch(() => {});
+    };
+    refresh();
+    return subscribeBibleCacheUpdates(refresh);
+  }, [bibles.versions]);
+
+  useEffect(() => {
+    return () => {
+      quickBibleDownloadAbortRef.current?.abort();
+    };
+  }, []);
 
   const quickBibleBooks = bibles.books
     .filter((b) => b.version_id === quickBibleVersionId)
@@ -1422,6 +1471,55 @@ export const ProjectionControlModule: React.FC<{
   }, [rightTab, quickBibleVersionId, quickBibleBookId, quickBibleChapter, activeQuickBibleBook]);
 
   const parsedQuickCitation = parseBibleCitation(quickBibleQuery);
+  const quickReferenceOptions = searchBibleReferenceOptions(quickBibleQuery, 5);
+  const activeQuickBibleStats = activeQuickBibleVersion?.code
+    ? quickBibleStats[String(activeQuickBibleVersion.code).toUpperCase()]
+    : undefined;
+
+  useEffect(() => {
+    const trimmed = quickBibleQuery.trim();
+    if (rightTab !== 'bible' || trimmed.length < 2 || !activeQuickBibleVersion || !quickBibleVersionId) {
+      setQuickBiblePhraseResults([]);
+      setQuickBibleSearchedChapters(0);
+      setQuickBibleSearchingPhrases(false);
+      return;
+    }
+    let cancelled = false;
+    setQuickBibleSearchingPhrases(true);
+    const timer = window.setTimeout(async () => {
+      try {
+        const mergedExtra = [...bibles.verses, ...quickBibleFetchedVerses];
+        const res = await searchBiblePhrasesOffline({
+          query: trimmed,
+          versionCode: activeQuickBibleVersion.code,
+          versionId: quickBibleVersionId,
+          books: bibles.books,
+          extraVerses: mergedExtra,
+          maxResults: 20,
+        });
+        if (!cancelled) {
+          setQuickBiblePhraseResults(res.results);
+          setQuickBibleSearchedChapters(res.searchedChapters);
+        }
+      } finally {
+        if (!cancelled) setQuickBibleSearchingPhrases(false);
+      }
+    }, 150);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [
+    rightTab,
+    quickBibleQuery,
+    activeQuickBibleVersion,
+    quickBibleVersionId,
+    bibles.books,
+    bibles.verses,
+    quickBibleFetchedVerses,
+    activeQuickBibleStats?.cachedChapters,
+  ]);
 
   const quickBibleChapterVerses = (() => {
     const merged = new Map<string, any>();
@@ -1844,6 +1942,7 @@ export const ProjectionControlModule: React.FC<{
             media={media}
             bibles={bibles}
             onAddResource={addResourceToEvent}
+            onProjectBibleItem={onSendProjection}
             onRefreshLibrary={() => loadData(currentEvent.id)}
             accent="cyan"
           />
@@ -2887,63 +2986,205 @@ export const ProjectionControlModule: React.FC<{
                   )
                 : quickBibleChapterVerses;
 
-              const handleQuickBibleSubmit = async (projectNow: boolean) => {
-                if (!parsedQuickCitation || !quickBibleVersionId) return;
-                const targetBook = quickBibleBooks.find((b) => b.book_order === parsedQuickCitation.bookOrder);
+              const handleStartQuickDownload = async () => {
+                if (!activeQuickBibleVersion) return;
+                quickBibleDownloadAbortRef.current?.abort();
+                const ctrl = new AbortController();
+                quickBibleDownloadAbortRef.current = ctrl;
+                await downloadFullBibleVersion({
+                  versionCode: activeQuickBibleVersion.code,
+                  versionId: activeQuickBibleVersion.id,
+                  booksForVersion: quickBibleBooks,
+                  signal: ctrl.signal,
+                  onProgress: setQuickBibleDownloadProgress,
+                });
+              };
+
+              const resolveAndActOnQuickOption = async (
+                opt: BibleReferenceOption,
+                mode: 'open' | 'project' | 'add'
+              ) => {
+                if (!quickBibleVersionId) return;
+                const targetBook = quickBibleBooks.find((b) => b.book_order === opt.bookOrder);
                 if (!targetBook) return;
                 setQuickBibleBookId(targetBook.id);
-                setQuickBibleChapter(parsedQuickCitation.chapter);
-                await loadQuickBibleChapter(quickBibleVersionId, targetBook.id, parsedQuickCitation.chapter);
+                setQuickBibleChapter(opt.chapter);
+                if (mode === 'open') {
+                  await loadQuickBibleChapter(quickBibleVersionId, targetBook.id, opt.chapter);
+                  return;
+                }
 
-                if (projectNow) {
-                  const merged = new Map<string, any>();
-                  for (const v of bibles.verses) merged.set(v.id, v);
-                  for (const v of quickBibleFetchedVerses) merged.set(v.id, v);
-                  let chVerses = Array.from(merged.values())
-                    .filter(
+                let chVerses: any[] = [...bibles.verses, ...quickBibleFetchedVerses]
+                  .filter(
+                    (v) =>
+                      v.version_id === quickBibleVersionId &&
+                      v.book_id === targetBook.id &&
+                      Number(v.chapter) === Number(opt.chapter)
+                  )
+                  .sort((a, b) => Number(a.verse) - Number(b.verse));
+
+                if (chVerses.length === 0) {
+                  try {
+                    const params = new URLSearchParams({
+                      versionId: quickBibleVersionId,
+                      bookId: targetBook.id,
+                      chapter: String(opt.chapter),
+                    });
+                    const res = await apiFetch(`/api/bibles/chapter?${params.toString()}`);
+                    if (Array.isArray(res?.verses)) chVerses = res.verses;
+                  } catch {
+                    // ignore
+                  }
+                }
+
+                const chosen = opt.verseStart
+                  ? chVerses.filter(
                       (v) =>
-                        v.version_id === quickBibleVersionId &&
-                        v.book_id === targetBook.id &&
-                        Number(v.chapter) === Number(parsedQuickCitation.chapter)
+                        Number(v.verse) >= opt.verseStart! &&
+                        Number(v.verse) <= (opt.verseEnd || opt.verseStart!)
                     )
-                    .sort((a, b) => Number(a.verse) - Number(b.verse));
+                  : chVerses.slice(0, 1);
 
-                  if (chVerses.length === 0) {
-                    try {
-                      const params = new URLSearchParams({
-                        versionId: quickBibleVersionId,
-                        bookId: targetBook.id,
-                        chapter: String(parsedQuickCitation.chapter),
-                      });
-                      const res = await apiFetch(`/api/bibles/chapter?${params.toString()}`);
-                      if (Array.isArray(res?.verses)) {
-                        chVerses = res.verses;
-                      }
-                    } catch {
-                      // ignore
-                    }
-                  }
+                if (chosen.length === 0) return;
 
-                  const toProject = parsedQuickCitation.verseStart
-                    ? chVerses.filter(
-                        (v) =>
-                          Number(v.verse) >= parsedQuickCitation.verseStart! &&
-                          Number(v.verse) <= (parsedQuickCitation.verseEnd || parsedQuickCitation.verseStart!)
-                      )
-                    : chVerses.slice(0, 1);
-                  if (toProject.length > 0) {
-                    projectQuickBibleVerses(
-                      toProject,
-                      targetBook.name,
-                      parsedQuickCitation.chapter,
-                      activeQuickBibleVersion?.code
-                    );
-                  }
+                if (mode === 'project') {
+                  projectQuickBibleVerses(
+                    chosen,
+                    targetBook.name,
+                    opt.chapter,
+                    activeQuickBibleVersion?.code
+                  );
+                } else if (mode === 'add' && currentEvent) {
+                  const rangeStr = formatVerseNumbers(chosen.map((v) => Number(v.verse)));
+                  const title = `${targetBook.name} ${opt.chapter}:${rangeStr}${
+                    activeQuickBibleVersion?.code ? ` (${activeQuickBibleVersion.code})` : ''
+                  }`;
+                  const combinedText = chosen
+                    .map((v) => (chosen.length > 1 ? `${v.verse} ${v.text}` : v.text))
+                    .join(' ');
+                  await addResourceToEvent('bible', chosen[0].id, title, combinedText.slice(0, 65), {
+                    versionId: activeQuickBibleVersion?.id,
+                    versionCode: activeQuickBibleVersion?.code,
+                    bookId: targetBook.id,
+                    bookName: targetBook.name,
+                    chapter: opt.chapter,
+                    verse: chosen[0].verse,
+                    verseEnd: chosen[chosen.length - 1].verse,
+                    text: combinedText,
+                    verses: chosen.map((v) => ({ id: v.id, verse: v.verse, text: v.text })),
+                  });
+                  setQuickBibleFeedback(`Agregado: ${title}`);
+                  setTimeout(() => setQuickBibleFeedback(''), 2400);
+                }
+              };
+
+              const handleQuickBibleSubmit = async (projectNow: boolean) => {
+                if (parsedQuickCitation) {
+                  const targetBook = quickBibleBooks.find((b) => b.book_order === parsedQuickCitation.bookOrder);
+                  await resolveAndActOnQuickOption(
+                    {
+                      id: 'submit',
+                      kind: 'citation',
+                      bookOrder: parsedQuickCitation.bookOrder,
+                      bookName: parsedQuickCitation.bookName,
+                      shortName: targetBook?.short_name || parsedQuickCitation.bookName,
+                      testament: targetBook?.testament === 'AT' ? 'AT' : 'NT',
+                      chaptersCount: targetBook?.chapters_count || 1,
+                      chapter: parsedQuickCitation.chapter,
+                      verseStart: parsedQuickCitation.verseStart,
+                      verseEnd: parsedQuickCitation.verseEnd,
+                      label: `${parsedQuickCitation.bookName} ${parsedQuickCitation.chapter}`,
+                    },
+                    projectNow ? 'project' : 'open'
+                  );
+                } else if (quickReferenceOptions.length > 0) {
+                  await resolveAndActOnQuickOption(
+                    quickReferenceOptions[0],
+                    projectNow ? 'project' : 'open'
+                  );
                 }
               };
 
               return (
                 <div className="space-y-3">
+                  {/* Offline Cache Status & Quick Download */}
+                  <div className="rounded-lg border border-[#1E2942] bg-[#070B12] px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                    <span className="text-slate-300 inline-flex items-center gap-1.5">
+                      {activeQuickBibleStats?.isComplete ? (
+                        <>
+                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
+                          <span className="text-emerald-300 font-semibold">
+                            {activeQuickBibleVersion?.code} 100% offline
+                          </span>
+                        </>
+                      ) : (
+                        <>
+                          <span className="font-semibold text-white">{activeQuickBibleVersion?.code}:</span>
+                          <span className="font-mono-tabular text-cyan-300">
+                            {activeQuickBibleStats?.cachedChapters || 0}/{TOTAL_BIBLE_CHAPTERS} cap.
+                          </span>
+                        </>
+                      )}
+                    </span>
+                    {!activeQuickBibleStats?.isComplete && (
+                      <button
+                        type="button"
+                        disabled={quickBibleDownloadProgress?.status === 'downloading'}
+                        onClick={handleStartQuickDownload}
+                        className="inline-flex items-center gap-1 rounded px-2 py-0.5 border border-cyan-500/40 bg-cyan-500/15 text-cyan-200 font-semibold hover:bg-cyan-500/25 disabled:opacity-50"
+                      >
+                        <Download className="w-3 h-3" />
+                        Descargar {activeQuickBibleVersion?.code}
+                      </button>
+                    )}
+                  </div>
+
+                  {quickBibleDownloadProgress && (
+                    <div className="rounded-lg border border-[#1E2942] bg-[#070B12] px-2.5 py-1.5 space-y-1 text-[11px]">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-slate-200 truncate">
+                          {quickBibleDownloadProgress.status === 'downloading'
+                            ? `${quickBibleDownloadProgress.currentBookName} (${quickBibleDownloadProgress.completedChapters}/${quickBibleDownloadProgress.totalChapters})`
+                            : quickBibleDownloadProgress.status === 'completed'
+                            ? `${quickBibleDownloadProgress.versionCode} lista offline`
+                            : quickBibleDownloadProgress.error || 'Descarga pausada'}
+                        </span>
+                        {quickBibleDownloadProgress.status === 'downloading' ? (
+                          <button
+                            type="button"
+                            onClick={() => quickBibleDownloadAbortRef.current?.abort()}
+                            className="text-rose-300 hover:underline shrink-0"
+                          >
+                            Cancelar
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setQuickBibleDownloadProgress(null)}
+                            className="text-slate-400 hover:text-white shrink-0"
+                          >
+                            Ocultar
+                          </button>
+                        )}
+                      </div>
+                      <div className="h-1 w-full rounded-full bg-[#0E1420] overflow-hidden">
+                        <div
+                          className="h-full bg-cyan-400 transition-all"
+                          style={{
+                            width: `${Math.min(
+                              100,
+                              Math.round(
+                                (quickBibleDownloadProgress.completedChapters /
+                                  quickBibleDownloadProgress.totalChapters) *
+                                  100
+                              )
+                            )}%`,
+                          }}
+                        />
+                      </div>
+                    </div>
+                  )}
+
                   <form
                     onSubmit={(e) => {
                       e.preventDefault();
@@ -2969,13 +3210,28 @@ export const ProjectionControlModule: React.FC<{
                               }
                             }
                           }}
-                          placeholder="Cita rápida (ej. Juan 3:16, Sal 23:1-3)..."
-                          className="w-full rounded-lg border border-[#1E2942] bg-[#070B12] pl-8 pr-2.5 py-1.5 text-xs text-white focus:border-cyan-500 focus:outline-none"
+                          placeholder="Buscar cita (Juan 3:16) o frase bíblica..."
+                          className="w-full rounded-lg border border-[#1E2942] bg-[#070B12] pl-8 pr-7 py-1.5 text-xs text-white focus:border-cyan-500 focus:outline-none"
                         />
+                        {quickBibleQuery && (
+                          <button
+                            type="button"
+                            onClick={() => setQuickBibleQuery('')}
+                            className="absolute right-2 top-2 text-slate-400 hover:text-white"
+                            title="Limpiar búsqueda"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        )}
                       </div>
                       <select
                         value={quickBibleVersionId}
-                        onChange={(e) => setQuickBibleVersionId(e.target.value)}
+                        onChange={(e) => {
+                          const nextId = e.target.value;
+                          const nextVer = bibles.versions.find((v) => v.id === nextId);
+                          if (nextVer?.code) recordBibleVersionChoice(nextVer.code);
+                          setQuickBibleVersionId(nextId);
+                        }}
                         aria-label="Versión bíblica rápida"
                         className="rounded-lg border border-[#1E2942] bg-[#070B12] px-2 py-1.5 text-xs font-semibold text-cyan-300"
                       >
@@ -3042,28 +3298,24 @@ export const ProjectionControlModule: React.FC<{
                         {currentEvent && (
                           <button
                             type="button"
-                            onClick={async () => {
-                              const rangeStr = formatVerseNumbers(matchedQuickVerses.map((v) => Number(v.verse)));
-                              const title = `${activeQuickBibleBook?.name || parsedQuickCitation.bookName} ${quickBibleChapter}:${rangeStr}${
-                                activeQuickBibleVersion?.code ? ` (${activeQuickBibleVersion.code})` : ''
-                              }`;
-                              const combinedText = matchedQuickVerses
-                                .map((v) => (matchedQuickVerses.length > 1 ? `${v.verse} ${v.text}` : v.text))
-                                .join(' ');
-                              await addResourceToEvent('bible', matchedQuickVerses[0].id, title, combinedText.slice(0, 65), {
-                                versionId: activeQuickBibleVersion?.id,
-                                versionCode: activeQuickBibleVersion?.code,
-                                bookId: activeQuickBibleBook?.id,
-                                bookName: activeQuickBibleBook?.name,
-                                chapter: quickBibleChapter,
-                                verse: matchedQuickVerses[0].verse,
-                                verseEnd: matchedQuickVerses[matchedQuickVerses.length - 1].verse,
-                                text: combinedText,
-                                verses: matchedQuickVerses.map((v) => ({ id: v.id, verse: v.verse, text: v.text })),
-                              });
-                              setQuickBibleFeedback(`Agregado: ${title}`);
-                              setTimeout(() => setQuickBibleFeedback(''), 2400);
-                            }}
+                            onClick={() =>
+                              resolveAndActOnQuickOption(
+                                {
+                                  id: 'add-parsed',
+                                  kind: 'citation',
+                                  bookOrder: parsedQuickCitation.bookOrder,
+                                  bookName: parsedQuickCitation.bookName,
+                                  shortName: activeQuickBibleBook?.short_name || parsedQuickCitation.bookName,
+                                  testament: activeQuickBibleBook?.testament === 'AT' ? 'AT' : 'NT',
+                                  chaptersCount: activeQuickBibleBook?.chapters_count || 1,
+                                  chapter: parsedQuickCitation.chapter,
+                                  verseStart: parsedQuickCitation.verseStart,
+                                  verseEnd: parsedQuickCitation.verseEnd,
+                                  label: `${parsedQuickCitation.bookName} ${parsedQuickCitation.chapter}`,
+                                },
+                                'add'
+                              )
+                            }
                             className="rounded-lg border border-[#1E2942] bg-[#070B12] px-2.5 py-1.5 text-xs font-medium text-cyan-300 hover:border-cyan-500/40 whitespace-nowrap"
                           >
                             + Escaleta
@@ -3077,60 +3329,213 @@ export const ProjectionControlModule: React.FC<{
                     <div className="text-[11px] text-emerald-300 font-medium">{quickBibleFeedback}</div>
                   )}
 
-                  <div className="space-y-1.5 max-h-72 overflow-y-auto pr-1">
-                    {quickBibleLoading && quickBibleChapterVerses.length === 0 ? (
-                      <div className="rounded-lg border border-[#1E2942] bg-[#070B12] p-3 text-xs text-slate-300 flex items-center gap-2">
-                        <Loader2 className="w-3.5 h-3.5 text-cyan-400 animate-spin" />
-                        Cargando {activeQuickBibleBook?.name} {quickBibleChapter}...
-                      </div>
-                    ) : matchedQuickVerses.length === 0 ? (
-                      <div className="rounded-lg border border-dashed border-[#1E2942] bg-[#070B12] p-3 text-xs text-slate-400">
-                        Sin versículos disponibles para esta selección.
-                      </div>
-                    ) : (
-                      matchedQuickVerses.map((v) => {
-                        const isLive =
-                          proj?.mode === 'live' && proj?.itemType === 'bible' && proj?.itemId === v.id;
-                        return (
-                          <button
-                            key={v.id}
-                            type="button"
-                            onClick={() =>
-                              projectQuickBibleVerses(
-                                [v],
-                                activeQuickBibleBook?.name || '',
-                                quickBibleChapter,
-                                activeQuickBibleVersion?.code
-                              )
-                            }
-                            className={`w-full text-left rounded-lg border px-2.5 py-2 transition-colors ${
-                              isLive
-                                ? 'border-emerald-500 bg-emerald-500/12'
-                                : 'border-[#1E2942] bg-[#070B12] hover:border-cyan-500/50'
-                            }`}
-                          >
-                            <div className="flex items-center justify-between gap-2 mb-0.5">
-                              <span
-                                className={`font-mono-tabular text-[11px] font-bold ${
-                                  isLive ? 'text-emerald-300' : 'text-cyan-300'
-                                }`}
+                  {/* Quick Smart Search Options (Reference/Book + Offline Phrase Hits) */}
+                  {quickBibleQuery.trim().length > 0 && (
+                    <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
+                      {quickReferenceOptions.length > 0 && (
+                        <div className="space-y-1">
+                          <div className="text-[10px] font-bold uppercase tracking-wider text-cyan-300">
+                            Citas y libros
+                          </div>
+                          {quickReferenceOptions.map((opt) => (
+                            <div
+                              key={opt.id}
+                              className="rounded-lg border border-[#1E2942] bg-[#070B12] px-2.5 py-1.5 flex items-center justify-between gap-2"
+                            >
+                              <button
+                                type="button"
+                                onClick={() => resolveAndActOnQuickOption(opt, 'open')}
+                                className="text-left min-w-0 flex-1"
                               >
-                                {activeQuickBibleBook?.name} {quickBibleChapter}:{v.verse} ({activeQuickBibleVersion?.code})
-                              </span>
-                              {isLive ? (
-                                <span className="rounded px-1.5 py-0.5 text-[10px] font-bold bg-emerald-500/20 border border-emerald-500/40 text-emerald-300">
-                                  AL AIRE
-                                </span>
-                              ) : (
-                                <span className="text-[10px] text-cyan-300">Proyectar</span>
-                              )}
+                                <div className="text-xs font-semibold text-white truncate">{opt.label}</div>
+                                <div className="text-[10px] text-slate-400">
+                                  {opt.testament} · Cap. {opt.chapter} de {opt.chaptersCount}
+                                </div>
+                              </button>
+                              <div className="flex items-center gap-1 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => resolveAndActOnQuickOption(opt, 'project')}
+                                  className="rounded px-2 py-0.5 text-[10px] font-semibold bg-cyan-500 text-slate-950 hover:bg-cyan-400"
+                                >
+                                  Proyectar
+                                </button>
+                                {currentEvent && (
+                                  <button
+                                    type="button"
+                                    onClick={() => resolveAndActOnQuickOption(opt, 'add')}
+                                    className="rounded px-1.5 py-0.5 text-[10px] border border-[#1E2942] text-cyan-300"
+                                  >
+                                    +
+                                  </button>
+                                )}
+                              </div>
                             </div>
-                            <p className="text-xs text-slate-200 leading-relaxed">{v.text}</p>
-                          </button>
-                        );
-                      })
-                    )}
-                  </div>
+                          ))}
+                        </div>
+                      )}
+
+                      {quickBibleQuery.trim().length >= 2 && (
+                        <div className="space-y-1">
+                          <div className="text-[10px] font-bold uppercase tracking-wider text-amber-300 flex items-center gap-1.5">
+                            {quickBibleSearchingPhrases && <Loader2 className="w-3 h-3 animate-spin" />}
+                            Frase ({quickBiblePhraseResults.length} · {quickBibleSearchedChapters}/
+                            {TOTAL_BIBLE_CHAPTERS} cap.)
+                          </div>
+                          {quickBiblePhraseResults.length === 0 && !quickBibleSearchingPhrases ? (
+                            <div className="rounded-lg border border-dashed border-[#1E2942] bg-[#070B12] p-2.5 text-[11px] text-slate-400">
+                              Sin coincidencias de frase en caché {activeQuickBibleVersion?.code}.
+                            </div>
+                          ) : (
+                            quickBiblePhraseResults.map((res) => (
+                              <div
+                                key={res.id}
+                                className="rounded-lg border border-[#1E2942] bg-[#070B12] px-2.5 py-2 space-y-1"
+                              >
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="font-mono-tabular text-[11px] font-bold text-cyan-300">
+                                    {res.bookName} {res.chapter}:{res.verse} ({res.versionCode})
+                                  </span>
+                                  <div className="flex items-center gap-1">
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        projectQuickBibleVerses(
+                                          [{ id: res.id, verse: res.verse, text: res.text }],
+                                          res.bookName,
+                                          res.chapter,
+                                          res.versionCode
+                                        )
+                                      }
+                                      className="rounded px-2 py-0.5 text-[10px] font-semibold bg-cyan-500 text-slate-950 hover:bg-cyan-400"
+                                    >
+                                      Proyectar
+                                    </button>
+                                    {currentEvent && (
+                                      <button
+                                        type="button"
+                                        onClick={async () => {
+                                          const title = `${res.bookName} ${res.chapter}:${res.verse} (${res.versionCode})`;
+                                          await addResourceToEvent(
+                                            'bible',
+                                            res.id,
+                                            title,
+                                            res.text.slice(0, 65),
+                                            {
+                                              versionId: res.versionId,
+                                              versionCode: res.versionCode,
+                                              bookId: res.bookId,
+                                              bookName: res.bookName,
+                                              chapter: res.chapter,
+                                              verse: res.verse,
+                                              verseEnd: res.verse,
+                                              text: res.text,
+                                              verses: [{ id: res.id, verse: res.verse, text: res.text }],
+                                            }
+                                          );
+                                          setQuickBibleFeedback(`Agregado: ${title}`);
+                                          setTimeout(() => setQuickBibleFeedback(''), 2400);
+                                        }}
+                                        className="rounded px-1.5 py-0.5 text-[10px] border border-[#1E2942] text-cyan-300"
+                                      >
+                                        +
+                                      </button>
+                                    )}
+                                  </div>
+                                </div>
+                                <p className="text-xs text-slate-200 leading-relaxed">
+                                  {splitBibleHighlightSegments(res.text, quickBibleQuery).map((seg, idx) =>
+                                    seg.highlighted ? (
+                                      <mark
+                                        key={idx}
+                                        className="rounded bg-amber-400/25 px-0.5 text-amber-200 font-semibold"
+                                      >
+                                        {seg.text}
+                                      </mark>
+                                    ) : (
+                                      <React.Fragment key={idx}>{seg.text}</React.Fragment>
+                                    )
+                                  )}
+                                </p>
+                              </div>
+                            ))
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Active Chapter Verses List (when not searching or when exact citation resolved) */}
+                  {(!quickBibleQuery.trim() || parsedQuickCitation) && (
+                    <div className="space-y-1.5 max-h-72 overflow-y-auto pr-1">
+                      {quickBibleLoading && quickBibleChapterVerses.length === 0 ? (
+                        <div className="rounded-lg border border-[#1E2942] bg-[#070B12] p-3 text-xs text-slate-300 flex items-center gap-2">
+                          <Loader2 className="w-3.5 h-3.5 text-cyan-400 animate-spin" />
+                          Cargando {activeQuickBibleBook?.name} {quickBibleChapter}...
+                        </div>
+                      ) : matchedQuickVerses.length === 0 ? (
+                        <div className="rounded-lg border border-dashed border-[#1E2942] bg-[#070B12] p-3 text-xs text-slate-400 flex items-center justify-between gap-2">
+                          <span>Sin versículos disponibles para esta selección.</span>
+                          {quickBibleVersionId && quickBibleBookId && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                quickBibleFetchedKeysRef.current.delete(
+                                  `${quickBibleVersionId}:${quickBibleBookId}:${quickBibleChapter}`
+                                );
+                                loadQuickBibleChapter(quickBibleVersionId, quickBibleBookId, quickBibleChapter);
+                              }}
+                              className="text-cyan-300 hover:underline font-medium"
+                            >
+                              Reintentar
+                            </button>
+                          )}
+                        </div>
+                      ) : (
+                        matchedQuickVerses.map((v) => {
+                          const isLive =
+                            proj?.mode === 'live' && proj?.itemType === 'bible' && proj?.itemId === v.id;
+                          return (
+                            <button
+                              key={v.id}
+                              type="button"
+                              onClick={() =>
+                                projectQuickBibleVerses(
+                                  [v],
+                                  activeQuickBibleBook?.name || '',
+                                  quickBibleChapter,
+                                  activeQuickBibleVersion?.code
+                                )
+                              }
+                              className={`w-full text-left rounded-lg border px-2.5 py-2 transition-colors ${
+                                isLive
+                                  ? 'border-emerald-500 bg-emerald-500/12'
+                                  : 'border-[#1E2942] bg-[#070B12] hover:border-cyan-500/50'
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-2 mb-0.5">
+                                <span
+                                  className={`font-mono-tabular text-[11px] font-bold ${
+                                    isLive ? 'text-emerald-300' : 'text-cyan-300'
+                                  }`}
+                                >
+                                  {activeQuickBibleBook?.name} {quickBibleChapter}:{v.verse} ({activeQuickBibleVersion?.code})
+                                </span>
+                                {isLive ? (
+                                  <span className="rounded px-1.5 py-0.5 text-[10px] font-bold bg-emerald-500/20 border border-emerald-500/40 text-emerald-300">
+                                    AL AIRE
+                                  </span>
+                                ) : (
+                                  <span className="text-[10px] text-cyan-300">Proyectar</span>
+                                )}
+                              </div>
+                              <p className="text-xs text-slate-200 leading-relaxed">{v.text}</p>
+                            </button>
+                          );
+                        })
+                      )}
+                    </div>
+                  )}
                 </div>
               );
             })()}

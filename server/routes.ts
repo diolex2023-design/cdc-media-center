@@ -613,12 +613,88 @@ export async function registerApiRoutes(app: FastifyInstance) {
     const query = (req.query || {}) as {
       versionId?: string;
       bookId?: string;
+      versionCode?: string;
+      bookOrder?: string;
       chapter?: string;
       refresh?: string;
+      scope?: string;
     };
     const versionId = String(query.versionId || '').trim();
     const bookId = String(query.bookId || '').trim();
+    const versionCodeQuery = String(query.versionCode || '').trim().toUpperCase();
+    const bookOrderQuery = Number(query.bookOrder || 0);
+    const scope = String(query.scope || '').trim().toLowerCase();
     const forceRefresh = query.refresh === '1' || query.refresh === 'true';
+
+    if (scope === 'book') {
+      const ver = versionId
+        ? (db.prepare(`SELECT id, code, name FROM BibleVersions WHERE id = ? AND deleted_at IS NULL`).get(versionId) as
+            | { id: string; code: string; name: string }
+            | undefined)
+        : (db
+            .prepare(`SELECT id, code, name FROM BibleVersions WHERE UPPER(code) = ? AND deleted_at IS NULL`)
+            .get(versionCodeQuery) as { id: string; code: string; name: string } | undefined);
+      if (!ver) return reply.code(404).send({ error: 'Versión bíblica no encontrada.' });
+
+      const book = bookId
+        ? (db
+            .prepare(
+              `SELECT id, version_id, name, book_order, chapters_count FROM BibleBooks WHERE id = ? AND version_id = ? AND deleted_at IS NULL`
+            )
+            .get(bookId, ver.id) as
+            | { id: string; version_id: string; name: string; book_order: number; chapters_count: number }
+            | undefined)
+        : (db
+            .prepare(
+              `SELECT id, version_id, name, book_order, chapters_count FROM BibleBooks WHERE version_id = ? AND book_order = ? AND deleted_at IS NULL`
+            )
+            .get(ver.id, bookOrderQuery) as
+            | { id: string; version_id: string; name: string; book_order: number; chapters_count: number }
+            | undefined);
+      if (!book) return reply.code(404).send({ error: 'Libro bíblico no encontrado.' });
+
+      const { fetchBibleBookFromSource } = await import('./bibleFetcher');
+      const chapters = await fetchBibleBookFromSource(ver.code, book.book_order);
+      const chapterEntries = Object.entries(chapters);
+      if (chapterEntries.length > 0) {
+        const ts = nowIso();
+        const findExisting = db.prepare(
+          `SELECT id, version FROM BibleVerses WHERE version_id = ? AND book_id = ? AND chapter = ? AND verse = ? AND deleted_at IS NULL LIMIT 1`
+        );
+        const insertStmt = db.prepare(
+          `INSERT INTO BibleVerses (id, version_id, book_id, chapter, verse, text, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+        );
+        const updateStmt = db.prepare(
+          `UPDATE BibleVerses SET text = ?, version = ?, updated_at = ? WHERE id = ?`
+        );
+        const fetchedSet = getFetchedChapterSet();
+        const tx = db.transaction(() => {
+          for (const [chStr, versesList] of chapterEntries) {
+            const chNum = Number(chStr);
+            for (const rv of versesList) {
+              const existing = findExisting.get(ver.id, book.id, chNum, rv.verse) as
+                | { id: string; version: number }
+                | undefined;
+              if (!existing) {
+                insertStmt.run(uuid(), ver.id, book.id, chNum, rv.verse, rv.text, ts, ts);
+              } else if (forceRefresh) {
+                updateStmt.run(rv.text, (existing.version || 1) + 1, ts, existing.id);
+              }
+            }
+            fetchedSet.add(`${ver.code.toUpperCase()}:${book.book_order}:${chNum}`);
+          }
+        });
+        tx();
+        saveFetchedChapterSet(fetchedSet);
+      }
+
+      return {
+        chapters,
+        versionCode: ver.code,
+        bookOrder: book.book_order,
+        fetched: chapterEntries.length > 0,
+      };
+    }
 
     if (!versionId || !bookId) {
       return reply.code(400).send({ error: 'Se requiere versionId y bookId.' });

@@ -1,7 +1,40 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BookOpen, Check, CheckSquare, Loader2, Plus, Search, Square } from 'lucide-react';
+import {
+  BookOpen,
+  Check,
+  CheckCircle2,
+  CheckSquare,
+  Download,
+  HardDrive,
+  Loader2,
+  Play,
+  Plus,
+  RefreshCw,
+  Search,
+  Square,
+  X,
+} from 'lucide-react';
 import { apiFetch } from '../services/api';
-import { formatVerseNumbers, parseBibleCitation } from '../../shared/bibleCatalog';
+import {
+  BibleDownloadProgress,
+  BiblePhraseSearchResult,
+  BibleVersionCacheStats,
+  BibleVersionUsageRecord,
+  downloadFullBibleVersion,
+  getAllCachedVersionStats,
+  getBibleVersionHistory,
+  getRememberedBibleVersionCode,
+  recordBibleVersionChoice,
+  searchBiblePhrasesOffline,
+  subscribeBibleCacheUpdates,
+} from '../services/bibleCache';
+import {
+  BibleReferenceOption,
+  formatVerseNumbers,
+  searchBibleReferenceOptions,
+  splitBibleHighlightSegments,
+  TOTAL_BIBLE_CHAPTERS,
+} from '../../shared/bibleCatalog';
 
 export interface BibleData {
   versions: any[];
@@ -18,6 +51,7 @@ interface BibleResourcePickerProps {
     subtitle: string,
     payload: Record<string, unknown>
   ) => Promise<void> | void;
+  onProjectBibleItem?: (patch: Record<string, unknown>) => void;
   onVerseCreated?: () => Promise<void> | void;
   accent?: 'amber' | 'cyan';
 }
@@ -25,8 +59,8 @@ interface BibleResourcePickerProps {
 export const BibleResourcePicker: React.FC<BibleResourcePickerProps> = ({
   bibles,
   onAddBibleItem,
+  onProjectBibleItem,
   onVerseCreated,
-  accent = 'amber',
 }) => {
   const [versionId, setVersionId] = useState('');
   const [bookId, setBookId] = useState('');
@@ -34,11 +68,26 @@ export const BibleResourcePicker: React.FC<BibleResourcePickerProps> = ({
   const [verseFilter, setVerseFilter] = useState<string>('all');
   const [selectedVerseNums, setSelectedVerseNums] = useState<number[]>([]);
   const [addedFeedback, setAddedFeedback] = useState('');
-  const [quickCitation, setQuickCitation] = useState('');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [actionBusyKey, setActionBusyKey] = useState('');
+
+  // Version history + offline cache stats + download state
+  const [statsByCode, setStatsByCode] = useState<Record<string, BibleVersionCacheStats>>({});
+  const [versionHistory, setVersionHistory] = useState<BibleVersionUsageRecord[]>(() =>
+    getBibleVersionHistory()
+  );
+  const [downloadProgress, setDownloadProgress] = useState<BibleDownloadProgress | null>(null);
+  const downloadAbortRef = useRef<AbortController | null>(null);
+
+  // Phrase search state
+  const [phraseResults, setPhraseResults] = useState<BiblePhraseSearchResult[]>([]);
+  const [searchedChaptersCount, setSearchedChaptersCount] = useState(0);
+  const [searchingPhrases, setSearchingPhrases] = useState(false);
 
   // On-demand chapter fetching & local merge
   const [localFetchedVerses, setLocalFetchedVerses] = useState<any[]>([]);
   const [loadingChapter, setLoadingChapter] = useState(false);
+  const [chapterLoadError, setChapterLoadError] = useState('');
   const fetchedKeysRef = useRef<Set<string>>(new Set());
   const pendingSelectionRef = useRef<{
     bookOrder: number;
@@ -53,6 +102,28 @@ export const BibleResourcePicker: React.FC<BibleResourcePickerProps> = ({
   const [newVerseText, setNewVerseText] = useState('');
   const [savingVerse, setSavingVerse] = useState(false);
 
+  const refreshCacheMeta = useCallback(async () => {
+    const codes = bibles.versions.map((v) => v.code).filter(Boolean);
+    if (codes.length > 0) {
+      const stats = await getAllCachedVersionStats(codes);
+      setStatsByCode(stats);
+    }
+    setVersionHistory(getBibleVersionHistory());
+  }, [bibles.versions]);
+
+  useEffect(() => {
+    refreshCacheMeta();
+    return subscribeBibleCacheUpdates(() => {
+      refreshCacheMeta();
+    });
+  }, [refreshCacheMeta]);
+
+  useEffect(() => {
+    return () => {
+      downloadAbortRef.current?.abort();
+    };
+  }, []);
+
   // Merge prop bibles.verses + locally fetched chapters
   const allVerses = useMemo(() => {
     if (localFetchedVerses.length === 0) return bibles.verses;
@@ -62,10 +133,16 @@ export const BibleResourcePicker: React.FC<BibleResourcePickerProps> = ({
     return Array.from(byId.values());
   }, [bibles.verses, localFetchedVerses]);
 
-  // Initialize default version
+  // Initialize remembered version (falling back to first available)
   useEffect(() => {
     if (!versionId && bibles.versions.length > 0) {
-      setVersionId(bibles.versions[0].id);
+      const rememberedCode = getRememberedBibleVersionCode();
+      const matched = rememberedCode
+        ? bibles.versions.find((v) => String(v.code).toUpperCase() === rememberedCode)
+        : undefined;
+      const initial = matched || bibles.versions[0];
+      setVersionId(initial.id);
+      recordBibleVersionChoice(initial.code);
     }
   }, [bibles.versions, versionId]);
 
@@ -114,20 +191,54 @@ export const BibleResourcePicker: React.FC<BibleResourcePickerProps> = ({
     [versionBooks, bookId]
   );
 
+  const activeStats = useMemo(() => {
+    const code = String(activeVersion?.code || '').toUpperCase();
+    return code ? statsByCode[code] : undefined;
+  }, [activeVersion, statsByCode]);
+
+  const historyCodesSet = useMemo(
+    () => new Set(versionHistory.map((h) => h.code.toUpperCase())),
+    [versionHistory]
+  );
+
+  const incompleteHistoryVersions = useMemo(() => {
+    return bibles.versions.filter((v) => {
+      const code = String(v.code || '').toUpperCase();
+      return historyCodesSet.has(code) && !statsByCode[code]?.isComplete;
+    });
+  }, [bibles.versions, historyCodesSet, statsByCode]);
+
   const fetchChapter = useCallback(
-    async (targetVerId: string, targetBookId: string, targetCh: number) => {
+    async (
+      targetVerId: string,
+      targetBookId: string,
+      targetCh: number,
+      forceRefresh = false
+    ): Promise<any[]> => {
       const key = `${targetVerId}:${targetBookId}:${targetCh}`;
-      if (fetchedKeysRef.current.has(key)) return;
+      if (!forceRefresh && fetchedKeysRef.current.has(key)) {
+        return allVerses
+          .filter(
+            (v) =>
+              v.version_id === targetVerId &&
+              v.book_id === targetBookId &&
+              Number(v.chapter) === Number(targetCh)
+          )
+          .sort((a, b) => Number(a.verse) - Number(b.verse));
+      }
       fetchedKeysRef.current.add(key);
       setLoadingChapter(true);
+      setChapterLoadError('');
       try {
         const params = new URLSearchParams({
           versionId: targetVerId,
           bookId: targetBookId,
           chapter: String(targetCh),
+          ...(forceRefresh ? { refresh: '1' } : {}),
         });
         const res = await apiFetch(`/api/bibles/chapter?${params.toString()}`);
-        if (Array.isArray(res?.verses) && res.verses.length > 0) {
+        const verses: any[] = Array.isArray(res?.verses) ? res.verses : [];
+        if (verses.length > 0) {
           setLocalFetchedVerses((prev) => {
             const remaining = prev.filter(
               (v) =>
@@ -137,7 +248,7 @@ export const BibleResourcePicker: React.FC<BibleResourcePickerProps> = ({
                   Number(v.chapter) === Number(targetCh)
                 )
             );
-            return [...remaining, ...res.verses];
+            return [...remaining, ...verses];
           });
           if (res.fetched && onVerseCreated) {
             onVerseCreated();
@@ -145,14 +256,22 @@ export const BibleResourcePicker: React.FC<BibleResourcePickerProps> = ({
         }
         if (res?.offlineFallback) {
           fetchedKeysRef.current.delete(key);
+          setChapterLoadError(
+            verses.length === 0
+              ? 'No se pudo descargar este capítulo sin conexión. Puedes reintentar o descargar la versión completa.'
+              : ''
+          );
         }
+        return verses;
       } catch {
         fetchedKeysRef.current.delete(key);
+        setChapterLoadError('Sin conexión o error temporal al cargar este capítulo.');
+        return [];
       } finally {
         setLoadingChapter(false);
       }
     },
-    [onVerseCreated]
+    [allVerses, onVerseCreated]
   );
 
   // Auto-load chapter on selection change
@@ -163,7 +282,7 @@ export const BibleResourcePicker: React.FC<BibleResourcePickerProps> = ({
       setChapter(clampedCh);
       return;
     }
-    fetchChapter(versionId, bookId, clampedCh);
+    fetchChapter(versionId, bookId, clampedCh, false);
   }, [versionId, bookId, chapter, activeBook, fetchChapter]);
 
   // Chapters that have stored verses for this book
@@ -213,6 +332,48 @@ export const BibleResourcePicker: React.FC<BibleResourcePickerProps> = ({
     pendingSelectionRef.current = null;
   }, [activeBook, chapter, chapterVerses]);
 
+  // Unified Smart Search: (a) Reference/Book options + (b) Offline/Cached Phrase search
+  const referenceOptions = useMemo(
+    () => searchBibleReferenceOptions(searchQuery, 6),
+    [searchQuery]
+  );
+
+  useEffect(() => {
+    const trimmed = searchQuery.trim();
+    if (trimmed.length < 2 || !activeVersion || !versionId) {
+      setPhraseResults([]);
+      setSearchedChaptersCount(0);
+      setSearchingPhrases(false);
+      return;
+    }
+
+    let cancelled = false;
+    setSearchingPhrases(true);
+    const timer = window.setTimeout(async () => {
+      try {
+        const res = await searchBiblePhrasesOffline({
+          query: trimmed,
+          versionCode: activeVersion.code,
+          versionId,
+          books: bibles.books,
+          extraVerses: allVerses,
+          maxResults: 25,
+        });
+        if (!cancelled) {
+          setPhraseResults(res.results);
+          setSearchedChaptersCount(res.searchedChapters);
+        }
+      } finally {
+        if (!cancelled) setSearchingPhrases(false);
+      }
+    }, 160);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [searchQuery, activeVersion, versionId, bibles.books, allVerses, activeStats?.cachedChapters]);
+
   const displayedVerses = useMemo(
     () =>
       verseFilter === 'all'
@@ -229,32 +390,11 @@ export const BibleResourcePicker: React.FC<BibleResourcePickerProps> = ({
     [chapterVerses, selectedVerseNums]
   );
 
-  const parsedQuickCitation = useMemo(() => parseBibleCitation(quickCitation), [quickCitation]);
-
-  const handleQuickJump = (cit: NonNullable<typeof parsedQuickCitation>) => {
-    const targetBook = versionBooks.find((b) => b.book_order === cit.bookOrder);
-    if (!targetBook) return;
-    pendingSelectionRef.current = {
-      bookOrder: cit.bookOrder,
-      chapter: cit.chapter,
-      verseStart: cit.verseStart,
-      verseEnd: cit.verseEnd,
-    };
-    setBookId(targetBook.id);
-    setChapter(cit.chapter);
-    setVerseFilter('all');
-    setSelectedVerseNums(
-      cit.verseStart
-        ? Array.from(
-            { length: Math.max(1, (cit.verseEnd || cit.verseStart) - cit.verseStart + 1) },
-            (_, idx) => cit.verseStart! + idx
-          )
-        : []
-    );
-    setQuickCitation('');
-  };
-
   const handleVersionChange = (nextVerId: string) => {
+    const nextVer = bibles.versions.find((v) => v.id === nextVerId);
+    if (nextVer?.code) {
+      recordBibleVersionChoice(nextVer.code);
+    }
     const currentOrder = activeBook?.book_order;
     const nextBooks = bibles.books.filter((b) => b.version_id === nextVerId);
     const matching =
@@ -269,6 +409,202 @@ export const BibleResourcePicker: React.FC<BibleResourcePickerProps> = ({
     }
     setVerseFilter('all');
     setShowQuickAdd(false);
+    setChapterLoadError('');
+  };
+
+  const handleDownloadVersion = async (targetVer: any) => {
+    if (!targetVer?.code) return;
+    downloadAbortRef.current?.abort();
+    const ctrl = new AbortController();
+    downloadAbortRef.current = ctrl;
+    const verBooks = bibles.books.filter((b) => b.version_id === targetVer.id);
+    await downloadFullBibleVersion({
+      versionCode: targetVer.code,
+      versionId: targetVer.id,
+      booksForVersion: verBooks,
+      signal: ctrl.signal,
+      onProgress: (prog) => setDownloadProgress(prog),
+    });
+    await refreshCacheMeta();
+  };
+
+  const handleDownloadUsedVersions = async () => {
+    for (const ver of incompleteHistoryVersions) {
+      if (downloadAbortRef.current?.signal.aborted) break;
+      await handleDownloadVersion(ver);
+    }
+  };
+
+  const handleCancelDownload = () => {
+    downloadAbortRef.current?.abort();
+    setDownloadProgress((prev) => (prev ? { ...prev, status: 'cancelled' } : null));
+  };
+
+  const handleOpenReferenceOption = (opt: BibleReferenceOption) => {
+    const targetBook = versionBooks.find((b) => b.book_order === opt.bookOrder);
+    if (!targetBook) return;
+    pendingSelectionRef.current = {
+      bookOrder: opt.bookOrder,
+      chapter: opt.chapter,
+      verseStart: opt.verseStart,
+      verseEnd: opt.verseEnd,
+    };
+    setBookId(targetBook.id);
+    setChapter(opt.chapter);
+    setVerseFilter('all');
+    setSelectedVerseNums(
+      opt.verseStart
+        ? Array.from(
+            { length: Math.max(1, (opt.verseEnd || opt.verseStart) - opt.verseStart + 1) },
+            (_, idx) => opt.verseStart! + idx
+          )
+        : []
+    );
+  };
+
+  const resolveVersesForOption = async (opt: BibleReferenceOption) => {
+    const targetBook = versionBooks.find((b) => b.book_order === opt.bookOrder);
+    if (!targetBook || !activeVersion) return { targetBook: null, chosen: [] as any[] };
+    let chVerses = allVerses
+      .filter(
+        (v) =>
+          v.version_id === activeVersion.id &&
+          v.book_id === targetBook.id &&
+          Number(v.chapter) === Number(opt.chapter)
+      )
+      .sort((a, b) => Number(a.verse) - Number(b.verse));
+
+    if (chVerses.length === 0) {
+      chVerses = await fetchChapter(activeVersion.id, targetBook.id, opt.chapter, false);
+    }
+
+    const chosen = opt.verseStart
+      ? chVerses.filter(
+          (v) =>
+            Number(v.verse) >= opt.verseStart! &&
+            Number(v.verse) <= (opt.verseEnd || opt.verseStart!)
+        )
+      : chVerses.slice(0, 3);
+
+    return { targetBook, chosen };
+  };
+
+  const emitVerseSelectionToEvent = async (
+    versesList: any[],
+    targetBook: any,
+    targetChapter: number
+  ) => {
+    if (!targetBook || versesList.length === 0) return;
+    const rangeStr = formatVerseNumbers(versesList.map((v) => Number(v.verse)));
+    const refTitle = `${targetBook.name} ${targetChapter}:${rangeStr}${
+      activeVersion?.code ? ` (${activeVersion.code})` : ''
+    }`;
+    const combinedText = versesList
+      .map((v) => (versesList.length > 1 ? `${v.verse} ${v.text}` : v.text))
+      .join(' ');
+    const subtitle =
+      versesList.length > 1
+        ? `${versesList.length} versículos · ${versesList[0].text.slice(0, 50)}`
+        : versesList[0].text.slice(0, 65);
+
+    await onAddBibleItem('bible', versesList[0].id, refTitle, subtitle, {
+      versionId: activeVersion?.id,
+      versionCode: activeVersion?.code,
+      bookId: targetBook.id,
+      bookName: targetBook.name,
+      chapter: targetChapter,
+      verse: versesList[0].verse,
+      verseEnd: versesList[versesList.length - 1].verse,
+      text: combinedText,
+      verses: versesList.map((v) => ({ id: v.id, verse: v.verse, text: v.text })),
+    });
+
+    setAddedFeedback(refTitle);
+    setTimeout(() => setAddedFeedback(''), 2500);
+  };
+
+  const projectVersesDirectly = (versesList: any[], targetBookName: string, targetChapter: number) => {
+    if (!onProjectBibleItem || versesList.length === 0) return;
+    const rangeStr = formatVerseNumbers(versesList.map((v) => Number(v.verse)));
+    const refTitle = `${targetBookName} ${targetChapter}:${rangeStr}${
+      activeVersion?.code ? ` (${activeVersion.code})` : ''
+    }`;
+    const combinedText = versesList
+      .map((v) => (versesList.length > 1 ? `${v.verse} ${v.text}` : v.text))
+      .join(' ');
+    onProjectBibleItem({
+      mode: 'live',
+      itemType: 'bible',
+      itemId:
+        versesList.length === 1
+          ? versesList[0].id
+          : `picker-${versesList[0].id}-${versesList[versesList.length - 1].verse}`,
+      title: refTitle,
+      subtitle: activeVersion?.code ? `Biblia · ${activeVersion.code}` : 'Escritura',
+      content: combinedText,
+      reference: refTitle,
+      sectionLabel:
+        versesList.length === 1 ? `Versículo ${versesList[0].verse}` : `Versículos ${rangeStr}`,
+      slideIndex: 0,
+      totalSlides: 1,
+      nextLabel: '',
+      nextContent: '',
+      backgroundUrl: '/src/assets/images/scripture_dark_stone_1795892933441.jpg',
+      mediaType: 'image',
+    });
+  };
+
+  const handleActionOnReferenceOption = async (
+    opt: BibleReferenceOption,
+    action: 'add' | 'project'
+  ) => {
+    const busyId = `${opt.id}:${action}`;
+    setActionBusyKey(busyId);
+    try {
+      handleOpenReferenceOption(opt);
+      const { targetBook, chosen } = await resolveVersesForOption(opt);
+      if (!targetBook || chosen.length === 0) {
+        setChapterLoadError(
+          `No se encontraron versículos cargados para ${opt.label}. Verifica tu conexión o agrega el versículo.`
+        );
+        return;
+      }
+      if (action === 'add') {
+        await emitVerseSelectionToEvent(chosen, targetBook, opt.chapter);
+      } else {
+        projectVersesDirectly(chosen, targetBook.name, opt.chapter);
+      }
+    } finally {
+      setActionBusyKey('');
+    }
+  };
+
+  const handleOpenPhraseResult = (item: BiblePhraseSearchResult) => {
+    const targetBook = versionBooks.find((b) => b.book_order === item.bookOrder);
+    if (!targetBook) return;
+    pendingSelectionRef.current = {
+      bookOrder: item.bookOrder,
+      chapter: item.chapter,
+      verseStart: item.verse,
+      verseEnd: item.verse,
+    };
+    setBookId(targetBook.id);
+    setChapter(item.chapter);
+    setVerseFilter('all');
+    setSelectedVerseNums([item.verse]);
+  };
+
+  const handleAddPhraseResult = async (item: BiblePhraseSearchResult) => {
+    const bookObj =
+      versionBooks.find((b) => b.book_order === item.bookOrder) || {
+        id: item.bookId,
+        name: item.bookName,
+      };
+    await emitVerseSelectionToEvent(
+      [{ id: item.id, verse: item.verse, text: item.text }],
+      bookObj,
+      item.chapter
+    );
   };
 
   const toggleVerse = (verseNum: number) => {
@@ -293,31 +629,8 @@ export const BibleResourcePicker: React.FC<BibleResourcePickerProps> = ({
 
   const handleAddSelected = async () => {
     if (!activeBook || selectedVerses.length === 0) return;
-    const rangeStr = formatVerseNumbers(selectedVerses.map((v) => v.verse));
-    const refTitle = `${activeBook.name} ${chapter}:${rangeStr}${activeVersion?.code ? ` (${activeVersion.code})` : ''}`;
-    const combinedText = selectedVerses
-      .map((v) => (selectedVerses.length > 1 ? `${v.verse} ${v.text}` : v.text))
-      .join(' ');
-    const subtitle =
-      selectedVerses.length > 1
-        ? `${selectedVerses.length} versículos · ${selectedVerses[0].text.slice(0, 50)}`
-        : selectedVerses[0].text.slice(0, 65);
-
-    await onAddBibleItem('bible', selectedVerses[0].id, refTitle, subtitle, {
-      versionId: activeVersion?.id,
-      versionCode: activeVersion?.code,
-      bookId: activeBook.id,
-      bookName: activeBook.name,
-      chapter,
-      verse: selectedVerses[0].verse,
-      verseEnd: selectedVerses[selectedVerses.length - 1].verse,
-      text: combinedText,
-      verses: selectedVerses.map((v) => ({ id: v.id, verse: v.verse, text: v.text })),
-    });
-
-    setAddedFeedback(refTitle);
+    await emitVerseSelectionToEvent(selectedVerses, activeBook, chapter);
     setSelectedVerseNums([]);
-    setTimeout(() => setAddedFeedback(''), 2500);
   };
 
   const handleCreateVerse = async (e: React.FormEvent) => {
@@ -340,7 +653,7 @@ export const BibleResourcePicker: React.FC<BibleResourcePickerProps> = ({
       setNewVerseNum((n) => n + 1);
       setShowQuickAdd(false);
       fetchedKeysRef.current.delete(`${versionId}:${bookId}:${chapter}`);
-      await fetchChapter(versionId, bookId, chapter);
+      await fetchChapter(versionId, bookId, chapter, false);
       if (onVerseCreated) await onVerseCreated();
       setSelectedVerseNums((prev) => (prev.includes(addedNum) ? prev : [...prev, addedNum]));
     } finally {
@@ -348,45 +661,329 @@ export const BibleResourcePicker: React.FC<BibleResourcePickerProps> = ({
     }
   };
 
-  const btnPrimary = 'bg-cyan-500 text-slate-950 hover:bg-cyan-400';
-
   const activeBorder = 'border-cyan-500 bg-cyan-500/15 text-white';
 
   return (
     <div className="space-y-3">
-      {/* Compact citation quick-jump */}
-      <div className="flex flex-col sm:flex-row gap-2">
-        <div className="relative flex-1">
+      {/* Version History & Offline Cache Pills */}
+      <div className="rounded-lg border border-[#1E2942] bg-[#070B12] p-2.5 space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[11px] font-semibold text-slate-400 mr-1 inline-flex items-center gap-1">
+              <HardDrive className="w-3.5 h-3.5 text-cyan-400" />
+              Versiones:
+            </span>
+            {bibles.versions.map((v) => {
+              const code = String(v.code || '').toUpperCase();
+              const stats = statsByCode[code];
+              const isSelected = v.id === versionId;
+              const usedBefore = historyCodesSet.has(code);
+              return (
+                <button
+                  key={v.id}
+                  type="button"
+                  onClick={() => handleVersionChange(v.id)}
+                  title={`${v.name} · ${stats?.cachedChapters || 0}/${TOTAL_BIBLE_CHAPTERS} cap. offline`}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-[11px] font-semibold transition-colors ${
+                    isSelected
+                      ? 'border-cyan-500 bg-cyan-500/20 text-white'
+                      : 'border-[#1E2942] bg-[#0E1420] text-slate-300 hover:text-white'
+                  }`}
+                >
+                  <span>{v.code}</span>
+                  {stats?.isComplete ? (
+                    <CheckCircle2 className="w-3 h-3 text-emerald-400" />
+                  ) : stats && stats.cachedChapters > 0 ? (
+                    <span className="text-[10px] font-mono-tabular text-cyan-300">
+                      {stats.percent}%
+                    </span>
+                  ) : usedBefore ? (
+                    <span className="text-[10px] text-amber-300">Reciente</span>
+                  ) : null}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            {activeVersion && !activeStats?.isComplete && (
+              <button
+                type="button"
+                disabled={downloadProgress?.status === 'downloading'}
+                onClick={() => handleDownloadVersion(activeVersion)}
+                className="inline-flex items-center gap-1.5 rounded-md border border-cyan-500/40 bg-cyan-500/15 px-2.5 py-1 text-[11px] font-semibold text-cyan-200 hover:bg-cyan-500/25 disabled:opacity-50"
+              >
+                <Download className="w-3 h-3" />
+                Descargar {activeVersion.code} completa ({activeStats?.cachedChapters || 0}/{TOTAL_BIBLE_CHAPTERS})
+              </button>
+            )}
+            {activeStats?.isComplete && (
+              <span className="inline-flex items-center gap-1 rounded-md border border-emerald-500/40 bg-emerald-500/10 px-2 py-1 text-[11px] font-medium text-emerald-300">
+                <CheckCircle2 className="w-3 h-3" />
+                {activeVersion?.code} 100% offline
+              </span>
+            )}
+            {incompleteHistoryVersions.length > 1 && downloadProgress?.status !== 'downloading' && (
+              <button
+                type="button"
+                onClick={handleDownloadUsedVersions}
+                className="inline-flex items-center gap-1 rounded-md border border-[#1E2942] bg-[#0E1420] px-2.5 py-1 text-[11px] text-slate-300 hover:text-white"
+              >
+                Descargar usadas ({incompleteHistoryVersions.length})
+              </button>
+            )}
+          </div>
+        </div>
+
+        {downloadProgress && (
+          <div className="rounded-md border border-[#1E2942] bg-[#0E1420] px-2.5 py-2 space-y-1.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+              <span className="text-slate-200 font-medium">
+                {downloadProgress.status === 'downloading' ? (
+                  <>
+                    Descargando <strong className="text-cyan-300">{downloadProgress.versionCode}</strong> ·{' '}
+                    {downloadProgress.currentBookName} ({downloadProgress.completedBooks}/
+                    {downloadProgress.totalBooks} libros · {downloadProgress.completedChapters}/
+                    {downloadProgress.totalChapters} cap.)
+                  </>
+                ) : downloadProgress.status === 'completed' ? (
+                  <span className="text-emerald-300">
+                    {downloadProgress.versionCode} lista offline ({downloadProgress.totalChapters} capítulos).
+                  </span>
+                ) : downloadProgress.status === 'cancelled' ? (
+                  <span className="text-amber-300">
+                    Descarga de {downloadProgress.versionCode} pausada ({downloadProgress.completedChapters}/
+                    {downloadProgress.totalChapters} cap. guardados).
+                  </span>
+                ) : (
+                  <span className="text-rose-300">{downloadProgress.error}</span>
+                )}
+              </span>
+
+              <div className="flex items-center gap-1.5">
+                {downloadProgress.status === 'downloading' ? (
+                  <button
+                    type="button"
+                    onClick={handleCancelDownload}
+                    className="rounded px-2 py-0.5 border border-rose-500/40 text-rose-300 hover:bg-rose-500/15"
+                  >
+                    Cancelar
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setDownloadProgress(null)}
+                    className="rounded px-2 py-0.5 text-slate-400 hover:text-white"
+                  >
+                    Ocultar
+                  </button>
+                )}
+              </div>
+            </div>
+            <div className="h-1.5 w-full rounded-full bg-[#070B12] overflow-hidden">
+              <div
+                className={`h-full transition-all ${
+                  downloadProgress.status === 'completed'
+                    ? 'bg-emerald-400'
+                    : downloadProgress.status === 'error'
+                    ? 'bg-rose-400'
+                    : 'bg-cyan-400'
+                }`}
+                style={{
+                  width: `${Math.min(
+                    100,
+                    Math.round((downloadProgress.completedChapters / downloadProgress.totalChapters) * 100)
+                  )}%`,
+                }}
+              />
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Unified Smart Search (Reference/Book + Phrase Search) */}
+      <div className="space-y-2">
+        <div className="relative">
           <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2.5" />
           <input
             type="text"
-            value={quickCitation}
-            onChange={(e) => setQuickCitation(e.target.value)}
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Enter' && parsedQuickCitation) {
+              if (e.key === 'Enter' && referenceOptions.length > 0) {
                 e.preventDefault();
-                handleQuickJump(parsedQuickCitation);
+                handleOpenReferenceOption(referenceOptions[0]);
               }
             }}
-            placeholder="Salto rápido a cita (ej. Juan 3:16, Sal 23:1-6, Rom 8:28)..."
-            className="w-full rounded-lg border border-[#1E2942] bg-[#070B12] pl-8 pr-3 py-1.5 text-xs text-white focus:border-cyan-500 focus:outline-none"
+            placeholder="Buscar cita/libro (ej. Juan 3:16, Salmo 23, 1 Cor 13:4-7) o frase (ej. de tal manera)..."
+            className="w-full rounded-lg border border-[#1E2942] bg-[#070B12] pl-8 pr-8 py-2 text-xs text-white focus:border-cyan-500 focus:outline-none"
           />
+          {searchQuery && (
+            <button
+              type="button"
+              onClick={() => setSearchQuery('')}
+              className="absolute right-2.5 top-2 text-slate-400 hover:text-white"
+              title="Limpiar búsqueda"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          )}
         </div>
-        {parsedQuickCitation && (
-          <button
-            type="button"
-            onClick={() => handleQuickJump(parsedQuickCitation)}
-            className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap ${btnPrimary}`}
-          >
-            Ir a {parsedQuickCitation.bookName} {parsedQuickCitation.chapter}
-            {parsedQuickCitation.verseStart
-              ? `:${parsedQuickCitation.verseStart}${
-                  parsedQuickCitation.verseEnd && parsedQuickCitation.verseEnd !== parsedQuickCitation.verseStart
-                    ? `-${parsedQuickCitation.verseEnd}`
-                    : ''
-                }`
-              : ''}
-          </button>
+
+        {/* Smart Search Results Panel */}
+        {searchQuery.trim().length > 0 && (
+          <div className="rounded-lg border border-cyan-500/30 bg-[#070B12] p-2.5 space-y-2.5 max-h-64 overflow-y-auto">
+            {/* Reference & Book Options */}
+            {referenceOptions.length > 0 && (
+              <div className="space-y-1.5">
+                <div className="text-[10px] font-bold uppercase tracking-wider text-cyan-300">
+                  Citas y libros coincidentes
+                </div>
+                <div className="space-y-1">
+                  {referenceOptions.map((opt) => (
+                    <div
+                      key={opt.id}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[#1E2942] bg-[#0E1420] px-2.5 py-1.5"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => handleOpenReferenceOption(opt)}
+                        className="text-left min-w-0 flex-1"
+                      >
+                        <div className="text-xs font-semibold text-white truncate">{opt.label}</div>
+                        <div className="text-[10px] text-slate-400">
+                          {opt.testament} · Cap. {opt.chapter} de {opt.chaptersCount}
+                        </div>
+                      </button>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => handleOpenReferenceOption(opt)}
+                          className="rounded px-2 py-1 text-[11px] border border-[#1E2942] text-slate-200 hover:text-white"
+                        >
+                          Abrir
+                        </button>
+                        {onProjectBibleItem && (
+                          <button
+                            type="button"
+                            disabled={actionBusyKey === `${opt.id}:project`}
+                            onClick={() => handleActionOnReferenceOption(opt, 'project')}
+                            className="inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-semibold bg-cyan-500/20 border border-cyan-500/40 text-cyan-200 hover:bg-cyan-500/30"
+                          >
+                            <Play className="w-3 h-3" />
+                            Proyectar
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          disabled={actionBusyKey === `${opt.id}:add`}
+                          onClick={() => handleActionOnReferenceOption(opt, 'add')}
+                          className="inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-semibold bg-cyan-500 text-slate-950 hover:bg-cyan-400"
+                        >
+                          {actionBusyKey === `${opt.id}:add` ? (
+                            <Loader2 className="w-3 h-3 animate-spin" />
+                          ) : (
+                            <Plus className="w-3 h-3" />
+                          )}
+                          Agregar
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Phrase Results */}
+            {searchQuery.trim().length >= 2 && (
+              <div className="space-y-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[10px]">
+                  <span className="font-bold uppercase tracking-wider text-amber-300 inline-flex items-center gap-1.5">
+                    {searchingPhrases && <Loader2 className="w-3 h-3 animate-spin" />}
+                    Coincidencias por frase ({phraseResults.length} · {searchedChaptersCount}/
+                    {TOTAL_BIBLE_CHAPTERS} cap. en caché {activeVersion?.code})
+                  </span>
+                  {activeVersion && !activeStats?.isComplete && (
+                    <button
+                      type="button"
+                      onClick={() => handleDownloadVersion(activeVersion)}
+                      className="text-cyan-300 hover:underline font-medium"
+                    >
+                      Descargar {activeVersion.code} completa para buscar los 66 libros
+                    </button>
+                  )}
+                </div>
+
+                {phraseResults.length === 0 && !searchingPhrases ? (
+                  <div className="text-[11px] text-slate-400 py-1">
+                    Sin coincidencias de frase en los capítulos descargados de {activeVersion?.code}.
+                  </div>
+                ) : (
+                  <div className="space-y-1.5">
+                    {phraseResults.map((res) => (
+                      <div
+                        key={res.id}
+                        className="rounded-md border border-[#1E2942] bg-[#0E1420] px-2.5 py-2 space-y-1.5"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-[11px] font-bold text-cyan-300">
+                            {res.bookName} {res.chapter}:{res.verse} · {res.versionCode}
+                          </span>
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => handleOpenPhraseResult(res)}
+                              className="rounded px-2 py-0.5 text-[10px] border border-[#1E2942] text-slate-300 hover:text-white"
+                            >
+                              Ir al cap.
+                            </button>
+                            {onProjectBibleItem && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  projectVersesDirectly(
+                                    [{ id: res.id, verse: res.verse, text: res.text }],
+                                    res.bookName,
+                                    res.chapter
+                                  )
+                                }
+                                className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-[10px] font-semibold bg-cyan-500/20 border border-cyan-500/40 text-cyan-200"
+                              >
+                                <Play className="w-2.5 h-2.5" />
+                                Proyectar
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => handleAddPhraseResult(res)}
+                              className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-[10px] font-semibold bg-cyan-500 text-slate-950 hover:bg-cyan-400"
+                            >
+                              <Plus className="w-2.5 h-2.5" />
+                              Agregar
+                            </button>
+                          </div>
+                        </div>
+                        <p className="text-xs text-slate-200 leading-relaxed">
+                          {splitBibleHighlightSegments(res.text, searchQuery).map((seg, idx) =>
+                            seg.highlighted ? (
+                              <mark
+                                key={idx}
+                                className="rounded bg-amber-400/25 px-0.5 text-amber-200 font-semibold"
+                              >
+                                {seg.text}
+                              </mark>
+                            ) : (
+                              <React.Fragment key={idx}>{seg.text}</React.Fragment>
+                            )
+                          )}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
         )}
       </div>
 
@@ -399,11 +996,15 @@ export const BibleResourcePicker: React.FC<BibleResourcePickerProps> = ({
             onChange={(e) => handleVersionChange(e.target.value)}
             className="w-full rounded-lg border border-[#1E2942] bg-[#070B12] px-2.5 py-2 text-xs text-white"
           >
-            {bibles.versions.map((v) => (
-              <option key={v.id} value={v.id}>
-                {v.code} — {v.name}
-              </option>
-            ))}
+            {bibles.versions.map((v) => {
+              const st = statsByCode[String(v.code || '').toUpperCase()];
+              return (
+                <option key={v.id} value={v.id}>
+                  {v.code} — {v.name}
+                  {st?.isComplete ? ' (Offline 100%)' : st?.cachedChapters ? ` (${st.percent}%)` : ''}
+                </option>
+              );
+            })}
           </select>
         </div>
 
@@ -421,6 +1022,7 @@ export const BibleResourcePicker: React.FC<BibleResourcePickerProps> = ({
               setSelectedVerseNums([]);
               setVerseFilter('all');
               setShowQuickAdd(false);
+              setChapterLoadError('');
             }}
             className="w-full rounded-lg border border-[#1E2942] bg-[#070B12] px-2.5 py-2 text-xs text-white"
           >
@@ -445,6 +1047,7 @@ export const BibleResourcePicker: React.FC<BibleResourcePickerProps> = ({
               setSelectedVerseNums([]);
               setVerseFilter('all');
               setShowQuickAdd(false);
+              setChapterLoadError('');
             }}
             className="w-full rounded-lg border border-[#1E2942] bg-[#070B12] px-2.5 py-2 text-xs text-white font-mono-tabular"
           >
@@ -495,7 +1098,7 @@ export const BibleResourcePicker: React.FC<BibleResourcePickerProps> = ({
             <BookOpen className="w-3.5 h-3.5 text-cyan-400" />
           )}
           <span>
-            4. Selecciona uno o más versículos de{' '}
+            Selecciona uno o más versículos de{' '}
             <strong className="text-white">
               {activeBook?.name || ''} {chapter} ({activeVersion?.code || ''})
             </strong>
@@ -534,6 +1137,22 @@ export const BibleResourcePicker: React.FC<BibleResourcePickerProps> = ({
           </button>
         </div>
       </div>
+
+      {chapterLoadError && (
+        <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200 flex flex-wrap items-center justify-between gap-2">
+          <span>{chapterLoadError}</span>
+          {versionId && bookId && (
+            <button
+              type="button"
+              onClick={() => fetchChapter(versionId, bookId, chapter, true)}
+              className="inline-flex items-center gap-1 rounded px-2.5 py-1 border border-amber-400/40 bg-amber-500/20 text-[11px] font-semibold text-amber-100 hover:bg-amber-500/30"
+            >
+              <RefreshCw className="w-3 h-3" />
+              Reintentar descarga
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Optional Quick-Add Verse Form */}
       {showQuickAdd && (
@@ -583,16 +1202,26 @@ export const BibleResourcePicker: React.FC<BibleResourcePickerProps> = ({
           </div>
         ) : chapterVerses.length === 0 ? (
           <div className="rounded-lg border border-dashed border-[#1E2942] bg-[#070B12] p-4 text-xs text-slate-400 flex flex-wrap items-center justify-between gap-2">
-            <span>
-              Este capítulo no tiene versículos cargados todavía en caché local.
-            </span>
-            <button
-              type="button"
-              onClick={() => setShowQuickAdd(true)}
-              className="px-2.5 py-1 rounded-md border border-cyan-500/40 bg-cyan-500/15 text-cyan-200 font-semibold"
-            >
-              + Agregar versículo a Cap. {chapter}
-            </button>
+            <span>Este capítulo no tiene versículos cargados todavía en caché local.</span>
+            <div className="flex items-center gap-2">
+              {versionId && bookId && (
+                <button
+                  type="button"
+                  onClick={() => fetchChapter(versionId, bookId, chapter, true)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-cyan-500/40 bg-cyan-500/15 text-cyan-200 font-semibold"
+                >
+                  <RefreshCw className="w-3 h-3" />
+                  Reintentar descarga
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setShowQuickAdd(true)}
+                className="px-2.5 py-1 rounded-md border border-[#1E2942] bg-[#0E1420] text-slate-200 font-semibold"
+              >
+                + Agregar versículo a Cap. {chapter}
+              </button>
+            </div>
           </div>
         ) : (
           displayedVerses.map((v) => {
@@ -641,18 +1270,35 @@ export const BibleResourcePicker: React.FC<BibleResourcePickerProps> = ({
               Agregado: {addedFeedback}
             </div>
           ) : (
-            <span className="text-slate-400">Marca uno o más versículos para añadirlos al evento.</span>
+            <span className="text-slate-400">
+              Marca uno o más versículos para añadirlos al evento o proyectarlos en vivo.
+            </span>
           )}
         </div>
-        <button
-          type="button"
-          disabled={selectedVerses.length === 0}
-          onClick={handleAddSelected}
-          className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold disabled:opacity-40 whitespace-nowrap ${btnPrimary}`}
-        >
-          <Plus className="w-3.5 h-3.5" />
-          Agregar {selectedVerses.length > 1 ? `${selectedVerses.length} versículos` : 'versículo'}
-        </button>
+        <div className="flex items-center gap-2">
+          {onProjectBibleItem && (
+            <button
+              type="button"
+              disabled={selectedVerses.length === 0 || !activeBook}
+              onClick={() =>
+                activeBook && projectVersesDirectly(selectedVerses, activeBook.name, chapter)
+              }
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-cyan-500/40 bg-cyan-500/15 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/25 disabled:opacity-40 whitespace-nowrap"
+            >
+              <Play className="w-3.5 h-3.5" />
+              Proyectar
+            </button>
+          )}
+          <button
+            type="button"
+            disabled={selectedVerses.length === 0}
+            onClick={handleAddSelected}
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-cyan-500 text-slate-950 hover:bg-cyan-400 disabled:opacity-40 whitespace-nowrap"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            Agregar {selectedVerses.length > 1 ? `${selectedVerses.length} versículos` : 'versículo'}
+          </button>
+        </div>
       </div>
     </div>
   );

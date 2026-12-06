@@ -39,6 +39,7 @@ import {
   type UserSessionInfo,
 } from '../../shared/types';
 import { ApiError } from './api';
+import { getCachedBibleChapter, saveCachedBibleChapter } from './bibleCache';
 import {
   getFirebaseAuth,
   getFirestoreDb,
@@ -51,8 +52,6 @@ import {
 
 const BOOTSTRAP_ADMIN_EMAIL = 'diolex2023@gmail.com';
 const LIVE_CHANNEL_NAME = 'cdc_media_live_cloud_local_v1';
-const BIBLE_IDB_NAME = 'cdc_cloud_bible_cache_v1';
-const BIBLE_IDB_STORE = 'chapters';
 
 const ALL_MODULES: AppModule[] = [
   'dashboard',
@@ -1572,50 +1571,8 @@ export function subscribeCloudLive(
 }
 
 // ============================================================================
-// CLIENT-SIDE BIBLE CHAPTER CACHE (IndexedDB + Vercel /api/bibles/chapter)
+// CLIENT-SIDE BIBLE CHAPTER CACHE -> Delegated to ./bibleCache (IndexedDB v2)
 // ============================================================================
-
-function openBibleCacheDb(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
-    const req = indexedDB.open(BIBLE_IDB_NAME, 1);
-    req.onupgradeneeded = () => {
-      const db = req.result;
-      if (!db.objectStoreNames.contains(BIBLE_IDB_STORE)) {
-        db.createObjectStore(BIBLE_IDB_STORE);
-      }
-    };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
-  });
-}
-
-async function getCachedBibleChapter(key: string): Promise<Array<{ verse: number; text: string }> | null> {
-  try {
-    const db = await openBibleCacheDb();
-    return await new Promise((resolve) => {
-      const tx = db.transaction(BIBLE_IDB_STORE, 'readonly');
-      const req = tx.objectStore(BIBLE_IDB_STORE).get(key);
-      req.onsuccess = () => resolve(Array.isArray(req.result) ? req.result : null);
-      req.onerror = () => resolve(null);
-    });
-  } catch {
-    return null;
-  }
-}
-
-async function saveCachedBibleChapter(key: string, verses: Array<{ verse: number; text: string }>): Promise<void> {
-  try {
-    const db = await openBibleCacheDb();
-    await new Promise<void>((resolve) => {
-      const tx = db.transaction(BIBLE_IDB_STORE, 'readwrite');
-      tx.objectStore(BIBLE_IDB_STORE).put(verses, key);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => resolve();
-    });
-  } catch {
-    // ignore quota issues
-  }
-}
 
 function buildBibleCatalogLists() {
   const versions = BIBLE_VERSIONS_CATALOG.map((v) => ({
@@ -1947,30 +1904,31 @@ export async function handleCloudApiRequest<T = any>(url: string, options: Reque
     const book = books.find((b) => b.id === bookId && b.version_id === versionId);
     if (!ver || !book) throw new ApiError('Versión o libro bíblico no encontrado.', 404);
 
-    const cacheKey = `${ver.code}:${book.book_order}:${chapter}`;
     const cloudDocId = safeId(`${ver.code}_${book.book_order}_${chapter}`);
     let cached: Array<{ verse: number; text: string }> | null = null;
     let fetched = false;
     let offlineFallback = false;
 
+    // 1. Check browser IndexedDB cache first for instant / offline reading and zero Firestore quota waste
+    if (!refresh) {
+      cached = await getCachedBibleChapter(ver.code, book.book_order, chapter);
+    }
+
+    // 2. Check Cloud Firestore shared chapter cache if not in IndexedDB
     const fbUser = auth?.currentUser;
-    if (!refresh && fbUser && fbUser.emailVerified) {
+    if ((!cached || cached.length === 0) && !refresh && fbUser && fbUser.emailVerified) {
       try {
         const cloudSnap = await getDoc(doc(db, 'bibleChapters', cloudDocId));
         if (cloudSnap.exists() && cloudSnap.data()?.isActive !== false) {
           const vArr = cloudSnap.data()?.verses;
           if (Array.isArray(vArr) && vArr.length > 0) {
             cached = vArr.map((rv: any) => ({ verse: Number(rv.verse), text: String(rv.text || '') }));
-            await saveCachedBibleChapter(cacheKey, cached);
+            await saveCachedBibleChapter(ver.code, book.book_order, chapter, cached);
           }
         }
       } catch {
-        // Fallback to local/serverless fetch
+        // Fallback to serverless fetch
       }
-    }
-
-    if (!cached && !refresh) {
-      cached = await getCachedBibleChapter(cacheKey);
     }
 
     if (!cached || cached.length === 0) {
@@ -1986,7 +1944,7 @@ export async function handleCloudApiRequest<T = any>(url: string, options: Reque
               text: String(rv.text || ''),
             }));
             cached = normalizedVerses;
-            await saveCachedBibleChapter(cacheKey, normalizedVerses);
+            await saveCachedBibleChapter(ver.code, book.book_order, chapter, normalizedVerses);
             fetched = true;
 
             // Sync fetched chapter to Cloud Firestore so every browser shares it
@@ -3011,7 +2969,7 @@ export async function handleCloudApiRequest<T = any>(url: string, options: Reque
           updatedAt: serverTimestamp(),
         });
       }
-      await saveCachedBibleChapter(`${ver.code}:${book.book_order}:${chapter}`, existingVerses);
+      await saveCachedBibleChapter(ver.code, book.book_order, chapter, existingVerses);
       await appendAuditLog(currentUser, 'CREATE_BIBLE_VERSE', 'Bibles', verseId, { ref: `${book.name} ${chapter}:${verseNum}` });
       return {
         ok: true,
@@ -3046,7 +3004,7 @@ export async function handleCloudApiRequest<T = any>(url: string, options: Reque
         if (snap.exists()) {
           await updateDoc(ref, { verses: nextList, updatedAt: serverTimestamp() });
         }
-        await saveCachedBibleChapter(`${verCode}:${bookOrder}:${chapter}`, nextList);
+        await saveCachedBibleChapter(verCode, bookOrder, chapter, nextList);
         await appendAuditLog(currentUser, 'DELETE_BIBLE_VERSE', 'Bibles', verseId);
         return { ok: true } as unknown as T;
       }
@@ -3077,7 +3035,7 @@ export async function handleCloudApiRequest<T = any>(url: string, options: Reque
           updatedAt: serverTimestamp(),
         });
       }
-      await saveCachedBibleChapter(`${verCode}:${bookOrder}:${chapter}`, curList);
+      await saveCachedBibleChapter(verCode, bookOrder, chapter, curList);
       await appendAuditLog(currentUser, 'UPDATE_BIBLE_VERSE', 'Bibles', verseId);
       return {
         ok: true,

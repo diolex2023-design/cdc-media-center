@@ -19,6 +19,7 @@ import {
   type UserSessionInfo,
 } from '../../shared/types';
 import { ApiError } from './api';
+import { getCachedBibleChapter, saveCachedBibleChapter } from './bibleCache';
 
 const IDB_NAME = 'cdc_vercel_standalone_db_v1';
 const IDB_STORE = 'state';
@@ -1529,6 +1530,28 @@ export async function handleStandaloneApiRequest<T = any>(url: string, options: 
     const book = db.bibleBooks.find((b) => b.id === bookId && b.version_id === versionId);
     if (!ver || !book) throw new ApiError('Versión o libro bíblico no encontrado.', 404);
 
+    if (!refresh) {
+      const idbCached = await getCachedBibleChapter(ver.code, book.book_order, chapter);
+      if (idbCached && idbCached.length > 0) {
+        const verses = idbCached.map((v) => ({
+          id: `vs_${ver.code}_${book.book_order}_${chapter}_${v.verse}`,
+          version_id: ver.id,
+          book_id: book.id,
+          chapter,
+          verse: v.verse,
+          text: v.text,
+        }));
+        return {
+          verses,
+          chapter,
+          versionCode: ver.code,
+          bookName: book.name,
+          fetched: false,
+          offlineFallback: false,
+        } as unknown as T;
+      }
+    }
+
     const chKey = `${ver.code}:${book.book_order}:${chapter}`;
     let fetched = false;
     let offlineFallback = false;
@@ -1541,8 +1564,13 @@ export async function handleStandaloneApiRequest<T = any>(url: string, options: 
         if (res.ok) {
           const data = await res.json();
           if (Array.isArray(data.verses) && data.verses.length > 0) {
+            const normalized = data.verses.map((rv: any) => ({
+              verse: Number(rv.verse),
+              text: String(rv.text || ''),
+            }));
+            await saveCachedBibleChapter(ver.code, book.book_order, chapter, normalized);
             const ts = nowIso();
-            for (const rv of data.verses) {
+            for (const rv of normalized) {
               const existing = db.bibleVerses.find(
                 (x) => x.version_id === ver.id && x.book_id === book.id && x.chapter === chapter && x.verse === rv.verse
               );
