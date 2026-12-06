@@ -5,10 +5,11 @@ import {
   getAuthToken,
   isCloudModeEnabled,
   isStandaloneModeEnabled,
+  resolveRuntimeDataMode,
   setCloudModeEnabled,
   setStandaloneModeEnabled,
 } from '../services/api';
-import { isCloudFirestoreConfigured } from '../services/firebaseClient';
+import { getDataModePreference, isCloudFirestoreConfigured } from '../services/firebaseClient';
 
 export function useMediaSocket(surface: 'operator' | 'projection' | 'obs' | 'stage' | 'audio', screenKey = '') {
   const [liveState, setLiveState] = useState<LiveBroadcastState | null>(null);
@@ -25,9 +26,11 @@ export function useMediaSocket(surface: 'operator' | 'projection' | 'obs' | 'sta
   useEffect(() => {
     let unmounted = false;
 
-    const activateFallbackChannel = async () => {
+    const activateFallbackChannel = async (preferredMode?: 'cloud' | 'standalone') => {
       try {
-        if (isCloudFirestoreConfigured()) {
+        const useCloud =
+          preferredMode === 'cloud' || (preferredMode !== 'standalone' && isCloudFirestoreConfigured());
+        if (useCloud) {
           setCloudModeEnabled(true);
           const mod = await import('../services/firebaseCloud');
           if (unmounted) return;
@@ -79,12 +82,12 @@ export function useMediaSocket(surface: 'operator' | 'projection' | 'obs' | 'sta
       }
     };
 
-    const connect = () => {
+    const connectWebSocket = () => {
       if (unmounted) return;
       const apiBase = getApiBaseUrl();
 
-      if (!apiBase && (isCloudModeEnabled() || isStandaloneModeEnabled())) {
-        void activateFallbackChannel();
+      if (isCloudModeEnabled() || isStandaloneModeEnabled()) {
+        void activateFallbackChannel(isCloudModeEnabled() ? 'cloud' : 'standalone');
         return;
       }
 
@@ -180,22 +183,14 @@ export function useMediaSocket(surface: 'operator' | 'projection' | 'obs' | 'sta
         if (unmounted) return;
         setConnected(false);
 
-        // Detect static Vercel deployment (no Node/WS backend on same origin) on first failed WS handshake
-        if (!apiBase && !hasEverOpenedRef.current) {
-          let useFallback = isCloudModeEnabled() || isStandaloneModeEnabled();
-          if (!useFallback) {
-            try {
-              const probe = await fetch('/api/auth/bootstrap-status', { cache: 'no-store' });
-              const ct = (probe.headers.get('content-type') || '').toLowerCase();
-              if (!probe.ok || !ct.includes('application/json')) {
-                useFallback = true;
-              }
-            } catch {
-              useFallback = true;
-            }
+        // Fall back immediately to Firebase Cloud (or standalone) if WS backend isn't reachable on initial connect
+        if (!hasEverOpenedRef.current && getDataModePreference() !== 'server') {
+          if (isCloudFirestoreConfigured()) {
+            await activateFallbackChannel('cloud');
+            return;
           }
-          if (useFallback && !unmounted) {
-            await activateFallbackChannel();
+          if (!apiBase) {
+            await activateFallbackChannel('standalone');
             return;
           }
         }
@@ -209,11 +204,18 @@ export function useMediaSocket(surface: 'operator' | 'projection' | 'obs' | 'sta
           );
         }
         const delayMs = Math.min(8000, 1500 + reconnectAttemptsRef.current * 1000);
-        reconnectTimer.current = window.setTimeout(connect, delayMs);
+        reconnectTimer.current = window.setTimeout(connectWebSocket, delayMs);
       };
     };
 
-    connect();
+    void resolveRuntimeDataMode().then((mode) => {
+      if (unmounted) return;
+      if (mode === 'cloud' || mode === 'standalone') {
+        void activateFallbackChannel(mode);
+      } else {
+        connectWebSocket();
+      }
+    });
 
     return () => {
       unmounted = true;

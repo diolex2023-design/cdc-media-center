@@ -13,19 +13,33 @@ import defaultFirebaseConfig from '../../firebase-applet-config.json';
 
 const env = (import.meta as any).env || {};
 
+const envProjectId = String(env.VITE_FIREBASE_PROJECT_ID || '').trim();
+const defaultProjectId = String(defaultFirebaseConfig.projectId || '').trim();
+const isCustomProjectOverride = Boolean(envProjectId && defaultProjectId && envProjectId !== defaultProjectId);
+
 export const firebaseRuntimeConfig = {
-  projectId: String(env.VITE_FIREBASE_PROJECT_ID || defaultFirebaseConfig.projectId || '').trim(),
+  projectId: envProjectId || defaultProjectId,
   appId: String(env.VITE_FIREBASE_APP_ID || defaultFirebaseConfig.appId || '').trim(),
   apiKey: String(env.VITE_FIREBASE_API_KEY || defaultFirebaseConfig.apiKey || '').trim(),
   authDomain: String(env.VITE_FIREBASE_AUTH_DOMAIN || defaultFirebaseConfig.authDomain || '').trim(),
   firestoreDatabaseId: String(
-    env.VITE_FIREBASE_DATABASE_ID || (defaultFirebaseConfig as any).firestoreDatabaseId || ''
+    env.VITE_FIREBASE_DATABASE_ID ||
+      (isCustomProjectOverride ? '' : (defaultFirebaseConfig as any).firestoreDatabaseId || '')
   ).trim(),
   storageBucket: String(env.VITE_FIREBASE_STORAGE_BUCKET || defaultFirebaseConfig.storageBucket || '').trim(),
   messagingSenderId: String(
     env.VITE_FIREBASE_MESSAGING_SENDER_ID || defaultFirebaseConfig.messagingSenderId || ''
   ).trim(),
 };
+
+export function getDataModePreference(): 'auto' | 'firebase' | 'server' {
+  const raw = String(env.VITE_DATA_MODE || 'auto')
+    .trim()
+    .toLowerCase();
+  if (raw === 'firebase' || raw === 'cloud') return 'firebase';
+  if (raw === 'server' || raw === 'sqlite') return 'server';
+  return 'auto';
+}
 
 export function isFirebaseAuthConfigured(): boolean {
   return Boolean(
@@ -37,7 +51,7 @@ export function isFirebaseAuthConfigured(): boolean {
 }
 
 export function isCloudFirestoreConfigured(): boolean {
-  return Boolean(isFirebaseAuthConfigured() && firebaseRuntimeConfig.firestoreDatabaseId);
+  return isFirebaseAuthConfigured();
 }
 
 let cachedApp: FirebaseApp | null = null;

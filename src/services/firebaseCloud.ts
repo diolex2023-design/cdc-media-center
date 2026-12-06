@@ -316,6 +316,30 @@ function requireVerifiedUser(): User {
   return user;
 }
 
+async function requireVerifiedUserAsync(): Promise<User> {
+  const auth = getFirebaseAuth();
+  if (auth && !auth.currentUser) {
+    await new Promise<void>((resolve) => {
+      let settled = false;
+      const unsub = auth.onAuthStateChanged(() => {
+        if (!settled) {
+          settled = true;
+          unsub();
+          resolve();
+        }
+      });
+      window.setTimeout(() => {
+        if (!settled) {
+          settled = true;
+          unsub();
+          resolve();
+        }
+      }, 1500);
+    });
+  }
+  return requireVerifiedUser();
+}
+
 // ============================================================================
 // SESSION & BOOTSTRAP (GOOGLE AUTH + FIRESTORE RBAC)
 // ============================================================================
@@ -1498,7 +1522,7 @@ export async function handleCloudApiRequest<T = any>(url: string, options: Reque
   }
 
   // ---- AUTHENTICATED CHURCH OPERATIONS ----
-  const currentUser = requireVerifiedUser();
+  const currentUser = await requireVerifiedUserAsync();
 
   if (pathname === '/api/auth/me') {
     const userInfo = await syncFirebaseUserToSession(currentUser);
@@ -1832,11 +1856,17 @@ export async function handleCloudApiRequest<T = any>(url: string, options: Reque
         const oldSlidesSnap = await getDocs(
           query(collection(db, 'presentations', id, 'slides'), where('presentationId', '==', id), limit(200))
         );
+        const existingOwnerById = new Map<string, string>();
+        oldSlidesSnap.docs.forEach((oldDoc) => {
+          const owner = oldDoc.data()?.ownerId;
+          if (typeof owner === 'string' && owner) existingOwnerById.set(oldDoc.id, owner);
+        });
         const keepIds = new Set<string>();
         slidesInput.forEach((sl: any, idx: number) => {
           const sId = safeId(sl.id || `sl_${idx}_${uuid().slice(0, 8)}`);
           keepIds.add(sId);
           const parsedCanvas = parseSlideCanvasJson(sl.canvas_json);
+          const slideOwnerId = existingOwnerById.get(sId) || currentUser.uid;
           const slideDoc: Record<string, any> = {
             presentationId: id,
             title: String(sl.title || '').slice(0, 200),
@@ -1847,7 +1877,7 @@ export async function handleCloudApiRequest<T = any>(url: string, options: Reque
             renderMode: sl.render_mode === 'image_slide' || sl.render_mode === 'canvas' ? sl.render_mode : 'text',
             slideImageUrl: String(sl.slide_image_url || '').slice(0, 350000),
             sortOrder: idx,
-            ownerId: cur.ownerId || currentUser.uid,
+            ownerId: slideOwnerId,
             updatedAt: serverTimestamp(),
           };
           if (parsedCanvas) slideDoc.canvasData = sanitizeForFirestore(parsedCanvas);
@@ -2722,6 +2752,10 @@ export async function handleCloudApiRequest<T = any>(url: string, options: Reque
     } catch (err) {
       handleFirestoreError(err, OperationType.LIST, 'audioPlaylists');
     }
+  }
+
+  if (pathname === '/api/audio/outputs' && method === 'POST') {
+    return { ok: true, id: safeId(String(jsonBody.device_id || 'default')) } as unknown as T;
   }
 
   if (pathname === '/api/audio/command' && method === 'POST') {

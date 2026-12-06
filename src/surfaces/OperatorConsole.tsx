@@ -27,7 +27,8 @@ import {
   X,
   Youtube,
 } from 'lucide-react';
-import { apiFetch, setAuthToken } from '../services/api';
+import { apiFetch, isCloudModeEnabled, setAuthToken } from '../services/api';
+import { isCloudFirestoreConfigured } from '../services/firebaseClient';
 import { useAppTheme } from '../context/ThemeContext';
 import { useMediaSocket } from '../hooks/useMediaSocket';
 import { useConsoleAudio } from '../hooks/useConsoleAudio';
@@ -163,19 +164,20 @@ export const OperatorConsole: React.FC = () => {
           churchName: res.churchName || 'Casa de Campeones',
           backendUnavailable: false,
           standaloneMode: Boolean(res.standaloneMode),
-          cloudMode: Boolean(res.cloudMode),
+          cloudMode: Boolean(res.cloudMode || isCloudModeEnabled()),
         });
       })
-      .catch(() =>
+      .catch(() => {
+        const useCloud = isCloudModeEnabled() || isCloudFirestoreConfigured();
         setBootstrapInfo({
           loaded: true,
           needsBootstrap: false,
           churchName: 'Casa de Campeones',
-          backendUnavailable: true,
+          backendUnavailable: !useCloud,
           standaloneMode: false,
-          cloudMode: false,
-        })
-      );
+          cloudMode: useCloud,
+        });
+      });
   }, [setUiThemeLocal]);
 
   useEffect(() => {

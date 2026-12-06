@@ -4,6 +4,8 @@ import type {
   ObsStyleConfig,
   PermissionAction,
   RoleSlug,
+  SlideCanvasData,
+  SlideRenderMode,
   StageProfile,
   SurfacePath,
 } from '../../shared/types';
@@ -191,6 +193,18 @@ export interface BibleVerse extends BaseDatabaseEntity {
   text: string;
 }
 
+export interface BibleChapter extends BaseDatabaseEntity {
+  chapterKey: string;
+  versionId: UUID;
+  versionCode: string;
+  bookId: UUID;
+  bookOrder: number;
+  chapter: number;
+  verses: Array<{ id?: string; verse: number; text: string }>;
+  ownerId: UUID;
+  isActive: boolean;
+}
+
 export interface Presentation extends BaseDatabaseEntity {
   title: string;
   description: string;
@@ -208,11 +222,15 @@ export interface Slide extends BaseDatabaseEntity {
   notes: string;
   backgroundUrl: string;
   layoutType: SlideLayoutType;
+  renderMode?: SlideRenderMode;
+  slideImageUrl?: string;
+  canvasJson?: string;
+  canvasData?: SlideCanvasData | null;
   sortOrder: number;
 }
 
 export type MediaAssetType = 'image' | 'video' | 'audio' | 'youtube';
-export type MediaSourceType = 'local' | 'drive' | 'youtube';
+export type MediaSourceType = 'local' | 'drive' | 'youtube' | 'url' | 'remote';
 
 export interface MediaAsset extends BaseDatabaseEntity {
   title: string;
@@ -402,6 +420,7 @@ export interface DatabaseEntityMap {
   BibleVersions: BibleVersion;
   BibleBooks: BibleBook;
   BibleVerses: BibleVerse;
+  BibleChapters: BibleChapter;
   Presentations: Presentation;
   Slides: Slide;
   MediaAssets: MediaAsset;

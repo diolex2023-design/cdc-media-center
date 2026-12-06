@@ -48,21 +48,29 @@ La aplicación quedará disponible en `http://localhost:3000`.
 
 El proyecto está adaptado para ejecutarse directamente en Vercel con persistencia y sincronización **entre cualquier navegador y dispositivo**:
 
-1. **Modo Nube Multi-Navegador (Firebase Auth + Firestore + Vercel Serverless)**:
-   - Cuando se despliega en Vercel sin `VITE_API_BASE_URL`, la aplicación detecta la configuración de `firebase-applet-config.json` y activa automáticamente **Google Sign-In + Cloud Firestore**.
-   - Todos los integrantes del ministerio pueden ingresar desde Chrome, Edge, Safari o dispositivos móviles con su cuenta de Google y compartir usuarios, roles, canciones, presentaciones (`.pptx` directo en navegador), eventos, plantillas OBS, listas de audio y **proyección en vivo en tiempo real** (`/projection`, `/obs/lyrics`, `/stage`, `/audio/secondary`).
+1. **Modo Nube Multi-Navegador (Firebase Auth + Cloud Firestore + Vercel Serverless)**:
+   - En Vercel (con `VITE_DATA_MODE=firebase` o `auto` sin `VITE_API_BASE_URL`), la aplicación detecta la configuración de `VITE_FIREBASE_*` o `firebase-applet-config.json` y activa directamente **Google Sign-In + Cloud Firestore**.
+   - Todos los integrantes del ministerio pueden ingresar desde Chrome, Edge, Safari o dispositivos móviles con su cuenta de Google y compartir usuarios, roles, canciones, presentaciones (`.pptx` directo en navegador), biblias, imágenes, videos por URL/YouTube/Google Drive, eventos, plantillas OBS, listas de audio y **proyección en vivo en tiempo real** (`/projection`, `/obs/lyrics`, `/stage`, `/audio/secondary`).
    - Las funciones Serverless en `/api/health`, `/api/bibles/chapter` y `/api/media/youtube/search` corren nativamente en Vercel.
    - **Nota importante para Vercel**: agrega tu dominio `tu-proyecto.vercel.app` en Firebase Console → Authentication → Settings → **Authorized domains** para permitir el inicio de sesión con Google desde tu dominio de producción.
 
-2. **Modo Multi-dispositivo con Backend Node propio (opcional)**:
-   - Si además deseas subir videos/audio locales pesados (>480 KB) o rasterizar PDF/PPT antiguos con LibreOffice, despliega `server.ts` (`npm run build && npm start`) en Railway/Render/Fly/VPS y define `VITE_API_BASE_URL=https://tu-backend.up.railway.app` en Vercel.
+2. **Modo con Backend Node propio (opcional)**:
+   - En desarrollo o red local (`npm run dev` / `npm start`), Fastify + SQLite + WebSocket siguen funcionando automáticamente sin cambios.
+   - Si además deseas subir archivos de video/audio locales pesados (>480 KB) a disco o rasterizar PDF/PPT antiguos con LibreOffice desde un VPS/Railway, define `VITE_API_BASE_URL` en Vercel y `CORS_ORIGIN=https://tu-proyecto.vercel.app` en el servidor Node. Si dicho servidor estuviera caído en modo `auto`, la app cambia automáticamente a Firebase Cloud Firestore.
 
 ## Variables de entorno
 
 | Variable | Donde se configura | Uso | Obligatoria |
 |---|---|---|---|
-| `VITE_API_BASE_URL` | Vercel / Frontend | URL pública de servidor Node externo (`server.ts`) para modo multi-dispositivo | Opcional (sin ella usa Modo Web Autónomo) |
-| `VITE_FIREBASE_*` | Vercel / Frontend | Overrides opcionales de Firebase Auth para Google Drive | Opcional |
+| `VITE_DATA_MODE` | Vercel / Frontend | `auto` (por defecto), `firebase` (forzar nube) o `server` (exigir Node/SQLite) | Opcional |
+| `VITE_FIREBASE_API_KEY` | Vercel / Frontend | Clave web de Firebase (fallback a `firebase-applet-config.json`) | Recomendada en Vercel |
+| `VITE_FIREBASE_AUTH_DOMAIN` | Vercel / Frontend | Dominio de Auth de Firebase (`*.firebaseapp.com`) | Recomendada en Vercel |
+| `VITE_FIREBASE_PROJECT_ID` | Vercel / Frontend | ID del proyecto Firebase | Recomendada en Vercel |
+| `VITE_FIREBASE_DATABASE_ID` | Vercel / Frontend | ID de base Firestore (si usas base nombrada) | Opcional |
+| `VITE_FIREBASE_STORAGE_BUCKET` | Vercel / Frontend | Bucket de almacenamiento del proyecto Firebase | Opcional |
+| `VITE_FIREBASE_MESSAGING_SENDER_ID` | Vercel / Frontend | Sender ID del proyecto Firebase | Opcional |
+| `VITE_FIREBASE_APP_ID` | Vercel / Frontend | App ID web de Firebase | Recomendada en Vercel |
+| `VITE_API_BASE_URL` | Vercel / Frontend | URL pública de servidor Node externo (`server.ts`) si se usa | Opcional (dejar vacía en modo Firebase) |
 | `YOUTUBE_API_KEY` | Vercel Serverless / Backend Node | Clave de YouTube Data API v3 (si falta, usa búsqueda Innertube) | Opcional |
 | `CORS_ORIGIN` | Backend Node externo | Orígenes permitidos separados por coma (ej. dominio Vercel) | Solo si usas `VITE_API_BASE_URL` |
 | `CDC_ENCRYPTION_KEY` | Backend Node externo | Clave secreta (32+ chars) para sesiones y cifrado en SQLite | Recomendada en Node |

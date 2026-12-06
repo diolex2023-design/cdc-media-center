@@ -159,7 +159,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
           </p>
         </div>
 
-        {cloudMode && !backendUnavailable && !error && (
+        {cloudMode && !error && (
           <div className="rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-4 py-2.5 text-xs text-emerald-200 leading-relaxed">
             Nube Compartida activa (Firebase): los usuarios, roles, biblioteca y proyección en vivo funcionan en cualquier navegador y equipo.
           </div>
@@ -171,7 +171,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
           </div>
         )}
 
-        {backendUnavailable && !error && (
+        {backendUnavailable && !cloudMode && !standaloneMode && !error && (
           <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-200 leading-relaxed">
             No se pudo conectar al servidor configurado en <span className="font-mono-tabular">VITE_API_BASE_URL</span>. Verifica que el servidor Node.js esté activo.
           </div>

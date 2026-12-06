@@ -1,9 +1,13 @@
-import { isCloudFirestoreConfigured } from './firebaseClient';
+import { getDataModePreference, isCloudFirestoreConfigured } from './firebaseClient';
+
+export type RuntimeDataMode = 'server' | 'cloud' | 'standalone';
 
 // In-memory session token (never persisted to localStorage/sessionStorage for security)
 let memoryToken: string | null = null;
 let standaloneModeEnabled = false;
 let cloudModeEnabled = false;
+let resolvedDataMode: RuntimeDataMode | null = null;
+let modeProbePromise: Promise<RuntimeDataMode> | null = null;
 
 export function setAuthToken(token: string | null) {
   memoryToken = token;
@@ -19,6 +23,10 @@ export function isStandaloneModeEnabled(): boolean {
 
 export function setStandaloneModeEnabled(enabled: boolean): void {
   standaloneModeEnabled = enabled;
+  if (enabled) {
+    cloudModeEnabled = false;
+    resolvedDataMode = 'standalone';
+  }
 }
 
 export function isCloudModeEnabled(): boolean {
@@ -27,6 +35,17 @@ export function isCloudModeEnabled(): boolean {
 
 export function setCloudModeEnabled(enabled: boolean): void {
   cloudModeEnabled = enabled;
+  if (enabled) {
+    standaloneModeEnabled = false;
+    resolvedDataMode = 'cloud';
+  }
+}
+
+export function getActiveDataMode(): RuntimeDataMode {
+  if (resolvedDataMode) return resolvedDataMode;
+  if (cloudModeEnabled) return 'cloud';
+  if (standaloneModeEnabled) return 'standalone';
+  return 'server';
 }
 
 const API_BASE_URL = String((import.meta as any).env?.VITE_API_BASE_URL || '')
@@ -66,16 +85,90 @@ export class ApiError extends Error {
   }
 }
 
-async function runFallbackRequest<T>(url: string, options: RequestInit): Promise<T> {
-  if (isCloudFirestoreConfigured()) {
-    cloudModeEnabled = true;
+async function runCloudOrStandalone<T>(mode: 'cloud' | 'standalone', url: string, options: RequestInit): Promise<T> {
+  if (mode === 'cloud' && isCloudFirestoreConfigured()) {
+    setCloudModeEnabled(true);
     const mod = await import('./firebaseCloud');
     return mod.handleCloudApiRequest<T>(url, options);
   }
-  standaloneModeEnabled = true;
+  setStandaloneModeEnabled(true);
   const mod = await import('./vercelStandalone');
   mod.setStandaloneBrowserMode(true);
   return mod.handleStandaloneApiRequest<T>(url, options);
+}
+
+async function probeNodeBackendHealth(): Promise<boolean> {
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timeoutId =
+    controller && typeof window !== 'undefined'
+      ? window.setTimeout(() => controller.abort(), 2500)
+      : null;
+
+  try {
+    const res = await fetch(resolveApiUrl('/api/health'), {
+      cache: 'no-store',
+      signal: controller?.signal,
+    });
+    const ct = (res.headers.get('content-type') || '').toLowerCase();
+    if (!res.ok || !ct.includes('application/json')) {
+      return false;
+    }
+    const payload = await res.json().catch(() => null);
+    if (!payload || payload.ok !== true) {
+      return false;
+    }
+    // Vercel serverless /api/health returns runtime: 'vercel-serverless' (no SQLite/WebSocket server)
+    if (payload.runtime === 'vercel-serverless') {
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  } finally {
+    if (timeoutId !== null) window.clearTimeout(timeoutId);
+  }
+}
+
+export async function resolveRuntimeDataMode(): Promise<RuntimeDataMode> {
+  if (resolvedDataMode) return resolvedDataMode;
+  if (cloudModeEnabled) {
+    resolvedDataMode = 'cloud';
+    return 'cloud';
+  }
+  if (standaloneModeEnabled) {
+    resolvedDataMode = 'standalone';
+    return 'standalone';
+  }
+
+  const pref = getDataModePreference();
+  if (pref === 'firebase' && isCloudFirestoreConfigured()) {
+    setCloudModeEnabled(true);
+    return 'cloud';
+  }
+  if (pref === 'server') {
+    resolvedDataMode = 'server';
+    return 'server';
+  }
+
+  if (!modeProbePromise) {
+    modeProbePromise = (async (): Promise<RuntimeDataMode> => {
+      const hasNodeServer = await probeNodeBackendHealth();
+      if (hasNodeServer) {
+        resolvedDataMode = 'server';
+        return 'server';
+      }
+      if (isCloudFirestoreConfigured()) {
+        setCloudModeEnabled(true);
+        return 'cloud';
+      }
+      setStandaloneModeEnabled(true);
+      return 'standalone';
+    })().finally(() => {
+      modeProbePromise = null;
+    });
+  }
+
+  return modeProbePromise;
 }
 
 export async function apiFetch<T = any>(url: string, options: RequestInit = {}): Promise<T> {
@@ -87,24 +180,33 @@ export async function apiFetch<T = any>(url: string, options: RequestInit = {}):
     headers.set('Content-Type', 'application/json');
   }
 
-  const isSameOriginApi = !API_BASE_URL && url.startsWith('/api/');
-  if (isSameOriginApi && (cloudModeEnabled || standaloneModeEnabled)) {
-    return runFallbackRequest<T>(url, { ...options, headers });
+  const isAppApiCall = url.startsWith('/api/');
+  if (isAppApiCall) {
+    const mode = await resolveRuntimeDataMode();
+    if (mode === 'cloud' || mode === 'standalone') {
+      return runCloudOrStandalone<T>(mode, url, { ...options, headers });
+    }
   }
 
   let res: Response;
   try {
     res = await fetch(resolveApiUrl(url), { ...options, headers });
   } catch (err) {
-    if (isSameOriginApi) {
-      return runFallbackRequest<T>(url, { ...options, headers });
+    if (isAppApiCall && getDataModePreference() !== 'server') {
+      const fallbackMode: 'cloud' | 'standalone' = isCloudFirestoreConfigured() ? 'cloud' : 'standalone';
+      return runCloudOrStandalone<T>(fallbackMode, url, { ...options, headers });
     }
     throw err;
   }
 
   const ct = (res.headers.get('content-type') || '').toLowerCase();
-  if (isSameOriginApi && (ct.includes('text/html') || (res.status === 404 && !ct.includes('application/json')))) {
-    return runFallbackRequest<T>(url, { ...options, headers });
+  if (
+    isAppApiCall &&
+    getDataModePreference() !== 'server' &&
+    (ct.includes('text/html') || (res.status === 404 && !ct.includes('application/json')))
+  ) {
+    const fallbackMode: 'cloud' | 'standalone' = isCloudFirestoreConfigured() ? 'cloud' : 'standalone';
+    return runCloudOrStandalone<T>(fallbackMode, url, { ...options, headers });
   }
 
   if (!res.ok) {
@@ -123,7 +225,7 @@ export async function apiFetch<T = any>(url: string, options: RequestInit = {}):
   }
   if (ct.includes('text/html') && /\/api\//i.test(url)) {
     throw new ApiError(
-      'El servidor backend no está disponible en este dominio. Ejecuta el servidor Node.js (npm start) o configura VITE_API_BASE_URL.',
+      'El servidor backend no está disponible en este dominio. Ejecuta el servidor Node.js (npm start) o configura Firebase.',
       503
     );
   }

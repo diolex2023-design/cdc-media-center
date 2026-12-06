@@ -194,7 +194,7 @@ function isSafeExternalUrl(rawUrl: string): boolean {
 
 export async function registerApiRoutes(app: FastifyInstance) {
   // Health & Bootstrap Status
-  app.get('/api/health', async () => ({ ok: true, time: nowIso() }));
+  app.get('/api/health', async () => ({ ok: true, runtime: 'fastify-sqlite', time: nowIso() }));
 
   app.get('/api/auth/bootstrap-status', async () => {
     const rawTheme = getSettingValue('ui_theme', 'original');
