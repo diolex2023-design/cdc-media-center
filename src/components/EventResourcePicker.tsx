@@ -1,0 +1,747 @@
+import React, { useState } from 'react';
+import { AlignLeft, Check, LayoutGrid, Plus, Search, Trash2, Upload } from 'lucide-react';
+import { apiFetch } from '../services/api';
+import { EditableSongSection, plainTextToSections, sectionsToPlainText } from '../utils/songLyrics';
+import { BibleData, BibleResourcePicker } from './BibleResourcePicker';
+import { YouTubeSearchPanel } from './YouTubeSearchPanel';
+import type { YouTubeSearchResult } from '../../shared/types';
+
+export type ResourceTabId = 'songs' | 'bibles' | 'presentations' | 'images' | 'videos' | 'youtube';
+
+interface EventResourcePickerProps {
+  songs: any[];
+  presentations: any[];
+  media: any[];
+  bibles: BibleData;
+  onAddResource: (
+    itemType: string,
+    referenceId: string,
+    title: string,
+    subtitle: string,
+    payload?: Record<string, unknown>
+  ) => Promise<void> | void;
+  onRefreshLibrary: () => Promise<void> | void;
+  accent?: 'amber' | 'cyan';
+}
+
+function extractYoutubeId(raw: string): string | null {
+  const trimmed = raw.trim();
+  const match = trimmed.match(/(?:[?&]v=|youtu\.be\/|embed\/|shorts\/|live\/)([a-zA-Z0-9_-]{6,20})/);
+  if (match) return match[1];
+  if (/^[a-zA-Z0-9_-]{11}$/.test(trimmed)) return trimmed;
+  return null;
+}
+
+export const EventResourcePicker: React.FC<EventResourcePickerProps> = ({
+  songs,
+  presentations,
+  media,
+  bibles,
+  onAddResource,
+  onRefreshLibrary,
+  accent = 'amber',
+}) => {
+  const [resourceTab, setResourceTab] = useState<ResourceTabId>('songs');
+  const [showCreateForm, setShowCreateForm] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
+  const [createdBanner, setCreatedBanner] = useState('');
+
+  // Quick-create Song state
+  const [songTitle, setSongTitle] = useState('');
+  const [songAuthor, setSongAuthor] = useState('');
+  const [songKey, setSongKey] = useState('G');
+  const [songInputMode, setSongInputMode] = useState<'text' | 'slides'>('text');
+  const [songLyrics, setSongLyrics] = useState('');
+  const [songSections, setSongSections] = useState<EditableSongSection[]>([
+    { section_type: 'verso', label: 'Verso 1', lyrics: '', chords: '' },
+    { section_type: 'coro', label: 'Coro', lyrics: '', chords: '' },
+  ]);
+
+  // Quick-create Presentation state
+  const [presTitle, setPresTitle] = useState('');
+  const [presSlidesText, setPresSlidesText] = useState('');
+
+  // Quick-create YouTube state
+  const [ytInputMode, setYtInputMode] = useState<'url' | 'search'>('url');
+  const [ytTitle, setYtTitle] = useState('');
+  const [ytUrl, setYtUrl] = useState('');
+
+  const notifyCreated = (label: string) => {
+    setCreatedBanner(label);
+    setTimeout(() => setCreatedBanner(''), 2800);
+  };
+
+  const handleTabChange = (tab: ResourceTabId) => {
+    setResourceTab(tab);
+    setShowCreateForm(false);
+    setErrorMsg('');
+  };
+
+  const switchSongInputMode = (target: 'text' | 'slides') => {
+    if (target === songInputMode) return;
+    if (target === 'slides') {
+      setSongSections(plainTextToSections(songLyrics, songSections));
+    } else {
+      setSongLyrics(sectionsToPlainText(songSections));
+    }
+    setSongInputMode(target);
+  };
+
+  const handleCreateSong = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!songTitle.trim()) return;
+    setBusy(true);
+    setErrorMsg('');
+    try {
+      const sections =
+        songInputMode === 'text' ? plainTextToSections(songLyrics, songSections) : songSections;
+
+      const res = await apiFetch('/api/songs', {
+        method: 'POST',
+        body: JSON.stringify({
+          title: songTitle.trim(),
+          author: songAuthor.trim(),
+          musical_key: songKey.trim() || 'G',
+          bpm: 72,
+          category: 'Adoración',
+          background_url: '/src/assets/images/worship_golden_rays_1795892933164.jpg',
+          sections,
+        }),
+      });
+      await onRefreshLibrary();
+      await onAddResource('song', res.id, songTitle.trim(), `Canción · Tonalidad ${songKey.trim() || 'G'}`);
+      notifyCreated(`Canción "${songTitle.trim()}" creada y agregada al guion`);
+      setSongTitle('');
+      setSongAuthor('');
+      setSongLyrics('');
+      setSongSections([
+        { section_type: 'verso', label: 'Verso 1', lyrics: '', chords: '' },
+        { section_type: 'coro', label: 'Coro', lyrics: '', chords: '' },
+      ]);
+      setShowCreateForm(false);
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'No se pudo crear la canción.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleCreatePresentation = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!presTitle.trim()) return;
+    setBusy(true);
+    setErrorMsg('');
+    try {
+      const rawSlides = presSlidesText
+        .split(/\n---\n|\n\s*\n/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const slides = (rawSlides.length > 0 ? rawSlides : [presTitle.trim()]).map((body, idx) => ({
+        title: rawSlides.length > 1 ? `Diapositiva ${idx + 1}` : presTitle.trim(),
+        body,
+        notes: '',
+        background_url: '/src/assets/images/church_welcome_stage_1795892934113.jpg',
+        layout_type: 'center',
+      }));
+
+      const res = await apiFetch('/api/presentations', {
+        method: 'POST',
+        body: JSON.stringify({
+          title: presTitle.trim(),
+          description: 'Creada en vivo para proyección',
+          aspect_ratio: '16:9',
+          slides,
+        }),
+      });
+      await onRefreshLibrary();
+      await onAddResource(
+        'presentation',
+        res.id,
+        presTitle.trim(),
+        `Presentación · ${slides.length} diapositivas`
+      );
+      notifyCreated(`Presentación "${presTitle.trim()}" creada y agregada al guion`);
+      setPresTitle('');
+      setPresSlidesText('');
+      setShowCreateForm(false);
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'No se pudo crear la presentación.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleUploadMedia = async (
+    e: React.ChangeEvent<HTMLInputElement>,
+    mediaType: 'image' | 'video'
+  ) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setBusy(true);
+    setErrorMsg('');
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      const cleanTitle = file.name.replace(/\.[^.]+$/, '');
+      fd.append('title', cleanTitle);
+      fd.append('category', mediaType);
+      const res = await apiFetch('/api/media/upload', { method: 'POST', body: fd });
+      await onRefreshLibrary();
+      await onAddResource(
+        mediaType,
+        res.id,
+        res.title || cleanTitle,
+        mediaType === 'image' ? 'Imagen' : 'Video'
+      );
+      notifyCreated(`${mediaType === 'image' ? 'Imagen' : 'Video'} "${res.title || cleanTitle}" subido y agregado al guion`);
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'No se pudo subir el archivo.');
+    } finally {
+      setBusy(false);
+      e.target.value = '';
+    }
+  };
+
+  const handleCreateYoutube = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg('');
+    const ytId = extractYoutubeId(ytUrl);
+    if (!ytId) {
+      setErrorMsg('Ingresa un enlace o ID válido de YouTube.');
+      return;
+    }
+    setBusy(true);
+    try {
+      const title = ytTitle.trim() || `YouTube · ${ytId}`;
+      const res = await apiFetch('/api/media/youtube', {
+        method: 'POST',
+        body: JSON.stringify({
+          title,
+          url: ytUrl.trim(),
+          youtubeId: ytId,
+          category: 'youtube',
+        }),
+      });
+      await onRefreshLibrary();
+      await onAddResource('youtube', res.id, title, 'YouTube');
+      notifyCreated(`Video YouTube "${title}" guardado y agregado al guion`);
+      setYtTitle('');
+      setYtUrl('');
+      setShowCreateForm(false);
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'No se pudo agregar el video de YouTube.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleAddYoutubeFromSearch = async (item: YouTubeSearchResult) => {
+    const title = item.title || `YouTube · ${item.videoId}`;
+    const res = await apiFetch('/api/media/youtube', {
+      method: 'POST',
+      body: JSON.stringify({
+        title,
+        url: item.url,
+        youtubeId: item.videoId,
+        category: 'youtube',
+      }),
+    });
+    await onRefreshLibrary();
+    await onAddResource('youtube', res.id, title, 'YouTube');
+    notifyCreated(`Video YouTube "${title}" guardado y agregado al guion`);
+    setShowCreateForm(false);
+  };
+
+  const tabActiveCls = 'bg-cyan-500 text-slate-950';
+  const actionBtnCls = 'bg-cyan-500 text-slate-950 hover:bg-cyan-400';
+
+  return (
+    <div className="space-y-3">
+      {/* Category Tabs + Quick-Create Action */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#1E2942] pb-2.5">
+        <div className="flex flex-wrap gap-1.5">
+          {(
+            [
+              { id: 'songs', label: 'Canciones' },
+              { id: 'bibles', label: 'Biblias' },
+              { id: 'presentations', label: 'Presentaciones' },
+              { id: 'images', label: 'Imágenes' },
+              { id: 'videos', label: 'Videos' },
+              { id: 'youtube', label: 'YouTube' },
+            ] as const
+          ).map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => handleTabChange(t.id)}
+              className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap ${
+                resourceTab === t.id
+                  ? tabActiveCls
+                  : 'bg-[#070B12] text-slate-300 border border-[#1E2942] hover:text-white'
+              }`}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+
+        {/* Inline "Create New Resource" button per category */}
+        {resourceTab === 'songs' && (
+          <button
+            type="button"
+            onClick={() => setShowCreateForm((v) => !v)}
+            className="inline-flex items-center gap-1 rounded-md border border-cyan-500/40 bg-cyan-500/15 px-2.5 py-1.5 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/25 whitespace-nowrap"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            {showCreateForm ? 'Cerrar formulario' : 'Nueva Canción'}
+          </button>
+        )}
+
+        {resourceTab === 'presentations' && (
+          <button
+            type="button"
+            onClick={() => setShowCreateForm((v) => !v)}
+            className="inline-flex items-center gap-1 rounded-md border border-cyan-500/40 bg-cyan-500/15 px-2.5 py-1.5 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/25 whitespace-nowrap"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            {showCreateForm ? 'Cerrar formulario' : 'Nueva Presentación'}
+          </button>
+        )}
+
+        {resourceTab === 'images' && (
+          <label className="inline-flex items-center gap-1.5 rounded-md border border-cyan-500/40 bg-cyan-500/15 px-2.5 py-1.5 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/25 cursor-pointer whitespace-nowrap">
+            <Upload className="w-3.5 h-3.5" />
+            {busy ? 'Subiendo...' : 'Subir Nueva Imagen'}
+            <input
+              type="file"
+              accept="image/*"
+              disabled={busy}
+              className="hidden"
+              onChange={(e) => handleUploadMedia(e, 'image')}
+            />
+          </label>
+        )}
+
+        {resourceTab === 'videos' && (
+          <label className="inline-flex items-center gap-1.5 rounded-md border border-cyan-500/40 bg-cyan-500/15 px-2.5 py-1.5 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/25 cursor-pointer whitespace-nowrap">
+            <Upload className="w-3.5 h-3.5" />
+            {busy ? 'Subiendo...' : 'Subir Nuevo Video'}
+            <input
+              type="file"
+              accept="video/*"
+              disabled={busy}
+              className="hidden"
+              onChange={(e) => handleUploadMedia(e, 'video')}
+            />
+          </label>
+        )}
+
+        {resourceTab === 'youtube' && (
+          <button
+            type="button"
+            onClick={() => setShowCreateForm((v) => !v)}
+            className="inline-flex items-center gap-1 rounded-md border border-cyan-500/40 bg-cyan-500/15 px-2.5 py-1.5 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/25 whitespace-nowrap"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            {showCreateForm ? 'Cerrar formulario' : 'Nuevo YouTube'}
+          </button>
+        )}
+      </div>
+
+      {/* Feedback / Error banners */}
+      {errorMsg && (
+        <div className="rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-300">
+          {errorMsg}
+        </div>
+      )}
+      {createdBanner && (
+        <div className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-300 inline-flex items-center gap-1.5 w-full">
+          <Check className="w-3.5 h-3.5 shrink-0" />
+          <span>{createdBanner}</span>
+        </div>
+      )}
+
+      {/* Inline Creation Forms */}
+      {showCreateForm && resourceTab === 'songs' && (
+        <form
+          onSubmit={handleCreateSong}
+          className="rounded-lg border border-cyan-500/40 bg-[#070B12] p-3.5 space-y-2.5"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="text-xs font-semibold text-cyan-300">
+              Crear Nueva Canción y Agregar al Guion
+            </div>
+            <div className="inline-flex rounded-md border border-[#1E2942] bg-[#0E1420] p-0.5">
+              <button
+                type="button"
+                onClick={() => switchSongInputMode('text')}
+                className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-semibold ${
+                  songInputMode === 'text' ? 'bg-cyan-500 text-slate-950' : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                <AlignLeft className="w-3 h-3" />
+                Modo Texto
+              </button>
+              <button
+                type="button"
+                onClick={() => switchSongInputMode('slides')}
+                className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-semibold ${
+                  songInputMode === 'slides' ? 'bg-cyan-500 text-slate-950' : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                <LayoutGrid className="w-3 h-3" />
+                Modo Diapositivas
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
+            <input
+              type="text"
+              required
+              value={songTitle}
+              onChange={(e) => setSongTitle(e.target.value)}
+              placeholder="Título de la canción..."
+              className="sm:col-span-2 rounded-md border border-[#1E2942] bg-[#0E1420] px-2.5 py-1.5 text-xs text-white"
+            />
+            <input
+              type="text"
+              value={songAuthor}
+              onChange={(e) => setSongAuthor(e.target.value)}
+              placeholder="Autor (opcional)"
+              className="rounded-md border border-[#1E2942] bg-[#0E1420] px-2.5 py-1.5 text-xs text-white"
+            />
+            <input
+              type="text"
+              value={songKey}
+              onChange={(e) => setSongKey(e.target.value)}
+              placeholder="Tonalidad (ej. G)"
+              className="rounded-md border border-[#1E2942] bg-[#0E1420] px-2.5 py-1.5 text-xs text-white font-mono-tabular"
+            />
+          </div>
+
+          {songInputMode === 'text' ? (
+            <textarea
+              rows={4}
+              value={songLyrics}
+              onChange={(e) => setSongLyrics(e.target.value)}
+              placeholder={'[Verso 1]\nPega o escribe la letra aquí...\n\n[Coro]\nSepara cada bloque con una línea en blanco...'}
+              className="w-full rounded-md border border-[#1E2942] bg-[#0E1420] px-2.5 py-2 text-xs text-white"
+            />
+          ) : (
+            <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
+              {songSections.map((sec, idx) => (
+                <div key={idx} className="rounded-md border border-[#1E2942] bg-[#0E1420] p-2.5 space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <input
+                      type="text"
+                      value={sec.label}
+                      onChange={(e) => {
+                        const next = [...songSections];
+                        next[idx] = { ...sec, label: e.target.value };
+                        setSongSections(next);
+                      }}
+                      placeholder={`Diapositiva ${idx + 1}`}
+                      className="rounded border border-[#1E2942] bg-[#070B12] px-2 py-1 text-[11px] font-semibold text-cyan-300"
+                    />
+                    {songSections.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => setSongSections(songSections.filter((_, i) => i !== idx))}
+                        className="text-slate-400 hover:text-red-300"
+                        title="Quitar diapositiva"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                  <textarea
+                    rows={2}
+                    value={sec.lyrics}
+                    onChange={(e) => {
+                      const next = [...songSections];
+                      next[idx] = { ...sec, lyrics: e.target.value };
+                      setSongSections(next);
+                    }}
+                    placeholder="Letra de esta diapositiva..."
+                    className="w-full rounded border border-[#1E2942] bg-[#070B12] px-2.5 py-1.5 text-xs text-white"
+                  />
+                </div>
+              ))}
+              <button
+                type="button"
+                onClick={() =>
+                  setSongSections([
+                    ...songSections,
+                    { section_type: 'verso', label: `Diapositiva ${songSections.length + 1}`, lyrics: '', chords: '' },
+                  ])
+                }
+                className="text-[11px] font-semibold text-cyan-300 hover:text-cyan-200"
+              >
+                + Agregar Diapositiva
+              </button>
+            </div>
+          )}
+
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setShowCreateForm(false)}
+              className="px-3 py-1.5 rounded-md border border-[#1E2942] text-xs text-slate-300"
+            >
+              Cancelar
+            </button>
+            <button
+              type="submit"
+              disabled={busy}
+              className={`px-3.5 py-1.5 rounded-md text-xs font-semibold disabled:opacity-50 ${actionBtnCls}`}
+            >
+              {busy ? 'Guardando...' : 'Crear y Agregar al Guion'}
+            </button>
+          </div>
+        </form>
+      )}
+
+      {showCreateForm && resourceTab === 'presentations' && (
+        <form
+          onSubmit={handleCreatePresentation}
+          className="rounded-lg border border-cyan-500/40 bg-[#070B12] p-3.5 space-y-2.5"
+        >
+          <div className="text-xs font-semibold text-cyan-300">
+            Crear Nueva Presentación y Agregar al Guion
+          </div>
+          <input
+            type="text"
+            required
+            value={presTitle}
+            onChange={(e) => setPresTitle(e.target.value)}
+            placeholder="Título de la presentación o anuncio..."
+            className="w-full rounded-md border border-[#1E2942] bg-[#0E1420] px-2.5 py-1.5 text-xs text-white"
+          />
+          <textarea
+            rows={4}
+            value={presSlidesText}
+            onChange={(e) => setPresSlidesText(e.target.value)}
+            placeholder="Texto de las diapositivas (separa varias diapositivas con una línea en blanco o ---)..."
+            className="w-full rounded-md border border-[#1E2942] bg-[#0E1420] px-2.5 py-2 text-xs text-white"
+          />
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setShowCreateForm(false)}
+              className="px-3 py-1.5 rounded-md border border-[#1E2942] text-xs text-slate-300"
+            >
+              Cancelar
+            </button>
+            <button
+              type="submit"
+              disabled={busy}
+              className={`px-3.5 py-1.5 rounded-md text-xs font-semibold disabled:opacity-50 ${actionBtnCls}`}
+            >
+              {busy ? 'Guardando...' : 'Crear y Agregar al Guion'}
+            </button>
+          </div>
+        </form>
+      )}
+
+      {showCreateForm && resourceTab === 'youtube' && (
+        <div className="rounded-lg border border-cyan-500/40 bg-[#070B12] p-3.5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="text-xs font-semibold text-cyan-300">
+              Agregar Nuevo Video de YouTube al Guion
+            </div>
+            <div className="inline-flex rounded-md border border-[#1E2942] bg-[#0E1420] p-0.5 text-[11px]">
+              <button
+                type="button"
+                onClick={() => setYtInputMode('url')}
+                className={`px-2.5 py-1 rounded font-medium ${
+                  ytInputMode === 'url' ? 'bg-cyan-500 text-slate-950 font-semibold' : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                Pegar URL o ID
+              </button>
+              <button
+                type="button"
+                onClick={() => setYtInputMode('search')}
+                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded font-medium ${
+                  ytInputMode === 'search' ? 'bg-cyan-500 text-slate-950 font-semibold' : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                <Search className="w-3 h-3" />
+                Buscar en YouTube
+              </button>
+            </div>
+          </div>
+
+          {ytInputMode === 'url' ? (
+            <form onSubmit={handleCreateYoutube} className="space-y-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <input
+                  type="text"
+                  value={ytTitle}
+                  onChange={(e) => setYtTitle(e.target.value)}
+                  placeholder="Título (opcional)"
+                  className="rounded-md border border-[#1E2942] bg-[#0E1420] px-2.5 py-1.5 text-xs text-white"
+                />
+                <input
+                  type="text"
+                  required
+                  value={ytUrl}
+                  onChange={(e) => setYtUrl(e.target.value)}
+                  placeholder="URL o ID de YouTube (ej. https://youtu.be/...)"
+                  className="rounded-md border border-[#1E2942] bg-[#0E1420] px-2.5 py-1.5 text-xs text-white"
+                />
+              </div>
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowCreateForm(false)}
+                  className="px-3 py-1.5 rounded-md border border-[#1E2942] text-xs text-slate-300"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className={`px-3.5 py-1.5 rounded-md text-xs font-semibold disabled:opacity-50 ${actionBtnCls}`}
+                >
+                  {busy ? 'Guardando...' : 'Guardar y Agregar al Guion'}
+                </button>
+              </div>
+            </form>
+          ) : (
+            <div className="space-y-2.5">
+              <YouTubeSearchPanel
+                compact
+                addButtonLabel="Guardar y Agregar"
+                onAddDirect={handleAddYoutubeFromSearch}
+                onUseInForm={(item) => {
+                  setYtTitle(item.title);
+                  setYtUrl(item.url);
+                  setYtInputMode('url');
+                }}
+              />
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => setShowCreateForm(false)}
+                  className="px-3 py-1.5 rounded-md border border-[#1E2942] text-xs text-slate-300"
+                >
+                  Cerrar
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Existing Library Items / Bible Cascading Selector */}
+      {resourceTab === 'bibles' ? (
+        <BibleResourcePicker
+          bibles={bibles}
+          onAddBibleItem={onAddResource}
+          onVerseCreated={onRefreshLibrary}
+          accent={accent}
+        />
+      ) : (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 max-h-56 overflow-y-auto pr-1">
+          {resourceTab === 'songs' &&
+            songs.map((s) => (
+              <button
+                key={s.id}
+                type="button"
+                onClick={() =>
+                  onAddResource('song', s.id, s.title, `Canción · Tonalidad ${s.musical_key}`)
+                }
+                className="text-left rounded-lg border border-[#1E2942] bg-[#070B12] px-3 py-2 flex items-center justify-between gap-2 hover:border-cyan-500/50"
+              >
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold text-white truncate">{s.title}</div>
+                  <div className="text-[11px] text-slate-400 truncate">{s.author || s.category}</div>
+                </div>
+                <Plus className="w-4 h-4 text-cyan-400 shrink-0" />
+              </button>
+            ))}
+
+          {resourceTab === 'presentations' &&
+            presentations.map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                onClick={() =>
+                  onAddResource(
+                    'presentation',
+                    p.id,
+                    p.title,
+                    `Presentación · ${p.slides?.length || 0} diapositivas`
+                  )
+                }
+                className="text-left rounded-lg border border-[#1E2942] bg-[#070B12] px-3 py-2 flex items-center justify-between gap-2 hover:border-cyan-500/50"
+              >
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold text-white truncate">{p.title}</div>
+                  <div className="text-[11px] text-slate-400">{p.slides?.length || 0} diapositivas</div>
+                </div>
+                <Plus className="w-4 h-4 text-cyan-400 shrink-0" />
+              </button>
+            ))}
+
+          {resourceTab === 'images' &&
+            media
+              .filter((m) => m.media_type === 'image')
+              .map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => onAddResource('image', m.id, m.title, 'Imagen')}
+                  className="text-left rounded-lg border border-[#1E2942] bg-[#070B12] px-3 py-2 flex items-center justify-between gap-2 hover:border-cyan-500/50"
+                >
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold text-white truncate">{m.title}</div>
+                    <div className="text-[11px] text-slate-400">{m.category || 'Imagen'}</div>
+                  </div>
+                  <Plus className="w-4 h-4 text-cyan-400 shrink-0" />
+                </button>
+              ))}
+
+          {resourceTab === 'videos' &&
+            media
+              .filter((m) => m.media_type === 'video')
+              .map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => onAddResource('video', m.id, m.title, 'Video')}
+                  className="text-left rounded-lg border border-[#1E2942] bg-[#070B12] px-3 py-2 flex items-center justify-between gap-2 hover:border-cyan-500/50"
+                >
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold text-white truncate">{m.title}</div>
+                    <div className="text-[11px] text-slate-400">Video Local / Drive</div>
+                  </div>
+                  <Plus className="w-4 h-4 text-cyan-400 shrink-0" />
+                </button>
+              ))}
+
+          {resourceTab === 'youtube' &&
+            media
+              .filter((m) => m.media_type === 'youtube')
+              .map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => onAddResource('youtube', m.id, m.title, 'YouTube')}
+                  className="text-left rounded-lg border border-[#1E2942] bg-[#070B12] px-3 py-2 flex items-center justify-between gap-2 hover:border-cyan-500/50"
+                >
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold text-white truncate">{m.title}</div>
+                    <div className="text-[11px] text-slate-400 font-mono-tabular">{m.youtube_id}</div>
+                  </div>
+                  <Plus className="w-4 h-4 text-cyan-400 shrink-0" />
+                </button>
+              ))}
+        </div>
+      )}
+    </div>
+  );
+};

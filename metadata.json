@@ -1,0 +1,8 @@
+{
+  "name": "CDC Media Center v2.2 ",
+  "description": "Plataforma web local-first de producción audiovisual y gestión eclesiástica para Casa de Campeones con 4 superficies en tiempo real, doble reproductor de audio, RBAC, OBS Studio, Stage Display y Google Drive.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
