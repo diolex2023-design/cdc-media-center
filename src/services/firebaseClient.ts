@@ -1,0 +1,173 @@
+import { getApp, getApps, initializeApp, type FirebaseApp } from 'firebase/app';
+import {
+  getAuth,
+  GoogleAuthProvider,
+  onAuthStateChanged,
+  signInWithPopup,
+  signOut,
+  type Auth,
+  type User,
+} from 'firebase/auth';
+import { doc, getDocFromServer, getFirestore, type Firestore } from 'firebase/firestore';
+import defaultFirebaseConfig from '../../firebase-applet-config.json';
+
+const env = (import.meta as any).env || {};
+
+export const firebaseRuntimeConfig = {
+  projectId: String(env.VITE_FIREBASE_PROJECT_ID || defaultFirebaseConfig.projectId || '').trim(),
+  appId: String(env.VITE_FIREBASE_APP_ID || defaultFirebaseConfig.appId || '').trim(),
+  apiKey: String(env.VITE_FIREBASE_API_KEY || defaultFirebaseConfig.apiKey || '').trim(),
+  authDomain: String(env.VITE_FIREBASE_AUTH_DOMAIN || defaultFirebaseConfig.authDomain || '').trim(),
+  firestoreDatabaseId: String(
+    env.VITE_FIREBASE_DATABASE_ID || (defaultFirebaseConfig as any).firestoreDatabaseId || ''
+  ).trim(),
+  storageBucket: String(env.VITE_FIREBASE_STORAGE_BUCKET || defaultFirebaseConfig.storageBucket || '').trim(),
+  messagingSenderId: String(
+    env.VITE_FIREBASE_MESSAGING_SENDER_ID || defaultFirebaseConfig.messagingSenderId || ''
+  ).trim(),
+};
+
+export function isFirebaseAuthConfigured(): boolean {
+  return Boolean(
+    firebaseRuntimeConfig.apiKey &&
+      firebaseRuntimeConfig.authDomain &&
+      firebaseRuntimeConfig.projectId &&
+      firebaseRuntimeConfig.appId
+  );
+}
+
+export function isCloudFirestoreConfigured(): boolean {
+  return Boolean(isFirebaseAuthConfigured() && firebaseRuntimeConfig.firestoreDatabaseId);
+}
+
+let cachedApp: FirebaseApp | null = null;
+let cachedAuth: Auth | null = null;
+let cachedDb: Firestore | null = null;
+let connectionTested = false;
+
+export function getFirebaseApp(): FirebaseApp | null {
+  if (!isFirebaseAuthConfigured()) return null;
+  if (cachedApp) return cachedApp;
+  cachedApp = getApps().length > 0 ? getApp() : initializeApp(firebaseRuntimeConfig);
+  return cachedApp;
+}
+
+export function getFirebaseAuth(): Auth | null {
+  const app = getFirebaseApp();
+  if (!app) return null;
+  if (!cachedAuth) {
+    cachedAuth = getAuth(app);
+  }
+  return cachedAuth;
+}
+
+export function getFirestoreDb(): Firestore | null {
+  if (!isCloudFirestoreConfigured()) return null;
+  const app = getFirebaseApp();
+  if (!app) return null;
+  if (!cachedDb) {
+    // CRITICAL: Pass configured firestoreDatabaseId so named Enterprise database resolves accurately
+    cachedDb = firebaseRuntimeConfig.firestoreDatabaseId
+      ? getFirestore(app, firebaseRuntimeConfig.firestoreDatabaseId)
+      : getFirestore(app);
+  }
+  return cachedDb;
+}
+
+export async function testFirestoreConnection(): Promise<boolean> {
+  if (connectionTested) return true;
+  const db = getFirestoreDb();
+  if (!db) return false;
+  connectionTested = true;
+  try {
+    await getDocFromServer(doc(db, 'test', 'connection'));
+    return true;
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('the client is offline')) {
+      console.error('Please check your Firebase configuration.');
+      return false;
+    }
+    return true;
+  }
+}
+
+export enum OperationType {
+  CREATE = 'create',
+  UPDATE = 'update',
+  DELETE = 'delete',
+  LIST = 'list',
+  GET = 'get',
+  WRITE = 'write',
+}
+
+export interface FirestoreErrorInfo {
+  error: string;
+  operationType: OperationType;
+  path: string | null;
+  authInfo: {
+    userId?: string | null;
+    email?: string | null;
+    emailVerified?: boolean | null;
+    isAnonymous?: boolean | null;
+    tenantId?: string | null;
+    providerInfo?: {
+      providerId?: string | null;
+      email?: string | null;
+    }[];
+  };
+}
+
+export function handleFirestoreError(
+  error: unknown,
+  operationType: OperationType,
+  path: string | null
+): never {
+  const auth = getFirebaseAuth();
+  const currentUser = auth?.currentUser;
+  const errInfo: FirestoreErrorInfo = {
+    error: error instanceof Error ? error.message : String(error),
+    authInfo: {
+      userId: currentUser?.uid,
+      email: currentUser?.email,
+      emailVerified: currentUser?.emailVerified,
+      isAnonymous: currentUser?.isAnonymous,
+      tenantId: currentUser?.tenantId,
+      providerInfo:
+        currentUser?.providerData?.map((provider) => ({
+          providerId: provider.providerId,
+          email: provider.email,
+        })) || [],
+    },
+    operationType,
+    path,
+  };
+  console.error('Firestore Error: ', JSON.stringify(errInfo));
+  throw new Error(JSON.stringify(errInfo));
+}
+
+export async function signInWithGoogleFirebase(): Promise<User> {
+  const auth = getFirebaseAuth();
+  if (!auth) {
+    throw new Error('Firebase Auth no está configurado en este despliegue.');
+  }
+  const provider = new GoogleAuthProvider();
+  provider.setCustomParameters({ prompt: 'select_account' });
+  const result = await signInWithPopup(auth, provider);
+  return result.user;
+}
+
+export async function signOutFirebase(): Promise<void> {
+  const auth = getFirebaseAuth();
+  if (auth) {
+    await signOut(auth);
+  }
+}
+
+export function subscribeFirebaseAuthState(cb: (user: User | null) => void): () => void {
+  const auth = getFirebaseAuth();
+  if (!auth) {
+    cb(null);
+    return () => {};
+  }
+  return onAuthStateChanged(auth, cb);
+}

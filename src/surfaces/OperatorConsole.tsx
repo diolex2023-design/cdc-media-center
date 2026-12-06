@@ -121,12 +121,14 @@ export const OperatorConsole: React.FC = () => {
     churchName: string;
     backendUnavailable: boolean;
     standaloneMode: boolean;
+    cloudMode: boolean;
   }>({
     loaded: false,
     needsBootstrap: false,
     churchName: 'Casa de Campeones',
     backendUnavailable: false,
     standaloneMode: false,
+    cloudMode: false,
   });
 
   const [user, setUser] = useState<UserSessionInfo | null>(null);
@@ -145,11 +147,15 @@ export const OperatorConsole: React.FC = () => {
             churchName: 'Casa de Campeones',
             backendUnavailable: true,
             standaloneMode: false,
+            cloudMode: false,
           });
           return;
         }
         if (res?.uiTheme === 'minimalist' || res?.uiTheme === 'colorful' || res?.uiTheme === 'original') {
           setUiThemeLocal(res.uiTheme);
+        }
+        if (res?.currentUser) {
+          setUser(res.currentUser as UserSessionInfo);
         }
         setBootstrapInfo({
           loaded: true,
@@ -157,6 +163,7 @@ export const OperatorConsole: React.FC = () => {
           churchName: res.churchName || 'Casa de Campeones',
           backendUnavailable: false,
           standaloneMode: Boolean(res.standaloneMode),
+          cloudMode: Boolean(res.cloudMode),
         });
       })
       .catch(() =>
@@ -166,9 +173,21 @@ export const OperatorConsole: React.FC = () => {
           churchName: 'Casa de Campeones',
           backendUnavailable: true,
           standaloneMode: false,
+          cloudMode: false,
         })
       );
   }, [setUiThemeLocal]);
+
+  useEffect(() => {
+    const onChurchName = (ev: Event) => {
+      const nextName = (ev as CustomEvent<string>).detail;
+      if (typeof nextName === 'string' && nextName.trim()) {
+        setBootstrapInfo((prev) => ({ ...prev, churchName: nextName.trim() }));
+      }
+    };
+    window.addEventListener('cdc-church-name', onChurchName);
+    return () => window.removeEventListener('cdc-church-name', onChurchName);
+  }, []);
 
   if (!bootstrapInfo.loaded) {
     return (
@@ -185,6 +204,7 @@ export const OperatorConsole: React.FC = () => {
         churchName={bootstrapInfo.churchName}
         backendUnavailable={bootstrapInfo.backendUnavailable}
         standaloneMode={bootstrapInfo.standaloneMode}
+        cloudMode={bootstrapInfo.cloudMode}
         onAuthenticated={(u) => {
           setBootstrapInfo((prev) => ({ ...prev, needsBootstrap: false, backendUnavailable: false }));
           setUser(u);
@@ -198,6 +218,7 @@ export const OperatorConsole: React.FC = () => {
       user={user}
       churchName={bootstrapInfo.churchName}
       standaloneMode={bootstrapInfo.standaloneMode}
+      cloudMode={bootstrapInfo.cloudMode}
       activeNav={activeNav}
       setActiveNav={setActiveNav}
       mobileMenuOpen={mobileMenuOpen}
@@ -215,12 +236,23 @@ const AuthenticatedConsole: React.FC<{
   user: UserSessionInfo;
   churchName: string;
   standaloneMode: boolean;
+  cloudMode: boolean;
   activeNav: string;
   setActiveNav: (id: string) => void;
   mobileMenuOpen: boolean;
   setMobileMenuOpen: (v: boolean) => void;
   onLogout: () => void;
-}> = ({ user, churchName, standaloneMode, activeNav, setActiveNav, mobileMenuOpen, setMobileMenuOpen, onLogout }) => {
+}> = ({
+  user,
+  churchName,
+  standaloneMode,
+  cloudMode,
+  activeNav,
+  setActiveNav,
+  mobileMenuOpen,
+  setMobileMenuOpen,
+  onLogout,
+}) => {
   const {
     liveState,
     connected,
@@ -599,15 +631,23 @@ const AuthenticatedConsole: React.FC<{
               }`}
               title={
                 connected
-                  ? standaloneMode
+                  ? cloudMode
+                    ? 'Modo Nube (Firebase): sincronizado entre todos los navegadores y dispositivos'
+                    : standaloneMode
                     ? 'Modo Web Autónomo: sincronizado entre pestañas y ventanas del navegador'
                     : 'Conectado al servidor en tiempo real'
-                  : 'Reconectando servidor...'
+                  : 'Reconectando...'
               }
             >
               {connected ? <Wifi className="w-3.5 h-3.5" /> : <WifiOff className="w-3.5 h-3.5" />}
               <span className="hidden xl:inline">
-                {connected ? (standaloneMode ? 'Web Local' : 'Conectado') : 'Reconectando'}
+                {connected
+                  ? cloudMode
+                    ? 'Nube en Vivo'
+                    : standaloneMode
+                    ? 'Web Local'
+                    : 'Conectado'
+                  : 'Reconectando'}
               </span>
             </div>
 

@@ -1246,6 +1246,41 @@ export async function registerApiRoutes(app: FastifyInstance) {
     return { id, youtube_id: body.youtubeId, url: cleanUrl };
   });
 
+  app.post('/api/media/url', async (req: AuthenticatedRequest, reply) => {
+    const body = (req.body || {}) as Record<string, unknown>;
+    const rawType = String(body.media_type || body.mediaType || body.category || 'image').toLowerCase();
+    const mediaType = rawType === 'video' ? 'video' : rawType === 'audio' ? 'audio' : 'image';
+    const permModule = mediaType === 'video' ? 'videos' : mediaType === 'audio' ? 'audio' : 'images';
+    const user = requirePermission(req, reply, permModule, 'create');
+    if (!user) return;
+
+    const rawUrl = String(body.url || '').trim();
+    let parsedUrl: URL;
+    try {
+      parsedUrl = new URL(rawUrl);
+    } catch {
+      return reply.code(400).send({ error: 'Ingresa una URL válida (https://...).' });
+    }
+    if (parsedUrl.protocol !== 'https:' && parsedUrl.protocol !== 'http:') {
+      return reply.code(400).send({ error: 'La URL debe comenzar con http:// o https://.' });
+    }
+
+    const id = uuid();
+    const ts = nowIso();
+    const title = String(body.title || (mediaType === 'video' ? 'Video remoto' : 'Imagen remota')).trim().slice(0, 200);
+    const category = String(body.category || mediaType).trim().slice(0, 80);
+    const mime = mediaType === 'video' ? 'video/mp4' : mediaType === 'audio' ? 'audio/mpeg' : 'image/jpeg';
+
+    db.prepare(
+      `INSERT INTO MediaAssets (id, title, media_type, source_type, url, mime_type, category, offline_cached, created_at, updated_at)
+       VALUES (?, ?, ?, 'remote', ?, ?, ?, 0, ?, ?)`
+    ).run(id, title, mediaType, parsedUrl.toString(), mime, category, ts, ts);
+
+    enqueueSync('MediaAssets', id, 'create', { id, title, mediaType, url: parsedUrl.toString() }, 1);
+    writeAuditLog(user.id, user.email, 'ADD_MEDIA_URL', 'MediaAssets', id, { title, mediaType }, req.ip);
+    return { id, title, media_type: mediaType, url: parsedUrl.toString() };
+  });
+
   app.delete('/api/media/:id', async (req: AuthenticatedRequest, reply) => {
     const { id } = req.params as { id: string };
     const existing = db

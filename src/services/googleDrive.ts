@@ -1,42 +1,12 @@
-import { initializeApp, getApps, type FirebaseApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider, onAuthStateChanged, signInWithPopup, type Auth, type User } from 'firebase/auth';
-import defaultFirebaseConfig from '../../firebase-applet-config.json';
-
-const env = (import.meta as any).env || {};
-
-const firebaseConfig = {
-  projectId: String(env.VITE_FIREBASE_PROJECT_ID || defaultFirebaseConfig.projectId || '').trim(),
-  appId: String(env.VITE_FIREBASE_APP_ID || defaultFirebaseConfig.appId || '').trim(),
-  apiKey: String(env.VITE_FIREBASE_API_KEY || defaultFirebaseConfig.apiKey || '').trim(),
-  authDomain: String(env.VITE_FIREBASE_AUTH_DOMAIN || defaultFirebaseConfig.authDomain || '').trim(),
-  storageBucket: String(env.VITE_FIREBASE_STORAGE_BUCKET || defaultFirebaseConfig.storageBucket || '').trim(),
-  messagingSenderId: String(
-    env.VITE_FIREBASE_MESSAGING_SENDER_ID || defaultFirebaseConfig.messagingSenderId || ''
-  ).trim(),
-};
+import { GoogleAuthProvider, onAuthStateChanged, signInWithPopup, type Auth, type User } from 'firebase/auth';
+import { getFirebaseAuth, isFirebaseAuthConfigured } from './firebaseClient';
 
 export function isGoogleDriveConfigured(): boolean {
-  return Boolean(
-    firebaseConfig.apiKey &&
-      firebaseConfig.authDomain &&
-      firebaseConfig.projectId &&
-      firebaseConfig.appId
-  );
+  return isFirebaseAuthConfigured();
 }
 
-let cachedApp: FirebaseApp | null = null;
-let cachedAuth: Auth | null = null;
-
 function getDriveAuthInstance(): Auth | null {
-  if (!isGoogleDriveConfigured()) return null;
-  if (cachedAuth) return cachedAuth;
-  try {
-    cachedApp = getApps().length ? getApps()[0] : initializeApp(firebaseConfig);
-    cachedAuth = getAuth(cachedApp);
-    return cachedAuth;
-  } catch {
-    return null;
-  }
+  return getFirebaseAuth();
 }
 
 const provider = new GoogleAuthProvider();

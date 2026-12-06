@@ -3,9 +3,12 @@ import type { LiveBroadcastState, ProjectionMode, StageProfile, VideoCommandActi
 import {
   getApiBaseUrl,
   getAuthToken,
+  isCloudModeEnabled,
   isStandaloneModeEnabled,
+  setCloudModeEnabled,
   setStandaloneModeEnabled,
 } from '../services/api';
+import { isCloudFirestoreConfigured } from '../services/firebaseClient';
 
 export function useMediaSocket(surface: 'operator' | 'projection' | 'obs' | 'stage' | 'audio', screenKey = '') {
   const [liveState, setLiveState] = useState<LiveBroadcastState | null>(null);
@@ -16,21 +19,48 @@ export function useMediaSocket(surface: 'operator' | 'projection' | 'obs' | 'sta
   const reconnectTimer = useRef<number | null>(null);
   const reconnectAttemptsRef = useRef(0);
   const hasEverOpenedRef = useRef(false);
-  const standaloneUnsubRef = useRef<(() => void) | null>(null);
-  const standaloneDispatchRef = useRef<((event: string, payload?: unknown) => Promise<void>) | null>(null);
+  const fallbackUnsubRef = useRef<(() => void) | null>(null);
+  const fallbackDispatchRef = useRef<((event: string, payload?: unknown) => Promise<void>) | null>(null);
 
   useEffect(() => {
     let unmounted = false;
 
-    const activateStandaloneChannel = async () => {
+    const activateFallbackChannel = async () => {
       try {
+        if (isCloudFirestoreConfigured()) {
+          setCloudModeEnabled(true);
+          const mod = await import('../services/firebaseCloud');
+          if (unmounted) return;
+          fallbackDispatchRef.current = mod.dispatchCloudLiveEvent;
+          fallbackUnsubRef.current?.();
+          fallbackUnsubRef.current = mod.subscribeCloudLive(
+            surface,
+            screenKey,
+            (state) => {
+              if (!unmounted) setLiveState(state);
+            },
+            (err) => {
+              if (!unmounted) setAuthError(err);
+            },
+            (connErr) => {
+              if (!unmounted) {
+                setBackendError(connErr);
+                setConnected(!connErr);
+              }
+            }
+          );
+          setConnected(true);
+          setBackendError(null);
+          return;
+        }
+
         setStandaloneModeEnabled(true);
         const mod = await import('../services/vercelStandalone');
         if (unmounted) return;
         mod.setStandaloneBrowserMode(true);
-        standaloneDispatchRef.current = mod.dispatchStandaloneLiveEvent;
-        standaloneUnsubRef.current?.();
-        standaloneUnsubRef.current = mod.subscribeStandaloneLive(
+        fallbackDispatchRef.current = mod.dispatchStandaloneLiveEvent;
+        fallbackUnsubRef.current?.();
+        fallbackUnsubRef.current = mod.subscribeStandaloneLive(
           surface,
           screenKey,
           (state) => {
@@ -44,7 +74,7 @@ export function useMediaSocket(surface: 'operator' | 'projection' | 'obs' | 'sta
         setBackendError(null);
       } catch {
         if (!unmounted) {
-          setBackendError('No se pudo inicializar el canal en vivo local.');
+          setBackendError('No se pudo inicializar el canal en vivo.');
         }
       }
     };
@@ -53,8 +83,8 @@ export function useMediaSocket(surface: 'operator' | 'projection' | 'obs' | 'sta
       if (unmounted) return;
       const apiBase = getApiBaseUrl();
 
-      if (!apiBase && isStandaloneModeEnabled()) {
-        void activateStandaloneChannel();
+      if (!apiBase && (isCloudModeEnabled() || isStandaloneModeEnabled())) {
+        void activateFallbackChannel();
         return;
       }
 
@@ -152,20 +182,20 @@ export function useMediaSocket(surface: 'operator' | 'projection' | 'obs' | 'sta
 
         // Detect static Vercel deployment (no Node/WS backend on same origin) on first failed WS handshake
         if (!apiBase && !hasEverOpenedRef.current) {
-          let useStandalone = isStandaloneModeEnabled();
-          if (!useStandalone) {
+          let useFallback = isCloudModeEnabled() || isStandaloneModeEnabled();
+          if (!useFallback) {
             try {
               const probe = await fetch('/api/auth/bootstrap-status', { cache: 'no-store' });
               const ct = (probe.headers.get('content-type') || '').toLowerCase();
               if (!probe.ok || !ct.includes('application/json')) {
-                useStandalone = true;
+                useFallback = true;
               }
             } catch {
-              useStandalone = true;
+              useFallback = true;
             }
           }
-          if (useStandalone && !unmounted) {
-            await activateStandaloneChannel();
+          if (useFallback && !unmounted) {
+            await activateFallbackChannel();
             return;
           }
         }
@@ -188,16 +218,16 @@ export function useMediaSocket(surface: 'operator' | 'projection' | 'obs' | 'sta
     return () => {
       unmounted = true;
       if (reconnectTimer.current) window.clearTimeout(reconnectTimer.current);
-      standaloneUnsubRef.current?.();
-      standaloneUnsubRef.current = null;
-      standaloneDispatchRef.current = null;
+      fallbackUnsubRef.current?.();
+      fallbackUnsubRef.current = null;
+      fallbackDispatchRef.current = null;
       wsRef.current?.close();
     };
   }, [surface, screenKey]);
 
   const send = useCallback((event: string, payload?: unknown) => {
-    if (standaloneDispatchRef.current) {
-      void standaloneDispatchRef.current(event, payload);
+    if (fallbackDispatchRef.current) {
+      void fallbackDispatchRef.current(event, payload);
       return;
     }
     if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {

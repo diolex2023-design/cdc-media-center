@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 import { useEffect, useState } from 'react';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { OfflineBanner } from './components/PWAInstallButton';
 import { ThemeProvider } from './context/ThemeContext';
 import { ObsLyricsSurface } from './surfaces/ObsLyricsSurface';
@@ -47,5 +48,9 @@ export default function App() {
     );
   };
 
-  return <ThemeProvider surface={surface}>{renderSurface()}</ThemeProvider>;
+  return (
+    <ErrorBoundary>
+      <ThemeProvider surface={surface}>{renderSurface()}</ThemeProvider>
+    </ErrorBoundary>
+  );
 }

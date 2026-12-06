@@ -30,7 +30,7 @@ import {
   X,
   Youtube,
 } from 'lucide-react';
-import { apiFetch, loadOfflineSnapshot, resolveAssetUrl, saveOfflineSnapshot } from '../../services/api';
+import { apiFetch, isCloudModeEnabled, loadOfflineSnapshot, resolveAssetUrl, saveOfflineSnapshot } from '../../services/api';
 import { YouTubeSearchPanel } from '../YouTubeSearchPanel';
 import { chunkSongSections, plainTextToSections, sectionsToPlainText } from '../../utils/songLyrics';
 import {
@@ -2196,6 +2196,11 @@ export const MediaGalleryModule: React.FC<{
   const [items, setItems] = useState<any[]>([]);
   const [uploading, setUploading] = useState(false);
   const [mediaError, setMediaError] = useState('');
+  const [showUrlForm, setShowUrlForm] = useState(false);
+  const [urlTitle, setUrlTitle] = useState('');
+  const [urlValue, setUrlValue] = useState('');
+  const [savingUrl, setSavingUrl] = useState(false);
+  const cloudMode = isCloudModeEnabled();
 
   const load = async () => {
     try {
@@ -2232,6 +2237,32 @@ export const MediaGalleryModule: React.FC<{
     }
   };
 
+  const handleSaveUrl = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!urlValue.trim()) return;
+    setSavingUrl(true);
+    setMediaError('');
+    try {
+      await apiFetch('/api/media/url', {
+        method: 'POST',
+        body: JSON.stringify({
+          title: urlTitle.trim() || (mediaType === 'image' ? 'Imagen en la nube' : 'Video en la nube'),
+          url: urlValue.trim(),
+          media_type: mediaType,
+          category: mediaType,
+        }),
+      });
+      setUrlTitle('');
+      setUrlValue('');
+      setShowUrlForm(false);
+      await load();
+    } catch (err: any) {
+      setMediaError(err?.message || 'No se pudo guardar el enlace.');
+    } finally {
+      setSavingUrl(false);
+    }
+  };
+
   return (
     <div className="space-y-5">
       {mediaError && (
@@ -2242,32 +2273,86 @@ export const MediaGalleryModule: React.FC<{
           </button>
         </div>
       )}
-      <div className="rounded-xl border border-[#1E2942] bg-[#0E1420] p-4 flex flex-wrap items-center justify-between gap-4">
-        <div className="flex items-center gap-2.5">
-          {mediaType === 'image' ? (
-            <ImageIcon className="w-5 h-5 text-cyan-400" />
-          ) : (
-            <Video className="w-5 h-5 text-cyan-400" />
-          )}
-          <div>
-            <h2 className="font-display text-base font-bold text-white">
-              {mediaType === 'image' ? 'Biblioteca de Imágenes y Fondos' : 'Biblioteca de Videos'}
-            </h2>
-            <p className="text-xs text-slate-400">
-              Almacenamiento local seguro · Disponible sin conexión para proyección inmediata.
-            </p>
+      <div className="rounded-xl border border-[#1E2942] bg-[#0E1420] p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center gap-2.5">
+            {mediaType === 'image' ? (
+              <ImageIcon className="w-5 h-5 text-cyan-400" />
+            ) : (
+              <Video className="w-5 h-5 text-cyan-400" />
+            )}
+            <div>
+              <h2 className="font-display text-base font-bold text-white">
+                {mediaType === 'image' ? 'Biblioteca de Imágenes y Fondos' : 'Biblioteca de Videos'}
+              </h2>
+              <p className="text-xs text-slate-400">
+                {cloudMode
+                  ? 'Almacenamiento en la nube (Firebase) · Disponible en cualquier navegador y equipo.'
+                  : 'Almacenamiento local seguro · Disponible sin conexión para proyección inmediata.'}
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setShowUrlForm((v) => !v)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#1E2942] bg-[#151D2E] px-3.5 py-2 text-xs font-medium text-slate-200 hover:border-cyan-500/40"
+            >
+              <Plus className="w-3.5 h-3.5 text-cyan-400" />
+              Agregar por URL
+            </button>
+            <label className="inline-flex items-center gap-2 rounded-lg bg-cyan-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-cyan-400 cursor-pointer">
+              <Upload className="w-4 h-4" />
+              {uploading ? 'Subiendo...' : mediaType === 'image' ? 'Subir Imagen' : 'Subir Video (MP4/WebM)'}
+              <input
+                type="file"
+                accept={mediaType === 'image' ? 'image/*' : 'video/*'}
+                className="hidden"
+                onChange={handleUpload}
+              />
+            </label>
           </div>
         </div>
-        <label className="inline-flex items-center gap-2 rounded-lg bg-cyan-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-cyan-400 cursor-pointer">
-          <Upload className="w-4 h-4" />
-          {uploading ? 'Subiendo...' : mediaType === 'image' ? 'Subir Imagen' : 'Subir Video (MP4/WebM)'}
-          <input
-            type="file"
-            accept={mediaType === 'image' ? 'image/*' : 'video/*'}
-            className="hidden"
-            onChange={handleUpload}
-          />
-        </label>
+
+        {showUrlForm && (
+          <form onSubmit={handleSaveUrl} className="pt-3 border-t border-[#1E2942] grid grid-cols-1 md:grid-cols-12 gap-2.5 items-center">
+            <input
+              type="text"
+              value={urlTitle}
+              onChange={(e) => setUrlTitle(e.target.value)}
+              placeholder={mediaType === 'image' ? 'Título de la imagen...' : 'Título del video...'}
+              className="md:col-span-4 rounded-lg border border-[#1E2942] bg-[#070B12] px-3 py-2 text-xs text-white"
+            />
+            <input
+              type="url"
+              required
+              value={urlValue}
+              onChange={(e) => setUrlValue(e.target.value)}
+              placeholder={
+                mediaType === 'image'
+                  ? 'https://... (URL directa PNG/JPG/WebP)'
+                  : 'https://... (URL directa MP4/WebM para videos > 480 KB)'
+              }
+              className="md:col-span-6 rounded-lg border border-[#1E2942] bg-[#070B12] px-3 py-2 text-xs text-white"
+            />
+            <div className="md:col-span-2 flex gap-1.5">
+              <button
+                type="submit"
+                disabled={savingUrl}
+                className="flex-1 rounded-lg bg-cyan-500 px-3 py-2 text-xs font-semibold text-slate-950 hover:bg-cyan-400 disabled:opacity-60"
+              >
+                {savingUrl ? 'Guardando...' : 'Guardar'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowUrlForm(false)}
+                className="rounded-lg border border-[#1E2942] px-2.5 py-2 text-xs text-slate-400 hover:text-white"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </form>
+        )}
       </div>
 
       {items.length === 0 ? (

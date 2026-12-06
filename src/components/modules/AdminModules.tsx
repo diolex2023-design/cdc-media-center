@@ -25,7 +25,7 @@ import {
   X,
 } from 'lucide-react';
 import { useAppTheme } from '../../context/ThemeContext';
-import { apiFetch, loadOfflineSnapshot, saveOfflineSnapshot } from '../../services/api';
+import { apiFetch, isCloudModeEnabled, loadOfflineSnapshot, saveOfflineSnapshot } from '../../services/api';
 import { EventResourcePicker } from '../EventResourcePicker';
 import {
   AUDIT_ACTION_LABELS_ES,
@@ -762,71 +762,86 @@ export const UsersModule: React.FC = () => {
     }
   };
 
+  const cloudMode = isCloudModeEnabled();
+
   return (
     <div className="space-y-5">
-      <form onSubmit={createUser} className="rounded-xl border border-[#1E2942] bg-[#0E1420] p-5 space-y-3">
-        <div className="flex items-center gap-2">
-          <Users className="w-4 h-4 text-cyan-400" />
-          <h2 className="font-display text-base font-bold text-white">Crear Cuenta de Miembro</h2>
+      {cloudMode ? (
+        <div className="rounded-xl border border-emerald-500/35 bg-emerald-500/10 p-5 space-y-2">
+          <div className="flex items-center gap-2">
+            <Users className="w-4 h-4 text-emerald-400" />
+            <h2 className="font-display text-base font-bold text-white">Equipo Multi-Navegador (Google + Firebase)</h2>
+          </div>
+          <p className="text-xs text-slate-300 leading-relaxed">
+            Cada integrante puede abrir esta misma URL en cualquier navegador o dispositivo e iniciar sesión con su cuenta de Google. Aparecerá automáticamente en la lista de abajo con rol inicial <span className="font-semibold text-white">Colaborador</span> para que puedas asignarle su rol ministerial.
+          </p>
+          {err && <p className="text-xs text-red-300">{err}</p>}
         </div>
-        {err && <p className="text-xs text-red-300">{err}</p>}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
-          <input
-            type="text"
-            required
-            value={form.displayName}
-            onChange={(e) => setForm({ ...form, displayName: e.target.value })}
-            placeholder="Nombre completo"
-            className="rounded-lg border border-[#1E2942] bg-[#070B12] px-3 py-2 text-xs text-white"
-          />
-          <input
-            type="email"
-            required
-            value={form.email}
-            onChange={(e) => setForm({ ...form, email: e.target.value })}
-            placeholder="correo@casadecampeones.org"
-            className="rounded-lg border border-[#1E2942] bg-[#070B12] px-3 py-2 text-xs text-white"
-          />
-          <input
-            type="password"
-            required
-            minLength={6}
-            value={form.password}
-            onChange={(e) => setForm({ ...form, password: e.target.value })}
-            placeholder="Contraseña (min 6)"
-            className="rounded-lg border border-[#1E2942] bg-[#070B12] px-3 py-2 text-xs text-white"
-          />
-          <select
-            value={form.roleId}
-            onChange={(e) => setForm({ ...form, roleId: e.target.value })}
-            className="rounded-lg border border-[#1E2942] bg-[#070B12] px-3 py-2 text-xs text-white"
-          >
-            <option value="">Seleccionar Rol...</option>
-            {roles.map((r) => (
-              <option key={r.id} value={r.id}>
-                {r.name}
-              </option>
-            ))}
-          </select>
-          <div className="flex gap-2">
+      ) : (
+        <form onSubmit={createUser} className="rounded-xl border border-[#1E2942] bg-[#0E1420] p-5 space-y-3">
+          <div className="flex items-center gap-2">
+            <Users className="w-4 h-4 text-cyan-400" />
+            <h2 className="font-display text-base font-bold text-white">Crear Cuenta de Miembro</h2>
+          </div>
+          {err && <p className="text-xs text-red-300">{err}</p>}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+            <input
+              type="text"
+              required
+              value={form.displayName}
+              onChange={(e) => setForm({ ...form, displayName: e.target.value })}
+              placeholder="Nombre completo"
+              className="rounded-lg border border-[#1E2942] bg-[#070B12] px-3 py-2 text-xs text-white"
+            />
+            <input
+              type="email"
+              required
+              value={form.email}
+              onChange={(e) => setForm({ ...form, email: e.target.value })}
+              placeholder="correo@casadecampeones.org"
+              className="rounded-lg border border-[#1E2942] bg-[#070B12] px-3 py-2 text-xs text-white"
+            />
+            <input
+              type="password"
+              required
+              minLength={6}
+              value={form.password}
+              onChange={(e) => setForm({ ...form, password: e.target.value })}
+              placeholder="Contraseña (min 6)"
+              className="rounded-lg border border-[#1E2942] bg-[#070B12] px-3 py-2 text-xs text-white"
+            />
             <select
-              value={form.ministryId}
-              onChange={(e) => setForm({ ...form, ministryId: e.target.value })}
-              className="flex-1 rounded-lg border border-[#1E2942] bg-[#070B12] px-2 py-2 text-xs text-white"
+              value={form.roleId}
+              onChange={(e) => setForm({ ...form, roleId: e.target.value })}
+              className="rounded-lg border border-[#1E2942] bg-[#070B12] px-3 py-2 text-xs text-white"
             >
-              <option value="">Ministerio...</option>
-              {ministries.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.name}
+              <option value="">Seleccionar Rol...</option>
+              {roles.map((r) => (
+                <option key={r.id} value={r.id}>
+                  {r.name}
                 </option>
               ))}
             </select>
-            <button type="submit" className="px-4 py-2 rounded-lg bg-cyan-500 text-slate-950 text-xs font-semibold">
-              Crear
-            </button>
+            <div className="flex gap-2">
+              <select
+                value={form.ministryId}
+                onChange={(e) => setForm({ ...form, ministryId: e.target.value })}
+                className="flex-1 rounded-lg border border-[#1E2942] bg-[#070B12] px-2 py-2 text-xs text-white"
+              >
+                <option value="">Ministerio...</option>
+                {ministries.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.name}
+                  </option>
+                ))}
+              </select>
+              <button type="submit" className="px-4 py-2 rounded-lg bg-cyan-500 text-slate-950 text-xs font-semibold">
+                Crear
+              </button>
+            </div>
           </div>
-        </div>
-      </form>
+        </form>
+      )}
 
       <div className="rounded-xl border border-[#1E2942] bg-[#0E1420] overflow-hidden">
         <table className="w-full text-left text-xs">
@@ -868,7 +883,31 @@ export const UsersModule: React.FC = () => {
                   </select>
                 </td>
                 <td className="py-3 px-4 text-slate-300">
-                  {u.is_active ? 'Activo' : 'Suspendido'}
+                  <div className="flex items-center gap-2">
+                    <span className={u.is_active ? 'text-emerald-300' : 'text-amber-300'}>
+                      {u.is_active ? 'Activo' : 'Suspendido'}
+                    </span>
+                    {cloudMode && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          setErr('');
+                          try {
+                            await apiFetch(`/api/users/${u.id}/status`, {
+                              method: 'PUT',
+                              body: JSON.stringify({ isActive: !u.is_active }),
+                            });
+                            await load();
+                          } catch (error: any) {
+                            setErr(error?.message || 'No se pudo cambiar el estado del usuario.');
+                          }
+                        }}
+                        className="rounded border border-[#1E2942] bg-[#070B12] px-2 py-0.5 text-[11px] text-slate-300 hover:border-cyan-500/40 hover:text-white"
+                      >
+                        {u.is_active ? 'Suspender' : 'Activar'}
+                      </button>
+                    )}
+                  </div>
                 </td>
               </tr>
             ))}
@@ -1064,9 +1103,13 @@ export const SyncModule: React.FC = () => {
         <div className="flex items-center gap-3">
           <Cloud className="w-5 h-5 text-cyan-400" />
           <div>
-            <h2 className="font-display text-base font-bold text-white">Sincronización Local y Copias de Seguridad</h2>
+            <h2 className="font-display text-base font-bold text-white">
+              {isCloudModeEnabled() ? 'Sincronización en la Nube y Copias de Seguridad' : 'Sincronización Local y Copias de Seguridad'}
+            </h2>
             <p className="text-xs text-slate-400">
-              SQLite local como fuente principal · Cola de cambios con control de versiones y respaldo JSON portable.
+              {isCloudModeEnabled()
+                ? 'Firebase Cloud Firestore activo · Tus datos se comparten entre navegadores con respaldo JSON portable.'
+                : 'SQLite local como fuente principal · Cola de cambios con control de versiones y respaldo JSON portable.'}
             </p>
           </div>
         </div>
@@ -1158,17 +1201,26 @@ export const SettingsAuditModule: React.FC = () => {
   const [schemaReport, setSchemaReport] = useState<any | null>(null);
   const [savedMsg, setSavedMsg] = useState('');
   const [savedErr, setSavedErr] = useState('');
+  const [savingSettings, setSavingSettings] = useState(false);
   const [themeFeedback, setThemeFeedback] = useState('');
+
+  const cloudMode = isCloudModeEnabled() || schemaReport?.mode === 'cloud';
 
   useEffect(() => {
     apiFetch('/api/settings')
       .then((rows) => {
         const map: Record<string, string> = {};
-        rows.forEach((r: any) => (map[r.key] = r.value));
+        if (Array.isArray(rows)) {
+          rows.forEach((r: any) => {
+            if (r?.key) map[r.key] = String(r.value ?? '');
+          });
+        }
         setSettings(map);
       })
-      .catch(() => {});
-    apiFetch('/api/audit').then(setAudits).catch(() => {});
+      .catch((err: any) => {
+        setSavedErr(err?.message || 'No se pudo cargar la configuración.');
+      });
+    apiFetch('/api/audit').then((rows) => setAudits(Array.isArray(rows) ? rows : [])).catch(() => {});
     apiFetch('/api/system/schema').then(setSchemaReport).catch(() => {});
   }, []);
 
@@ -1177,14 +1229,15 @@ export const SettingsAuditModule: React.FC = () => {
     setSettings((prev) => ({ ...prev, ui_theme: nextTheme }));
     const ok = await changeUiTheme(nextTheme);
     if (ok) {
+      const targetLabel = cloudMode ? 'en la nube (Firebase)' : 'en SQLite';
       setThemeFeedback(
         nextTheme === 'minimalist'
-          ? 'Concepto Minimalista aplicado globalmente y guardado en SQLite.'
+          ? `Concepto Minimalista aplicado globalmente y guardado ${targetLabel}.`
           : nextTheme === 'colorful'
-          ? 'Concepto Colorida aplicado globalmente y guardado en SQLite.'
-          : 'Apariencia Original CDC aplicada globalmente y guardada en SQLite.'
+          ? `Concepto Colorida aplicado globalmente y guardado ${targetLabel}.`
+          : `Apariencia Original CDC aplicada globalmente y guardada ${targetLabel}.`
       );
-      apiFetch('/api/audit').then(setAudits).catch(() => {});
+      apiFetch('/api/audit').then((rows) => setAudits(Array.isArray(rows) ? rows : [])).catch(() => {});
     }
   };
 
@@ -1192,12 +1245,20 @@ export const SettingsAuditModule: React.FC = () => {
     e.preventDefault();
     setSavedMsg('');
     setSavedErr('');
+    setSavingSettings(true);
     try {
       const payload = { ...settings, ui_theme: uiTheme };
       await apiFetch('/api/settings', { method: 'PUT', body: JSON.stringify({ settings: payload }) });
-      setSavedMsg('Configuración cifrada y guardada en SQLite.');
+      setSavedMsg(
+        cloudMode
+          ? 'Configuración guardada en la nube (Firebase) para todos los navegadores.'
+          : 'Configuración cifrada y guardada en SQLite.'
+      );
+      apiFetch('/api/audit').then((rows) => setAudits(Array.isArray(rows) ? rows : [])).catch(() => {});
     } catch (err: any) {
       setSavedErr(err?.message || 'No se pudo guardar la configuración.');
+    } finally {
+      setSavingSettings(false);
     }
   };
 
@@ -1417,8 +1478,12 @@ export const SettingsAuditModule: React.FC = () => {
             </div>
           </div>
 
-          <button type="submit" className="w-full py-2 rounded-lg bg-cyan-500 text-slate-950 text-xs font-semibold hover:bg-cyan-400">
-            Guardar Configuración
+          <button
+            type="submit"
+            disabled={savingSettings}
+            className="w-full py-2 rounded-lg bg-cyan-500 text-slate-950 text-xs font-semibold hover:bg-cyan-400 disabled:opacity-60"
+          >
+            {savingSettings ? 'Guardando configuración...' : 'Guardar Configuración'}
           </button>
         </form>
 
@@ -1454,10 +1519,12 @@ export const SettingsAuditModule: React.FC = () => {
           <summary className="list-none cursor-pointer flex flex-wrap items-center justify-between gap-3">
             <div>
               <h3 className="font-display text-sm font-bold text-white">
-                Diagnóstico de Base de Datos SQLite ({schemaReport.verifiedEntities}/{schemaReport.totalEntities} entidades)
+                {cloudMode
+                  ? `Diagnóstico de Base de Datos en la Nube (${schemaReport.verifiedEntities ?? 0}/${schemaReport.totalEntities ?? 0} colecciones)`
+                  : `Diagnóstico de Base de Datos SQLite (${schemaReport.verifiedEntities ?? 0}/${schemaReport.totalEntities ?? 0} entidades)`}
               </h3>
               <p className="text-xs text-slate-400">
-                Motor {schemaReport.engine} v{schemaReport.sqliteVersion} · Modo {schemaReport.journalMode.toUpperCase()} · {schemaReport.indexCount} índices
+                Motor {schemaReport.engine || (cloudMode ? 'Firebase Cloud Firestore' : 'SQLite')} {schemaReport.sqliteVersion ? `v${schemaReport.sqliteVersion}` : ''} · Modo {String(schemaReport.journalMode || (cloudMode ? 'MULTI-NAVEGADOR' : 'LOCAL')).toUpperCase()} · {schemaReport.indexCount ?? 0} {cloudMode ? 'colecciones' : 'índices'}
               </p>
             </div>
             <span className={`text-xs font-semibold ${schemaReport.ok ? 'text-emerald-400' : 'text-amber-300'}`}>
@@ -1473,8 +1540,8 @@ export const SettingsAuditModule: React.FC = () => {
                   <div className="text-[11px] text-slate-400 truncate">{ent.domain}</div>
                 </div>
                 <div className="text-right font-mono-tabular shrink-0">
-                  <div className="text-xs text-cyan-300">{ent.rowCount} reg</div>
-                  <div className="text-[10px] text-slate-500">{ent.columnCount} col</div>
+                  <div className="text-xs text-cyan-300">{ent.rowCount ?? 0} reg</div>
+                  <div className="text-[10px] text-slate-500">{ent.columnCount ?? 0} {cloudMode ? 'campos' : 'col'}</div>
                 </div>
               </div>
             ))}

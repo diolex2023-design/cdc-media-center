@@ -1,0 +1,352 @@
+{
+  "entities": {
+    "AdminMarker": {
+      "title": "AdminMarker",
+      "description": "Trusted administrator lookup marker keyed by Firebase UID.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "email": { "type": "string", "format": "email", "maxLength": 180 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "createdAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Team member directory profile without PII (role and display metadata only).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "avatarUrl": { "type": "string", "maxLength": 500 },
+        "roleSlug": {
+          "type": "string",
+          "enum": [
+            "admin_total",
+            "admin_limitado",
+            "moderador",
+            "pastor",
+            "lider_ministerio",
+            "operador_audiovisual",
+            "colaborador"
+          ]
+        },
+        "isActive": { "type": "boolean" },
+        "ministryIds": { "type": "array", "description": "Up to 20 ministry IDs." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "roleSlug", "isActive", "ministryIds", "createdAt", "updatedAt"]
+    },
+    "UserPrivateInfo": {
+      "title": "UserPrivateInfo",
+      "description": "Isolated PII document for user email and phone.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "email": { "type": "string", "format": "email", "maxLength": 180 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "phone", "updatedAt"]
+    },
+    "RoleDefinition": {
+      "title": "RoleDefinition",
+      "description": "RBAC role and module permission matrix.",
+      "type": "object",
+      "properties": {
+        "slug": {
+          "type": "string",
+          "enum": [
+            "admin_total",
+            "admin_limitado",
+            "moderador",
+            "pastor",
+            "lider_ministerio",
+            "operador_audiovisual",
+            "colaborador"
+          ]
+        },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "description": { "type": "string", "maxLength": 400 },
+        "isSystem": { "type": "boolean" },
+        "permissions": { "type": "object", "description": "Map of AppModule to action arrays." },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["slug", "name", "description", "isSystem", "permissions", "updatedAt"]
+    },
+    "Ministry": {
+      "title": "Ministry",
+      "description": "Church ministry or team group.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "description": { "type": "string", "maxLength": 500 },
+        "colorHex": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$", "maxLength": 16 },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "isActive": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "description", "colorHex", "ownerId", "isActive", "createdAt", "updatedAt"]
+    },
+    "Song": {
+      "title": "Song",
+      "description": "Worship song with structured lyric/chord sections.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "author": { "type": "string", "maxLength": 160 },
+        "musicalKey": { "type": "string", "maxLength": 24 },
+        "bpm": { "type": "number" },
+        "category": { "type": "string", "maxLength": 60 },
+        "backgroundUrl": { "type": "string", "maxLength": 1000 },
+        "sections": { "type": "array", "description": "Bounded array (max 40) of song sections." },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "isActive": { "type": "boolean" },
+        "version": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "author", "musicalKey", "bpm", "category", "backgroundUrl", "sections", "ownerId", "isActive", "version", "createdAt", "updatedAt"]
+    },
+    "Presentation": {
+      "title": "Presentation",
+      "description": "Slide deck metadata stored in Firestore.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "description": { "type": "string", "maxLength": 500 },
+        "aspectRatio": { "type": "string", "enum": ["16:9", "4:3"] },
+        "ministryId": { "type": "string", "maxLength": 128 },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "isActive": { "type": "boolean" },
+        "slideCount": { "type": "number" },
+        "version": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "description", "aspectRatio", "ownerId", "isActive", "slideCount", "version", "createdAt", "updatedAt"]
+    },
+    "PresentationSlide": {
+      "title": "PresentationSlide",
+      "description": "Individual slide belonging to a Presentation.",
+      "type": "object",
+      "properties": {
+        "presentationId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 200 },
+        "body": { "type": "string", "maxLength": 8000 },
+        "notes": { "type": "string", "maxLength": 4000 },
+        "backgroundUrl": { "type": "string", "maxLength": 2000 },
+        "layoutType": { "type": "string", "maxLength": 40 },
+        "renderMode": { "type": "string", "enum": ["text", "image_slide", "canvas"] },
+        "slideImageUrl": { "type": "string", "maxLength": 350000 },
+        "canvasData": { "type": "object", "description": "Optional structured SlideCanvasData object." },
+        "sortOrder": { "type": "number" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["presentationId", "title", "body", "notes", "backgroundUrl", "layoutType", "renderMode", "slideImageUrl", "sortOrder", "ownerId", "updatedAt"]
+    },
+    "ServiceEvent": {
+      "title": "ServiceEvent",
+      "description": "Church service run-of-show event with bounded rundown items.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "eventType": { "type": "string", "maxLength": 60 },
+        "eventDate": { "type": "string", "maxLength": 32 },
+        "startTime": { "type": "string", "maxLength": 16 },
+        "endTime": { "type": "string", "maxLength": 16 },
+        "ministryId": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["draft", "approved", "live", "archived"] },
+        "notes": { "type": "string", "maxLength": 2000 },
+        "items": { "type": "array", "description": "Bounded array (max 100) of service order items." },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "isActive": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "eventType", "eventDate", "startTime", "endTime", "status", "notes", "items", "ownerId", "isActive", "createdAt", "updatedAt"]
+    },
+    "MediaAsset": {
+      "title": "MediaAsset",
+      "description": "Shared media asset reference (YouTube, URL, Drive, or compact image under 700 KB).",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "mediaType": { "type": "string", "enum": ["image", "video", "audio", "youtube"] },
+        "sourceType": { "type": "string", "enum": ["local", "youtube", "drive", "url"] },
+        "url": { "type": "string", "maxLength": 750000 },
+        "mimeType": { "type": "string", "maxLength": 120 },
+        "fileSize": { "type": "number" },
+        "durationSec": { "type": "number" },
+        "category": { "type": "string", "maxLength": 60 },
+        "tags": { "type": "string", "maxLength": 240 },
+        "driveFileId": { "type": "string", "maxLength": 180 },
+        "youtubeId": { "type": "string", "maxLength": 64 },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "isActive": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "mediaType", "sourceType", "url", "mimeType", "fileSize", "durationSec", "category", "tags", "driveFileId", "youtubeId", "ownerId", "isActive", "createdAt", "updatedAt"]
+    },
+    "ObsTemplate": {
+      "title": "ObsTemplate",
+      "description": "Reusable OBS lower-third / lyric overlay style preset.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "description": { "type": "string", "maxLength": 300 },
+        "style": { "type": "object" },
+        "isDefault": { "type": "boolean" },
+        "isActive": { "type": "boolean" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "description", "style", "isDefault", "isActive", "ownerId", "updatedAt"]
+    },
+    "AudioPlaylist": {
+      "title": "AudioPlaylist",
+      "description": "Dual audio mixer playlist configuration.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "category": { "type": "string", "maxLength": 60 },
+        "items": { "type": "array", "description": "Bounded array (max 50) of audio tracks." },
+        "isActive": { "type": "boolean" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "category", "items", "isActive", "ownerId", "updatedAt"]
+    },
+    "AppSetting": {
+      "title": "AppSetting",
+      "description": "Church-wide configuration key/value entry.",
+      "type": "object",
+      "properties": {
+        "key": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "value": { "type": "string", "maxLength": 1000 },
+        "description": { "type": "string", "maxLength": 300 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["key", "value", "description", "updatedBy", "updatedAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable action audit trail entry (no raw user PII).",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "actorName": { "type": "string", "maxLength": 120 },
+        "action": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "entityType": { "type": "string", "maxLength": 60 },
+        "entityId": { "type": "string", "maxLength": 128 },
+        "details": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "actorName", "action", "entityType", "entityId", "details", "createdAt"]
+    },
+    "LiveBroadcast": {
+      "title": "LiveBroadcast",
+      "description": "Real-time broadcast state synchronized to Projection, OBS, Stage, and Audio surfaces.",
+      "type": "object",
+      "properties": {
+        "uiTheme": { "type": "string", "enum": ["original", "minimalist", "colorful"] },
+        "projection": { "type": "object" },
+        "obs": { "type": "object" },
+        "stage": { "type": "object" },
+        "audio": { "type": "object" },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uiTheme", "projection", "obs", "stage", "audio", "updatedBy", "updatedAt"]
+    },
+    "BibleChapter": {
+      "title": "BibleChapter",
+      "description": "Cloud-cached and custom-edited Bible chapter verses.",
+      "type": "object",
+      "properties": {
+        "chapterKey": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "versionId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "versionCode": { "type": "string", "minLength": 1, "maxLength": 24 },
+        "bookId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "bookOrder": { "type": "number" },
+        "chapter": { "type": "number" },
+        "verses": { "type": "array", "description": "Bounded array (max 200) of chapter verses." },
+        "isActive": { "type": "boolean" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["chapterKey", "versionId", "versionCode", "bookId", "bookOrder", "chapter", "verses", "isActive", "ownerId", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminMarker" },
+      "description": "Trusted administrator lookup collection."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Public/team member role and display profile (no PII)."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserPrivateInfo" },
+      "description": "Owner/Admin-only PII document storing email and phone."
+    },
+    "/roles/{roleId}": {
+      "schema": { "$ref": "#/entities/RoleDefinition" },
+      "description": "RBAC role definitions and module permission matrices."
+    },
+    "/ministries/{ministryId}": {
+      "schema": { "$ref": "#/entities/Ministry" },
+      "description": "Church ministries and teams."
+    },
+    "/songs/{songId}": {
+      "schema": { "$ref": "#/entities/Song" },
+      "description": "Shared worship songs library."
+    },
+    "/presentations/{presentationId}": {
+      "schema": { "$ref": "#/entities/Presentation" },
+      "description": "Shared slide decks."
+    },
+    "/presentations/{presentationId}/slides/{slideId}": {
+      "schema": { "$ref": "#/entities/PresentationSlide" },
+      "description": "Slides subcollection under each presentation."
+    },
+    "/events/{eventId}": {
+      "schema": { "$ref": "#/entities/ServiceEvent" },
+      "description": "Church service schedules and run-of-show items."
+    },
+    "/mediaAssets/{assetId}": {
+      "schema": { "$ref": "#/entities/MediaAsset" },
+      "description": "Shared media assets library."
+    },
+    "/obsTemplates/{templateId}": {
+      "schema": { "$ref": "#/entities/ObsTemplate" },
+      "description": "OBS overlay style presets."
+    },
+    "/audioPlaylists/{playlistId}": {
+      "schema": { "$ref": "#/entities/AudioPlaylist" },
+      "description": "Dual-deck audio playlists."
+    },
+    "/settings/{settingKey}": {
+      "schema": { "$ref": "#/entities/AppSetting" },
+      "description": "Non-secret church settings."
+    },
+    "/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Immutable operational audit logs."
+    },
+    "/liveBroadcast/{docId}": {
+      "schema": { "$ref": "#/entities/LiveBroadcast" },
+      "description": "Real-time projection, OBS, stage, and audio state document ('current')."
+    },
+    "/bibleChapters/{chapterId}": {
+      "schema": { "$ref": "#/entities/BibleChapter" },
+      "description": "Cloud-synced Bible chapters and custom verses shared across browsers."
+    }
+  }
+}

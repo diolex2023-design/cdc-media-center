@@ -1,0 +1,558 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: deny everything by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Core Primitives & Identity Helpers
+    // -------------------------------------------------------------------------
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isEmailVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isBootstrappedAdminEmail() {
+      return isEmailVerified() && request.auth.token.email == 'diolex2023@gmail.com';
+    }
+
+    function isAdmin() {
+      return isEmailVerified() && (
+        isBootstrappedAdminEmail() ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function userProfilePath() {
+      return /databases/$(database)/documents/users/$(request.auth.uid);
+    }
+
+    function isActiveMember() {
+      return isEmailVerified() && (
+        isAdmin() ||
+        (exists(userProfilePath()) && get(userProfilePath()).data.isActive == true)
+      );
+    }
+
+    function canOperateMedia() {
+      return isEmailVerified() && (
+        isAdmin() ||
+        (
+          exists(userProfilePath()) &&
+          get(userProfilePath()).data.isActive == true &&
+          get(userProfilePath()).data.roleSlug in [
+            'admin_total',
+            'admin_limitado',
+            'moderador',
+            'pastor',
+            'lider_ministerio',
+            'operador_audiovisual'
+          ]
+        )
+      );
+    }
+
+    function isValidRoleSlug(slug) {
+      return slug in [
+        'admin_total',
+        'admin_limitado',
+        'moderador',
+        'pastor',
+        'lider_ministerio',
+        'operador_audiovisual',
+        'colaborador'
+      ];
+    }
+
+    // -------------------------------------------------------------------------
+    // Entity Validation Blueprints
+    // -------------------------------------------------------------------------
+    function isValidAdminMarker(data, docId) {
+      return data.keys().hasAll(['uid', 'email', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'createdAt']) &&
+        data.uid is string && data.uid == docId && data.uid.size() <= 128 &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 180 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidUserProfile(data, docId) {
+      return data.keys().hasAll(['uid', 'displayName', 'roleSlug', 'isActive', 'ministryIds', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'displayName', 'avatarUrl', 'roleSlug', 'isActive', 'ministryIds', 'createdAt', 'updatedAt']) &&
+        data.uid is string && data.uid == docId && data.uid.size() <= 128 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
+        (!('avatarUrl' in data) || (data.avatarUrl is string && data.avatarUrl.size() <= 500)) &&
+        data.roleSlug is string && isValidRoleSlug(data.roleSlug) &&
+        data.isActive is bool &&
+        data.ministryIds is list && data.ministryIds.size() <= 20 &&
+        (data.ministryIds.size() == 0 || data.ministryIds[0] is string) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidUserPrivateInfo(data, docId) {
+      return data.keys().hasAll(['uid', 'email', 'phone', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'phone', 'updatedAt']) &&
+        data.uid is string && data.uid == docId && data.uid.size() <= 128 &&
+        data.email is string && data.email.size() <= 180 &&
+        data.phone is string && data.phone.size() <= 40 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidRoleDef(data) {
+      return data.keys().hasAll(['slug', 'name', 'description', 'isSystem', 'permissions', 'updatedAt']) &&
+        data.keys().hasOnly(['slug', 'name', 'description', 'isSystem', 'permissions', 'updatedAt']) &&
+        data.slug is string && isValidRoleSlug(data.slug) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+        data.description is string && data.description.size() <= 400 &&
+        data.isSystem is bool &&
+        data.permissions is map &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMinistry(data) {
+      return data.keys().hasAll(['name', 'description', 'colorHex', 'ownerId', 'isActive', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['name', 'description', 'colorHex', 'ownerId', 'isActive', 'createdAt', 'updatedAt']) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        data.description is string && data.description.size() <= 500 &&
+        data.colorHex is string && data.colorHex.size() <= 16 && data.colorHex.matches('^#[0-9A-Fa-f]{6}$') &&
+        data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+        data.isActive is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSong(data) {
+      return data.keys().hasAll(['title', 'author', 'musicalKey', 'bpm', 'category', 'backgroundUrl', 'sections', 'ownerId', 'isActive', 'version', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['title', 'author', 'musicalKey', 'bpm', 'category', 'backgroundUrl', 'sections', 'ownerId', 'isActive', 'version', 'createdAt', 'updatedAt']) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+        data.author is string && data.author.size() <= 160 &&
+        data.musicalKey is string && data.musicalKey.size() <= 24 &&
+        data.bpm is number && data.bpm >= 0 && data.bpm <= 400 &&
+        data.category is string && data.category.size() <= 60 &&
+        data.backgroundUrl is string && data.backgroundUrl.size() <= 1000 &&
+        data.sections is list && data.sections.size() <= 40 &&
+        (data.sections.size() == 0 || data.sections[0] is map) &&
+        data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+        data.isActive is bool &&
+        data.version is number &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPresentation(data) {
+      return data.keys().hasAll(['title', 'description', 'aspectRatio', 'ownerId', 'isActive', 'slideCount', 'version', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['title', 'description', 'aspectRatio', 'ministryId', 'ownerId', 'isActive', 'slideCount', 'version', 'createdAt', 'updatedAt']) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 180 &&
+        data.description is string && data.description.size() <= 500 &&
+        data.aspectRatio in ['16:9', '4:3'] &&
+        (!('ministryId' in data) || (data.ministryId is string && data.ministryId.size() <= 128)) &&
+        data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+        data.isActive is bool &&
+        data.slideCount is number && data.slideCount >= 0 && data.slideCount <= 300 &&
+        data.version is number &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPresentationSlide(data, parentPresId) {
+      return data.keys().hasAll(['presentationId', 'title', 'body', 'notes', 'backgroundUrl', 'layoutType', 'renderMode', 'slideImageUrl', 'sortOrder', 'ownerId', 'updatedAt']) &&
+        data.keys().hasOnly(['presentationId', 'title', 'body', 'notes', 'backgroundUrl', 'layoutType', 'renderMode', 'slideImageUrl', 'canvasData', 'sortOrder', 'ownerId', 'updatedAt']) &&
+        data.presentationId == parentPresId &&
+        data.title is string && data.title.size() <= 200 &&
+        data.body is string && data.body.size() <= 8000 &&
+        data.notes is string && data.notes.size() <= 4000 &&
+        data.backgroundUrl is string && data.backgroundUrl.size() <= 2000 &&
+        data.layoutType is string && data.layoutType.size() <= 40 &&
+        data.renderMode in ['text', 'image_slide', 'canvas'] &&
+        data.slideImageUrl is string && data.slideImageUrl.size() <= 350000 &&
+        (!('canvasData' in data) || data.canvasData is map) &&
+        data.sortOrder is number && data.sortOrder >= 0 && data.sortOrder <= 500 &&
+        data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidServiceEvent(data) {
+      return data.keys().hasAll(['title', 'eventType', 'eventDate', 'startTime', 'endTime', 'status', 'notes', 'items', 'ownerId', 'isActive', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['title', 'eventType', 'eventDate', 'startTime', 'endTime', 'ministryId', 'status', 'notes', 'items', 'ownerId', 'isActive', 'createdAt', 'updatedAt']) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 180 &&
+        data.eventType is string && data.eventType.size() <= 60 &&
+        data.eventDate is string && data.eventDate.size() <= 32 &&
+        data.startTime is string && data.startTime.size() <= 16 &&
+        data.endTime is string && data.endTime.size() <= 16 &&
+        (!('ministryId' in data) || (data.ministryId is string && data.ministryId.size() <= 128)) &&
+        data.status in ['draft', 'approved', 'live', 'archived'] &&
+        data.notes is string && data.notes.size() <= 2000 &&
+        data.items is list && data.items.size() <= 100 &&
+        (data.items.size() == 0 || data.items[0] is map) &&
+        data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+        data.isActive is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMediaAsset(data) {
+      return data.keys().hasAll(['title', 'mediaType', 'sourceType', 'url', 'mimeType', 'fileSize', 'durationSec', 'category', 'tags', 'driveFileId', 'youtubeId', 'ownerId', 'isActive', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['title', 'mediaType', 'sourceType', 'url', 'mimeType', 'fileSize', 'durationSec', 'category', 'tags', 'driveFileId', 'youtubeId', 'ownerId', 'isActive', 'createdAt', 'updatedAt']) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 180 &&
+        data.mediaType in ['image', 'video', 'audio', 'youtube'] &&
+        data.sourceType in ['local', 'youtube', 'drive', 'url'] &&
+        data.url is string && data.url.size() <= 750000 &&
+        data.mimeType is string && data.mimeType.size() <= 120 &&
+        data.fileSize is number && data.fileSize >= 0 &&
+        data.durationSec is number && data.durationSec >= 0 &&
+        data.category is string && data.category.size() <= 60 &&
+        data.tags is string && data.tags.size() <= 240 &&
+        data.driveFileId is string && data.driveFileId.size() <= 180 &&
+        data.youtubeId is string && data.youtubeId.size() <= 64 &&
+        data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+        data.isActive is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidObsTemplate(data) {
+      return data.keys().hasAll(['name', 'description', 'style', 'isDefault', 'isActive', 'ownerId', 'updatedAt']) &&
+        data.keys().hasOnly(['name', 'description', 'style', 'isDefault', 'isActive', 'ownerId', 'updatedAt']) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        data.description is string && data.description.size() <= 300 &&
+        data.style is map &&
+        data.isDefault is bool &&
+        data.isActive is bool &&
+        data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAudioPlaylist(data) {
+      return data.keys().hasAll(['name', 'category', 'items', 'isActive', 'ownerId', 'updatedAt']) &&
+        data.keys().hasOnly(['name', 'category', 'items', 'isActive', 'ownerId', 'updatedAt']) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        data.category is string && data.category.size() <= 60 &&
+        data.items is list && data.items.size() <= 50 &&
+        (data.items.size() == 0 || data.items[0] is map) &&
+        data.isActive is bool &&
+        data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSetting(data, keyId) {
+      return data.keys().hasAll(['key', 'value', 'description', 'updatedBy', 'updatedAt']) &&
+        data.keys().hasOnly(['key', 'value', 'description', 'updatedBy', 'updatedAt']) &&
+        data.key is string && data.key == keyId && data.key.size() >= 1 && data.key.size() <= 80 &&
+        data.value is string && data.value.size() <= 1000 &&
+        data.description is string && data.description.size() <= 300 &&
+        data.updatedBy is string && data.updatedBy.size() <= 128 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll(['userId', 'actorName', 'action', 'entityType', 'entityId', 'details', 'createdAt']) &&
+        data.keys().hasOnly(['userId', 'actorName', 'action', 'entityType', 'entityId', 'details', 'createdAt']) &&
+        data.userId is string && data.userId == request.auth.uid && data.userId.size() <= 128 &&
+        data.actorName is string && data.actorName.size() <= 120 &&
+        data.action is string && data.action.size() >= 1 && data.action.size() <= 80 &&
+        data.entityType is string && data.entityType.size() <= 60 &&
+        data.entityId is string && data.entityId.size() <= 128 &&
+        data.details is map &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidLiveBroadcast(data) {
+      return data.keys().hasAll(['uiTheme', 'projection', 'obs', 'stage', 'audio', 'updatedBy', 'updatedAt']) &&
+        data.keys().hasOnly(['uiTheme', 'projection', 'obs', 'stage', 'audio', 'updatedBy', 'updatedAt']) &&
+        data.uiTheme in ['original', 'minimalist', 'colorful'] &&
+        data.projection is map &&
+        data.obs is map &&
+        data.stage is map &&
+        data.audio is map &&
+        data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidBibleChapter(data, chapterId) {
+      return data.keys().hasAll(['chapterKey', 'versionId', 'versionCode', 'bookId', 'bookOrder', 'chapter', 'verses', 'isActive', 'ownerId', 'updatedAt']) &&
+        data.keys().hasOnly(['chapterKey', 'versionId', 'versionCode', 'bookId', 'bookOrder', 'chapter', 'verses', 'isActive', 'ownerId', 'updatedAt']) &&
+        data.chapterKey is string && data.chapterKey == chapterId && data.chapterKey.size() <= 64 &&
+        data.versionId is string && data.versionId.size() >= 1 && data.versionId.size() <= 64 &&
+        data.versionCode is string && data.versionCode.size() >= 1 && data.versionCode.size() <= 24 &&
+        data.bookId is string && data.bookId.size() >= 1 && data.bookId.size() <= 64 &&
+        data.bookOrder is number && data.bookOrder >= 1 && data.bookOrder <= 66 &&
+        data.chapter is number && data.chapter >= 1 && data.chapter <= 150 &&
+        data.verses is list && data.verses.size() <= 200 &&
+        (data.verses.size() == 0 || data.verses[0] is map) &&
+        data.isActive is bool &&
+        data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+        data.updatedAt is timestamp;
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection Match Rules
+    // -------------------------------------------------------------------------
+
+    match /admins/{userId} {
+      allow get: if isEmailVerified() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin() || (isEmailVerified() && resource.data.uid == request.auth.uid);
+      allow create: if isValidId(userId) &&
+        isValidAdminMarker(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        (isAdmin() || (isBootstrappedAdminEmail() && isOwner(userId)));
+      allow update: if false;
+      allow delete: if isValidId(userId) && isAdmin() && userId != request.auth.uid;
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isEmailVerified() && (isOwner(userId) || isActiveMember());
+      allow list: if isAdmin() || (isActiveMember() && resource.data.isActive == true);
+      allow create: if isValidId(userId) &&
+        isEmailVerified() &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (isOwner(userId) && incoming().roleSlug == 'colaborador' && incoming().isActive == true && incoming().ministryIds.size() == 0)
+        );
+      allow update: if isValidId(userId) &&
+        isEmailVerified() &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'avatarUrl', 'updatedAt']))
+        );
+      allow delete: if isValidId(userId) && isAdmin() && userId != request.auth.uid;
+
+      match /private/{docId} {
+        allow get: if isValidId(userId) && docId == 'info' && isEmailVerified() && (isOwner(userId) || isAdmin());
+        allow list: if false;
+        allow create: if isValidId(userId) && docId == 'info' && isEmailVerified() &&
+          (isOwner(userId) || isAdmin()) &&
+          isValidUserPrivateInfo(incoming(), userId) &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) && docId == 'info' && isEmailVerified() &&
+          (isOwner(userId) || isAdmin()) &&
+          isValidUserPrivateInfo(incoming(), userId) &&
+          incoming().uid == existing().uid &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['email', 'phone', 'updatedAt']);
+        allow delete: if isValidId(userId) && docId == 'info' && isAdmin();
+      }
+    }
+
+    match /roles/{roleId} {
+      allow get: if isValidId(roleId) && isActiveMember();
+      allow list: if isActiveMember();
+      allow create, update: if isValidId(roleId) && isAdmin() &&
+        isValidRoleDef(incoming()) &&
+        incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    match /ministries/{ministryId} {
+      allow get: if isValidId(ministryId) && isActiveMember();
+      allow list: if isActiveMember() && resource.data.isActive == true;
+      allow create: if isValidId(ministryId) && canOperateMedia() &&
+        isValidMinistry(incoming()) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(ministryId) && canOperateMedia() &&
+        isValidMinistry(incoming()) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (isAdmin() || incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'colorHex', 'isActive', 'updatedAt']));
+      allow delete: if isValidId(ministryId) && isAdmin();
+    }
+
+    match /songs/{songId} {
+      allow get: if isValidId(songId) && isActiveMember();
+      allow list: if isActiveMember() && resource.data.isActive == true;
+      allow create: if isValidId(songId) && canOperateMedia() &&
+        isValidSong(incoming()) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(songId) && canOperateMedia() &&
+        isValidSong(incoming()) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (isAdmin() || incoming().diff(existing()).affectedKeys().hasOnly(['title', 'author', 'musicalKey', 'bpm', 'category', 'backgroundUrl', 'sections', 'isActive', 'version', 'updatedAt']));
+      allow delete: if isValidId(songId) && (isAdmin() || (canOperateMedia() && existing().ownerId == request.auth.uid));
+    }
+
+    match /presentations/{presentationId} {
+      allow get: if isValidId(presentationId) && isActiveMember();
+      allow list: if isActiveMember() && resource.data.isActive == true;
+      allow create: if isValidId(presentationId) && canOperateMedia() &&
+        isValidPresentation(incoming()) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(presentationId) && canOperateMedia() &&
+        isValidPresentation(incoming()) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (isAdmin() || incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'aspectRatio', 'ministryId', 'isActive', 'slideCount', 'version', 'updatedAt']));
+      allow delete: if isValidId(presentationId) && (isAdmin() || (canOperateMedia() && existing().ownerId == request.auth.uid));
+
+      match /slides/{slideId} {
+        allow get: if isValidId(presentationId) && isValidId(slideId) && isActiveMember() &&
+          exists(/databases/$(database)/documents/presentations/$(presentationId));
+        allow list: if isValidId(presentationId) && isActiveMember() &&
+          get(/databases/$(database)/documents/presentations/$(presentationId)).data.isActive == true &&
+          resource.data.presentationId == presentationId;
+        allow create: if isValidId(presentationId) && isValidId(slideId) && canOperateMedia() &&
+          exists(/databases/$(database)/documents/presentations/$(presentationId)) &&
+          isValidPresentationSlide(incoming(), presentationId) &&
+          incoming().ownerId == request.auth.uid &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidId(presentationId) && isValidId(slideId) && canOperateMedia() &&
+          exists(/databases/$(database)/documents/presentations/$(presentationId)) &&
+          isValidPresentationSlide(incoming(), presentationId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().updatedAt == request.time &&
+          (isAdmin() || incoming().diff(existing()).affectedKeys().hasOnly(['title', 'body', 'notes', 'backgroundUrl', 'layoutType', 'renderMode', 'slideImageUrl', 'canvasData', 'sortOrder', 'updatedAt']));
+        allow delete: if isValidId(presentationId) && isValidId(slideId) &&
+          (isAdmin() || (canOperateMedia() && get(/databases/$(database)/documents/presentations/$(presentationId)).data.ownerId == request.auth.uid));
+      }
+    }
+
+    match /events/{eventId} {
+      allow get: if isValidId(eventId) && isActiveMember();
+      allow list: if isActiveMember() && resource.data.isActive == true;
+      allow create: if isValidId(eventId) && canOperateMedia() &&
+        isValidServiceEvent(incoming()) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(eventId) && canOperateMedia() &&
+        isValidServiceEvent(incoming()) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (existing().status != 'archived' && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'eventType', 'eventDate', 'startTime', 'endTime', 'ministryId', 'status', 'notes', 'items', 'isActive', 'updatedAt']))
+        );
+      allow delete: if isValidId(eventId) && (isAdmin() || (canOperateMedia() && existing().ownerId == request.auth.uid));
+    }
+
+    match /mediaAssets/{assetId} {
+      allow get: if isValidId(assetId) && isActiveMember();
+      allow list: if isActiveMember() && resource.data.isActive == true;
+      allow create: if isValidId(assetId) && canOperateMedia() &&
+        isValidMediaAsset(incoming()) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(assetId) && canOperateMedia() &&
+        isValidMediaAsset(incoming()) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (isAdmin() || incoming().diff(existing()).affectedKeys().hasOnly(['title', 'category', 'tags', 'isActive', 'updatedAt']));
+      allow delete: if isValidId(assetId) && (isAdmin() || (canOperateMedia() && existing().ownerId == request.auth.uid));
+    }
+
+    match /obsTemplates/{templateId} {
+      allow get: if isValidId(templateId) && isActiveMember();
+      allow list: if isActiveMember() && resource.data.isActive == true;
+      allow create: if isValidId(templateId) && canOperateMedia() &&
+        isValidObsTemplate(incoming()) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(templateId) && canOperateMedia() &&
+        isValidObsTemplate(incoming()) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().updatedAt == request.time &&
+        (isAdmin() || incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'style', 'isDefault', 'isActive', 'updatedAt']));
+      allow delete: if isValidId(templateId) && isAdmin();
+    }
+
+    match /audioPlaylists/{playlistId} {
+      allow get: if isValidId(playlistId) && isActiveMember();
+      allow list: if isActiveMember() && resource.data.isActive == true;
+      allow create: if isValidId(playlistId) && canOperateMedia() &&
+        isValidAudioPlaylist(incoming()) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(playlistId) && canOperateMedia() &&
+        isValidAudioPlaylist(incoming()) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().updatedAt == request.time &&
+        (isAdmin() || incoming().diff(existing()).affectedKeys().hasOnly(['name', 'category', 'items', 'isActive', 'updatedAt']));
+      allow delete: if isValidId(playlistId) && isAdmin();
+    }
+
+    match /settings/{settingKey} {
+      allow get: if isValidId(settingKey) && (settingKey == 'public_bootstrap' || isActiveMember());
+      allow list: if isActiveMember();
+      allow create, update: if isValidId(settingKey) && isAdmin() &&
+        isValidSetting(incoming(), settingKey) &&
+        incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    match /auditLogs/{logId} {
+      allow get: if isValidId(logId) && (isAdmin() || (isActiveMember() && existing().userId == request.auth.uid));
+      allow list: if isAdmin() || (isActiveMember() && resource.data.userId == request.auth.uid);
+      allow create: if isValidId(logId) && isActiveMember() &&
+        isValidAuditLog(incoming()) &&
+        incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+
+    match /liveBroadcast/{docId} {
+      // Single non-PII live broadcast screen state document ('current') so OBS / Projection / Stage tabs sync immediately
+      allow get: if isValidId(docId) && docId == 'current';
+      allow list: if false;
+      allow create, update: if isValidId(docId) && docId == 'current' &&
+        canOperateMedia() &&
+        isValidLiveBroadcast(incoming()) &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    match /bibleChapters/{chapterId} {
+      allow get: if isValidId(chapterId) && isActiveMember();
+      allow list: if isActiveMember() && resource.data.isActive == true;
+      allow create: if isValidId(chapterId) && canOperateMedia() &&
+        isValidBibleChapter(incoming(), chapterId) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(chapterId) && canOperateMedia() &&
+        isValidBibleChapter(incoming(), chapterId) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().updatedAt == request.time &&
+        (isAdmin() || incoming().diff(existing()).affectedKeys().hasOnly(['verses', 'isActive', 'updatedAt']));
+      allow delete: if isValidId(chapterId) && isAdmin();
+    }
+  }
+}

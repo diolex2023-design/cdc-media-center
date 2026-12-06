@@ -1,6 +1,9 @@
+import { isCloudFirestoreConfigured } from './firebaseClient';
+
 // In-memory session token (never persisted to localStorage/sessionStorage for security)
 let memoryToken: string | null = null;
 let standaloneModeEnabled = false;
+let cloudModeEnabled = false;
 
 export function setAuthToken(token: string | null) {
   memoryToken = token;
@@ -16,6 +19,14 @@ export function isStandaloneModeEnabled(): boolean {
 
 export function setStandaloneModeEnabled(enabled: boolean): void {
   standaloneModeEnabled = enabled;
+}
+
+export function isCloudModeEnabled(): boolean {
+  return cloudModeEnabled;
+}
+
+export function setCloudModeEnabled(enabled: boolean): void {
+  cloudModeEnabled = enabled;
 }
 
 const API_BASE_URL = String((import.meta as any).env?.VITE_API_BASE_URL || '')
@@ -55,7 +66,12 @@ export class ApiError extends Error {
   }
 }
 
-async function runStandaloneRequest<T>(url: string, options: RequestInit): Promise<T> {
+async function runFallbackRequest<T>(url: string, options: RequestInit): Promise<T> {
+  if (isCloudFirestoreConfigured()) {
+    cloudModeEnabled = true;
+    const mod = await import('./firebaseCloud');
+    return mod.handleCloudApiRequest<T>(url, options);
+  }
   standaloneModeEnabled = true;
   const mod = await import('./vercelStandalone');
   mod.setStandaloneBrowserMode(true);
@@ -72,8 +88,8 @@ export async function apiFetch<T = any>(url: string, options: RequestInit = {}):
   }
 
   const isSameOriginApi = !API_BASE_URL && url.startsWith('/api/');
-  if (isSameOriginApi && standaloneModeEnabled) {
-    return runStandaloneRequest<T>(url, { ...options, headers });
+  if (isSameOriginApi && (cloudModeEnabled || standaloneModeEnabled)) {
+    return runFallbackRequest<T>(url, { ...options, headers });
   }
 
   let res: Response;
@@ -81,14 +97,14 @@ export async function apiFetch<T = any>(url: string, options: RequestInit = {}):
     res = await fetch(resolveApiUrl(url), { ...options, headers });
   } catch (err) {
     if (isSameOriginApi) {
-      return runStandaloneRequest<T>(url, { ...options, headers });
+      return runFallbackRequest<T>(url, { ...options, headers });
     }
     throw err;
   }
 
   const ct = (res.headers.get('content-type') || '').toLowerCase();
   if (isSameOriginApi && (ct.includes('text/html') || (res.status === 404 && !ct.includes('application/json')))) {
-    return runStandaloneRequest<T>(url, { ...options, headers });
+    return runFallbackRequest<T>(url, { ...options, headers });
   }
 
   if (!res.ok) {

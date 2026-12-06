@@ -46,17 +46,16 @@ La aplicación quedará disponible en `http://localhost:3000`.
 
 ## Despliegue en Vercel
 
-El proyecto está adaptado para ejecutarse directamente en Vercel sin configuración obligatoria de servidor externo:
+El proyecto está adaptado para ejecutarse directamente en Vercel con persistencia y sincronización **entre cualquier navegador y dispositivo**:
 
-1. **Modo Web Autónomo (por defecto en Vercel sin `VITE_API_BASE_URL`)**:
-   - `vercel.json` configura el frontend Vite + PWA con rewrites SPA para todas las rutas (`/projection`, `/obs/lyrics`, `/stage`, `/audio/secondary`) y encabezados sin caché obsoleta.
-   - Incluye funciones Serverless en `/api/health`, `/api/bibles/chapter` y `/api/media/youtube/search`.
-   - Al no detectar backend Node en el dominio, el navegador activa automáticamente **IndexedDB + Web Crypto + BroadcastChannel** para usuarios, canciones, presentaciones (`.pptx` directo en navegador), eventos, audio dual y proyección en vivo sincronizada entre ventanas/pestañas del mismo equipo.
+1. **Modo Nube Multi-Navegador (Firebase Auth + Firestore + Vercel Serverless)**:
+   - Cuando se despliega en Vercel sin `VITE_API_BASE_URL`, la aplicación detecta la configuración de `firebase-applet-config.json` y activa automáticamente **Google Sign-In + Cloud Firestore**.
+   - Todos los integrantes del ministerio pueden ingresar desde Chrome, Edge, Safari o dispositivos móviles con su cuenta de Google y compartir usuarios, roles, canciones, presentaciones (`.pptx` directo en navegador), eventos, plantillas OBS, listas de audio y **proyección en vivo en tiempo real** (`/projection`, `/obs/lyrics`, `/stage`, `/audio/secondary`).
+   - Las funciones Serverless en `/api/health`, `/api/bibles/chapter` y `/api/media/youtube/search` corren nativamente en Vercel.
+   - **Nota importante para Vercel**: agrega tu dominio `tu-proyecto.vercel.app` en Firebase Console → Authentication → Settings → **Authorized domains** para permitir el inicio de sesión con Google desde tu dominio de producción.
 
-2. **Modo Multi-dispositivo (opcional: Vercel + Backend Node persistente)**:
-   - Para sincronizar entre distintos equipos en red, usar fuente de navegador en OBS desde otra máquina, subir archivos pesados (>40 MB) o rasterizar PDF/PPT antiguos con LibreOffice:
-   - Despliega `server.ts` (`npm run build && npm start`) en Railway/Render/Fly/VPS con volumen (`CDC_DATA_DIR=/data`) y `CORS_ORIGIN=https://tu-proyecto.vercel.app`.
-   - En Vercel define `VITE_API_BASE_URL=https://tu-backend.up.railway.app`.
+2. **Modo Multi-dispositivo con Backend Node propio (opcional)**:
+   - Si además deseas subir videos/audio locales pesados (>480 KB) o rasterizar PDF/PPT antiguos con LibreOffice, despliega `server.ts` (`npm run build && npm start`) en Railway/Render/Fly/VPS y define `VITE_API_BASE_URL=https://tu-backend.up.railway.app` en Vercel.
 
 ## Variables de entorno
 
