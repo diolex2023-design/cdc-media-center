@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { AlignLeft, Check, LayoutGrid, Plus, Search, Trash2, Upload } from 'lucide-react';
-import { apiFetch } from '../services/api';
+import { apiFetch, resolveAssetUrl } from '../services/api';
 import { EditableSongSection, plainTextToSections, sectionsToPlainText } from '../utils/songLyrics';
 import { BibleData, BibleResourcePicker } from './BibleResourcePicker';
 import { YouTubeSearchPanel } from './YouTubeSearchPanel';
@@ -647,26 +647,37 @@ export const EventResourcePicker: React.FC<EventResourcePickerProps> = ({
           onVerseCreated={onRefreshLibrary}
           accent={accent}
         />
-      ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 max-h-56 overflow-y-auto pr-1">
-          {resourceTab === 'songs' &&
-            songs.map((s) => (
-              <button
-                key={s.id}
-                type="button"
-                onClick={() =>
-                  onAddResource('song', s.id, s.title, `Canción · Tonalidad ${s.musical_key}`)
-                }
-                className="text-left rounded-lg border border-[#1E2942] bg-[#070B12] px-3 py-2 flex items-center justify-between gap-2 hover:border-cyan-500/50"
-              >
+      ) : resourceTab === 'songs' ? (
+        <div className="space-y-1.5 max-h-60 overflow-y-auto pr-1">
+          {songs.map((s) => (
+            <button
+              key={s.id}
+              type="button"
+              onClick={() =>
+                onAddResource('song', s.id, s.title, `Canción · Tonalidad ${s.musical_key || 'G'} · ${s.bpm || 72} BPM`)
+              }
+              className="w-full text-left rounded-lg border border-[#1E2942] bg-[#070B12] px-3.5 py-2.5 flex items-center justify-between gap-3 hover:border-cyan-500/50 transition-colors"
+            >
+              <div className="min-w-0 flex items-center gap-3">
+                <div className="w-8 h-8 rounded-lg bg-cyan-500/15 border border-cyan-500/30 flex items-center justify-center text-cyan-300 font-bold text-xs shrink-0">
+                  {s.musical_key || '♪'}
+                </div>
                 <div className="min-w-0">
                   <div className="text-xs font-semibold text-white truncate">{s.title}</div>
-                  <div className="text-[11px] text-slate-400 truncate">{s.author || s.category}</div>
+                  <div className="text-[11px] text-slate-400 truncate">
+                    {s.author || 'Sin autor'} · {s.category || 'Adoración'} · {s.bpm || 72} BPM
+                  </div>
                 </div>
-                <Plus className="w-4 h-4 text-cyan-400 shrink-0" />
-              </button>
-            ))}
-
+              </div>
+              <div className="inline-flex items-center gap-1 rounded bg-cyan-500/20 px-2 py-1 text-[11px] font-semibold text-cyan-300 hover:bg-cyan-500/30 shrink-0">
+                <Plus className="w-3.5 h-3.5" />
+                Agregar
+              </div>
+            </button>
+          ))}
+        </div>
+      ) : (
+        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3 max-h-64 overflow-y-auto pr-1">
           {resourceTab === 'presentations' &&
             presentations.map((p) => (
               <button
@@ -680,13 +691,25 @@ export const EventResourcePicker: React.FC<EventResourcePickerProps> = ({
                     `Presentación · ${p.slides?.length || 0} diapositivas`
                   )
                 }
-                className="text-left rounded-lg border border-[#1E2942] bg-[#070B12] px-3 py-2 flex items-center justify-between gap-2 hover:border-cyan-500/50"
+                className="group text-left rounded-xl border border-[#1E2942] bg-[#070B12] overflow-hidden flex flex-col hover:border-cyan-500/60 transition-all shadow-lg"
               >
-                <div className="min-w-0">
-                  <div className="text-xs font-semibold text-white truncate">{p.title}</div>
-                  <div className="text-[11px] text-slate-400">{p.slides?.length || 0} diapositivas</div>
+                <div className="aspect-video w-full bg-gradient-to-br from-indigo-900 via-slate-900 to-[#0E1420] p-3 flex flex-col justify-between relative">
+                  <div className="flex items-center justify-between">
+                    <span className="rounded bg-black/60 px-1.5 py-0.5 text-[9px] font-semibold text-cyan-300">
+                      Presentación
+                    </span>
+                    <span className="rounded bg-cyan-500/20 px-1.5 py-0.5 text-[9px] font-semibold text-cyan-200">
+                      {p.slides?.length || 0} slides
+                    </span>
+                  </div>
+                  <div className="text-xs font-bold text-white truncate group-hover:text-cyan-300 transition-colors">
+                    {p.title}
+                  </div>
                 </div>
-                <Plus className="w-4 h-4 text-cyan-400 shrink-0" />
+                <div className="p-2.5 flex items-center justify-between bg-[#0E1420] border-t border-[#1E2942]">
+                  <span className="text-[11px] text-slate-400 truncate">{p.description || 'Diapositivas'}</span>
+                  <Plus className="w-4 h-4 text-cyan-400 shrink-0" />
+                </div>
               </button>
             ))}
 
@@ -698,13 +721,26 @@ export const EventResourcePicker: React.FC<EventResourcePickerProps> = ({
                   key={m.id}
                   type="button"
                   onClick={() => onAddResource('image', m.id, m.title, 'Imagen')}
-                  className="text-left rounded-lg border border-[#1E2942] bg-[#070B12] px-3 py-2 flex items-center justify-between gap-2 hover:border-cyan-500/50"
+                  className="group text-left rounded-xl border border-[#1E2942] bg-[#070B12] overflow-hidden flex flex-col hover:border-cyan-500/60 transition-all shadow-lg"
                 >
-                  <div className="min-w-0">
-                    <div className="text-xs font-semibold text-white truncate">{m.title}</div>
-                    <div className="text-[11px] text-slate-400">{m.category || 'Imagen'}</div>
+                  <div className="aspect-video w-full bg-slate-950 overflow-hidden relative">
+                    <img
+                      src={resolveAssetUrl(m.url)}
+                      alt={m.title}
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                    />
+                    <div className="absolute top-1 right-1 rounded bg-black/60 px-1.5 py-0.5 text-[9px] font-semibold text-cyan-300">
+                      Imagen
+                    </div>
                   </div>
-                  <Plus className="w-4 h-4 text-cyan-400 shrink-0" />
+                  <div className="p-2.5 flex items-center justify-between bg-[#0E1420] border-t border-[#1E2942]">
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold text-white truncate">{m.title}</div>
+                      <div className="text-[10px] text-slate-400 truncate">{m.category || 'Imagen'}</div>
+                    </div>
+                    <Plus className="w-4 h-4 text-cyan-400 shrink-0" />
+                  </div>
                 </button>
               ))}
 
@@ -716,13 +752,27 @@ export const EventResourcePicker: React.FC<EventResourcePickerProps> = ({
                   key={m.id}
                   type="button"
                   onClick={() => onAddResource('video', m.id, m.title, 'Video')}
-                  className="text-left rounded-lg border border-[#1E2942] bg-[#070B12] px-3 py-2 flex items-center justify-between gap-2 hover:border-cyan-500/50"
+                  className="group text-left rounded-xl border border-[#1E2942] bg-[#070B12] overflow-hidden flex flex-col hover:border-cyan-500/60 transition-all shadow-lg"
                 >
-                  <div className="min-w-0">
-                    <div className="text-xs font-semibold text-white truncate">{m.title}</div>
-                    <div className="text-[11px] text-slate-400">Video Local / Drive</div>
+                  <div className="aspect-video w-full bg-slate-950 overflow-hidden relative">
+                    <video
+                      src={resolveAssetUrl(m.url)}
+                      muted
+                      loop
+                      playsInline
+                      className="w-full h-full object-cover"
+                    />
+                    <div className="absolute top-1 right-1 rounded bg-black/60 px-1.5 py-0.5 text-[9px] font-semibold text-cyan-300">
+                      Video
+                    </div>
                   </div>
-                  <Plus className="w-4 h-4 text-cyan-400 shrink-0" />
+                  <div className="p-2.5 flex items-center justify-between bg-[#0E1420] border-t border-[#1E2942]">
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold text-white truncate">{m.title}</div>
+                      <div className="text-[10px] text-slate-400 truncate">Video Local</div>
+                    </div>
+                    <Plus className="w-4 h-4 text-cyan-400 shrink-0" />
+                  </div>
                 </button>
               ))}
 
@@ -734,13 +784,30 @@ export const EventResourcePicker: React.FC<EventResourcePickerProps> = ({
                   key={m.id}
                   type="button"
                   onClick={() => onAddResource('youtube', m.id, m.title, 'YouTube')}
-                  className="text-left rounded-lg border border-[#1E2942] bg-[#070B12] px-3 py-2 flex items-center justify-between gap-2 hover:border-cyan-500/50"
+                  className="group text-left rounded-xl border border-[#1E2942] bg-[#070B12] overflow-hidden flex flex-col hover:border-cyan-500/60 transition-all shadow-lg"
                 >
-                  <div className="min-w-0">
-                    <div className="text-xs font-semibold text-white truncate">{m.title}</div>
-                    <div className="text-[11px] text-slate-400 font-mono-tabular">{m.youtube_id}</div>
+                  <div className="aspect-video w-full bg-slate-950 overflow-hidden relative">
+                    {m.youtube_id ? (
+                      <img
+                        src={`https://img.youtube.com/vi/${encodeURIComponent(m.youtube_id)}/hqdefault.jpg`}
+                        alt={m.title}
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                      />
+                    ) : (
+                      <div className="w-full h-full flex items-center justify-center text-xs text-slate-500">YouTube</div>
+                    )}
+                    <div className="absolute top-1 right-1 rounded bg-red-600 px-1.5 py-0.5 text-[9px] font-semibold text-white">
+                      YouTube
+                    </div>
                   </div>
-                  <Plus className="w-4 h-4 text-cyan-400 shrink-0" />
+                  <div className="p-2.5 flex items-center justify-between bg-[#0E1420] border-t border-[#1E2942]">
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold text-white truncate">{m.title}</div>
+                      <div className="text-[10px] text-slate-400 font-mono-tabular truncate">{m.youtube_id}</div>
+                    </div>
+                    <Plus className="w-4 h-4 text-cyan-400 shrink-0" />
+                  </div>
                 </button>
               ))}
         </div>
@@ -748,3 +815,4 @@ export const EventResourcePicker: React.FC<EventResourcePickerProps> = ({
     </div>
   );
 };
+
