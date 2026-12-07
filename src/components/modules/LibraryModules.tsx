@@ -78,6 +78,14 @@ import {
 } from '../../services/googleDrive';
 
 // ---------------- SONGS MODULE ----------------
+const SANCTUARY_PRESETS = [
+  { id: 'b1', title: 'Rayo Dorado Adoración', url: '/src/assets/images/worship_golden_rays_1795892933164.jpg', type: 'image' },
+  { id: 'b2', title: 'Santuario Cian Profundo', url: '/src/assets/images/sanctuary_deep_cyan_1795892933091.jpg', type: 'image' },
+  { id: 'b3', title: 'Piedra Oscura Escritura', url: '/src/assets/images/scripture_dark_stone_1795892933441.jpg', type: 'image' },
+  { id: 'b4', title: 'Escenario Bienvenida', url: '/src/assets/images/church_welcome_stage_1795892934113.jpg', type: 'image' },
+  { id: 'b5', title: 'Azul Real Predicación', url: '/src/assets/images/sermon_royal_blue_1795892933267.jpg', type: 'image' },
+];
+
 export const SongsModule: React.FC<{
   onProject: (patch: Record<string, unknown>) => void;
 }> = ({ onProject }) => {
@@ -89,6 +97,10 @@ export const SongsModule: React.FC<{
   const [lyricsSplitMode, setLyricsSplitMode] = useState<LyricsSplitMode>('full');
   const [editMode, setEditMode] = useState<'slides' | 'text'>('slides');
   const [rawLyricsText, setRawLyricsText] = useState('');
+  const [mediaItems, setMediaItems] = useState<any[]>([]);
+  const [showPasteHelper, setShowPasteHelper] = useState(false);
+  const [pasteModalText, setPasteModalText] = useState('');
+  const [showBgPicker, setShowBgPicker] = useState(false);
 
   const load = async () => {
     try {
@@ -104,6 +116,7 @@ export const SongsModule: React.FC<{
 
   useEffect(() => {
     load();
+    apiFetch('/api/media').then(setMediaItems).catch(() => {});
   }, []);
 
   const filtered = songs.filter(
@@ -129,6 +142,7 @@ export const SongsModule: React.FC<{
     });
     setRawLyricsText(sectionsToPlainText(initialSections));
     setEditMode(viewMode);
+    setShowPasteHelper(false);
   };
 
   const switchEditMode = (target: 'slides' | 'text') => {
@@ -142,6 +156,18 @@ export const SongsModule: React.FC<{
       });
     }
     setEditMode(target);
+  };
+
+  const handleBulkPasteGenerate = () => {
+    if (!pasteModalText.trim()) return;
+    const generatedSections = plainTextToSections(pasteModalText, editing.sections || []);
+    setEditing({
+      ...editing,
+      sections: generatedSections,
+    });
+    setRawLyricsText(pasteModalText);
+    setShowPasteHelper(false);
+    setPasteModalText('');
   };
 
   const saveSong = async (e: React.FormEvent) => {
@@ -160,6 +186,21 @@ export const SongsModule: React.FC<{
     setEditing(null);
     load();
   };
+
+  const allBackgroundOptions = useMemo(() => {
+    const custom = (mediaItems || []).map((m) => ({
+      id: m.id,
+      title: m.name || 'Archivo multimedia',
+      url: m.url,
+      type: m.media_type || (m.url?.match(/\.(mp4|webm|mov|m4v)$/i) ? 'video' : 'image'),
+    }));
+    const seen = new Set<string>();
+    return [...SANCTUARY_PRESETS, ...custom].filter((item) => {
+      if (!item.url || seen.has(item.url)) return false;
+      seen.add(item.url);
+      return true;
+    });
+  }, [mediaItems]);
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
@@ -252,6 +293,120 @@ export const SongsModule: React.FC<{
                   placeholder="BPM"
                   className="w-20 rounded-lg border border-[#1E2942] bg-[#070B12] px-2.5 py-2 text-sm text-white font-mono-tabular"
                 />
+              </div>
+            </div>
+
+            {/* Background Picker & Bulk Paste Assistant Section */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 rounded-xl border border-[#1E2942] bg-[#070B12] p-3.5">
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold text-slate-300">Fondo Visual (Imagen o Video)</span>
+                  <button
+                    type="button"
+                    onClick={() => setShowBgPicker(!showBgPicker)}
+                    className="text-[11px] text-cyan-400 hover:underline inline-flex items-center gap-1"
+                  >
+                    <ImageIcon className="w-3.5 h-3.5" />
+                    {showBgPicker ? 'Ocultar Selector' : 'Cambiar Fondo'}
+                  </button>
+                </div>
+                <div className="flex items-center gap-3">
+                  <div className="w-24 h-14 rounded-lg overflow-hidden border border-[#1E2942] bg-slate-900 flex-shrink-0 relative">
+                    {editing.background_url?.match(/\.(mp4|webm|mov|m4v)$/i) ? (
+                      <video src={resolveAssetUrl(editing.background_url)} muted loop playsInline className="w-full h-full object-cover" />
+                    ) : (
+                      <img src={resolveAssetUrl(editing.background_url || SANCTUARY_PRESETS[0].url)} alt="Fondo" className="w-full h-full object-cover" />
+                    )}
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <input
+                      type="text"
+                      value={editing.background_url || ''}
+                      onChange={(e) => setEditing({ ...editing, background_url: e.target.value })}
+                      placeholder="URL o ruta del fondo..."
+                      className="w-full rounded-lg border border-[#1E2942] bg-[#0E1420] px-2.5 py-1.5 text-xs text-white truncate"
+                    />
+                    <div className="text-[10px] text-slate-400 mt-1">Soporta imágenes (.jpg, .png) y videos (.mp4).</div>
+                  </div>
+                </div>
+
+                {showBgPicker && (
+                  <div className="mt-3 space-y-2 border-t border-[#1E2942] pt-3 max-h-48 overflow-y-auto pr-1">
+                    <div className="text-[11px] font-semibold text-slate-400">Seleccionar de la Biblioteca y Prediseñados:</div>
+                    <div className="grid grid-cols-3 gap-2">
+                      {allBackgroundOptions.map((bg) => (
+                        <button
+                          type="button"
+                          key={bg.id || bg.url}
+                          onClick={() => {
+                            setEditing({ ...editing, background_url: bg.url });
+                            setShowBgPicker(false);
+                          }}
+                          className={`aspect-video rounded-md overflow-hidden border relative group transition-all ${
+                            editing.background_url === bg.url ? 'border-cyan-500 ring-1 ring-cyan-500' : 'border-[#1E2942] hover:border-cyan-400'
+                          }`}
+                          title={bg.title}
+                        >
+                          {bg.type === 'video' || bg.url.match(/\.(mp4|webm|mov|m4v)$/i) ? (
+                            <video src={resolveAssetUrl(bg.url)} muted loop playsInline className="w-full h-full object-cover" />
+                          ) : (
+                            <img src={resolveAssetUrl(bg.url)} alt={bg.title} className="w-full h-full object-cover" />
+                          )}
+                          <div className="absolute inset-x-0 bottom-0 bg-black/70 px-1 py-0.5 text-[9px] text-white truncate">
+                            {bg.title}
+                          </div>
+                          {bg.type === 'video' && (
+                            <div className="absolute top-1 right-1 bg-black/60 rounded px-1 text-[8px] text-cyan-300">Video</div>
+                          )}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div className="space-y-2 border-l border-[#1E2942] pl-3 md:pl-4">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold text-slate-300">Generador con Pegado de Letra</span>
+                  <button
+                    type="button"
+                    onClick={() => setShowPasteHelper(!showPasteHelper)}
+                    className="text-[11px] text-cyan-400 hover:underline inline-flex items-center gap-1"
+                  >
+                    <Wand2 className="w-3.5 h-3.5" />
+                    {showPasteHelper ? 'Cerrar Asistente' : 'Pegar Letra Completa'}
+                  </button>
+                </div>
+                <p className="text-xs text-slate-400 leading-relaxed">
+                  ¿Tienes la letra completa copiada? Pégala de golpe y la app creará automáticamente las diapositivas separadas por estrofas.
+                </p>
+                {showPasteHelper && (
+                  <div className="space-y-2 mt-2 pt-2 border-t border-[#1E2942]">
+                    <textarea
+                      rows={4}
+                      value={pasteModalText}
+                      onChange={(e) => setPasteModalText(e.target.value)}
+                      placeholder={'[Verso 1]\nTu gracia me rescató...\n\n[Coro]\nSanto, Santo es el Señor...'}
+                      className="w-full rounded-lg border border-[#1E2942] bg-[#0E1420] p-2 text-xs text-white"
+                    />
+                    <div className="flex justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setShowPasteHelper(false)}
+                        className="px-2.5 py-1 rounded border border-[#1E2942] text-[11px] text-slate-300 hover:text-white"
+                      >
+                        Cancelar
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleBulkPasteGenerate}
+                        className="px-3 py-1 rounded bg-cyan-500 text-slate-950 text-[11px] font-semibold hover:bg-cyan-400"
+                      >
+                        Generar Diapositivas
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
 
