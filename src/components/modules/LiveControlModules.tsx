@@ -942,7 +942,25 @@ export const ProjectionControlModule: React.FC<{
   });
   const [showResourcePicker, setShowResourcePicker] = useState(false);
   const [lyricsViewMode, setLyricsViewMode] = useState<'slides' | 'text'>('slides');
+  const [slideColumns, setSlideColumns] = useState<2 | 3 | 4>(() => {
+    try {
+      const saved = Number(localStorage.getItem('cdc_live_slide_columns'));
+      if (saved === 2 || saved === 3 || saved === 4) return saved;
+    } catch {
+      // ignore storage errors
+    }
+    return 2;
+  });
   const [localSplitMode, setLocalSplitMode] = useState<LyricsSplitMode>('full');
+
+  const handleSlideColumnsChange = (cols: 2 | 3 | 4) => {
+    setSlideColumns(cols);
+    try {
+      localStorage.setItem('cdc_live_slide_columns', String(cols));
+    } catch {
+      // ignore storage errors
+    }
+  };
 
   // Modular right panel & mobile view state
   const [rightTab, setRightTab] = useState<'style' | 'bible' | 'broadcast'>('style');
@@ -2190,6 +2208,30 @@ export const ProjectionControlModule: React.FC<{
                     Texto
                   </button>
                 </div>
+                {lyricsViewMode === 'slides' && (
+                  <div
+                    className="inline-flex items-center rounded-md border border-[#1E2942] bg-[#070B12] p-0.5"
+                    role="group"
+                    aria-label="Columnas de diapositivas"
+                    title="Cantidad de columnas para ver diapositivas"
+                  >
+                    {([2, 3, 4] as const).map((cols) => (
+                      <button
+                        key={cols}
+                        type="button"
+                        onClick={() => handleSlideColumnsChange(cols)}
+                        className={`rounded px-2 py-1 text-[11px] font-semibold font-mono-tabular whitespace-nowrap transition-colors ${
+                          slideColumns === cols
+                            ? 'bg-cyan-500 text-slate-950'
+                            : 'text-slate-300 hover:text-white'
+                        }`}
+                        title={`Ver en ${cols} columnas`}
+                      >
+                        {cols} col
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -2281,7 +2323,15 @@ export const ProjectionControlModule: React.FC<{
                 })}
               </div>
             ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-[420px] overflow-y-auto pr-1">
+              <div
+                className={`grid gap-2 max-h-[460px] overflow-y-auto pr-1 ${
+                  slideColumns === 4
+                    ? 'grid-cols-2 sm:grid-cols-4'
+                    : slideColumns === 3
+                    ? 'grid-cols-2 sm:grid-cols-3'
+                    : 'grid-cols-1 sm:grid-cols-2'
+                }`}
+              >
                 {itemSlides.map((sl: any) => {
                   const isLiveSlide =
                     proj?.itemId === sl.parent.id && proj?.slideIndex === sl.idx && proj?.mode === 'live';
@@ -2299,13 +2349,17 @@ export const ProjectionControlModule: React.FC<{
                           ? projectSongSection(sl.parent, sl.idx, selectedItemIdx)
                           : projectSlide(sl.parent, sl.idx, selectedItemIdx)
                       }
-                      className={`text-left rounded-lg border overflow-hidden transition-colors ${
+                      className={`text-left rounded-lg border overflow-hidden transition-colors min-w-0 ${
                         isLiveSlide
                           ? 'border-emerald-500 ring-1 ring-emerald-500/70'
                           : 'border-[#1E2942] hover:border-cyan-500/50'
                       }`}
                     >
-                      <div className="relative aspect-video bg-black flex flex-col items-center justify-center p-2.5 text-center overflow-hidden">
+                      <div
+                        className={`relative aspect-video bg-black flex flex-col items-center justify-center text-center overflow-hidden ${
+                          slideColumns === 4 ? 'p-1.5' : slideColumns === 3 ? 'p-2' : 'p-2.5'
+                        }`}
+                      >
                         {sl.kind === 'slide' && sl.slide?.render_mode === 'image_slide' && sl.slide?.slide_image_url ? (
                           <img
                             src={resolveAssetUrl(sl.slide.slide_image_url)}
@@ -2331,7 +2385,15 @@ export const ProjectionControlModule: React.FC<{
                               }`}
                             />
                             {sl.text?.trim() ? (
-                              <p className="relative z-10 text-xs font-semibold text-white whitespace-pre-line leading-snug line-clamp-4">
+                              <p
+                                className={`relative z-10 font-semibold text-white whitespace-pre-line ${
+                                  slideColumns === 4
+                                    ? 'text-[10px] leading-tight line-clamp-3'
+                                    : slideColumns === 3
+                                    ? 'text-[11px] leading-snug line-clamp-4'
+                                    : 'text-xs leading-snug line-clamp-4'
+                                }`}
+                              >
                                 {sl.text}
                               </p>
                             ) : null}
@@ -2339,15 +2401,19 @@ export const ProjectionControlModule: React.FC<{
                         )}
                       </div>
                       <div
-                        className={`flex items-center justify-between px-2.5 py-1.5 text-[11px] ${
+                        className={`flex items-center justify-between gap-1 px-2 py-1.5 text-[11px] ${
                           isLiveSlide ? 'bg-emerald-950/60' : 'bg-[#070B12]'
                         }`}
                       >
-                        <span className={isLiveSlide ? 'text-emerald-200 font-bold' : 'text-slate-300 font-semibold'}>
+                        <span
+                          className={`truncate font-mono-tabular ${
+                            isLiveSlide ? 'text-emerald-200 font-bold' : 'text-slate-300 font-semibold'
+                          }`}
+                        >
                           {sl.idx + 1} · {sl.label}
                         </span>
                         {isLiveSlide && (
-                          <span className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-bold bg-emerald-500/20 border border-emerald-500/40 text-emerald-300">
+                          <span className="inline-flex items-center rounded px-1 py-0.5 text-[9px] font-bold bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 shrink-0">
                             AL AIRE
                           </span>
                         )}
