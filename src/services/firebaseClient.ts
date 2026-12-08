@@ -9,6 +9,7 @@ import {
   type User,
 } from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore, type Firestore } from 'firebase/firestore';
+import { getStorage, type FirebaseStorage } from 'firebase/storage';
 import defaultFirebaseConfig from '../../firebase-applet-config.json';
 
 const env = (import.meta as any).env || {};
@@ -32,6 +33,34 @@ export const firebaseRuntimeConfig = {
   ).trim(),
 };
 
+export const FIREBASE_STORAGE_RULES_TEMPLATE = `rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+
+    match /media/{userId}/{mediaType}/{fileName} {
+      allow read: if request.auth != null && request.auth.token.email_verified == true;
+
+      allow create, update: if request.auth != null
+        && request.auth.token.email_verified == true
+        && request.auth.uid == userId
+        && mediaType in ['image', 'video', 'audio']
+        && fileName.size() <= 180
+        && (
+          (mediaType == 'image' && request.resource.size <= 25 * 1024 * 1024 && request.resource.contentType.matches('image/.*')) ||
+          (mediaType == 'audio' && request.resource.size <= 120 * 1024 * 1024 && request.resource.contentType.matches('audio/.*')) ||
+          (mediaType == 'video' && request.resource.size <= 300 * 1024 * 1024 && request.resource.contentType.matches('video/.*'))
+        );
+
+      allow delete: if request.auth != null
+        && request.auth.token.email_verified == true
+        && (request.auth.uid == userId || request.auth.token.email == 'diolex2023@gmail.com');
+    }
+  }
+}`;
+
 export function getDataModePreference(): 'auto' | 'firebase' | 'server' {
   const raw = String(env.VITE_DATA_MODE || 'auto')
     .trim()
@@ -54,9 +83,14 @@ export function isCloudFirestoreConfigured(): boolean {
   return isFirebaseAuthConfigured();
 }
 
+export function isFirebaseStorageConfigured(): boolean {
+  return isFirebaseAuthConfigured() && Boolean(firebaseRuntimeConfig.storageBucket);
+}
+
 let cachedApp: FirebaseApp | null = null;
 let cachedAuth: Auth | null = null;
 let cachedDb: Firestore | null = null;
+let cachedStorage: FirebaseStorage | null = null;
 let connectionTested = false;
 
 export function getFirebaseApp(): FirebaseApp | null {
@@ -86,6 +120,18 @@ export function getFirestoreDb(): Firestore | null {
       : getFirestore(app);
   }
   return cachedDb;
+}
+
+export function getFirebaseStorage(): FirebaseStorage | null {
+  if (!isFirebaseStorageConfigured()) return null;
+  const app = getFirebaseApp();
+  if (!app) return null;
+  if (!cachedStorage) {
+    const bucket = firebaseRuntimeConfig.storageBucket;
+    const bucketUrl = bucket.startsWith('gs://') ? bucket : `gs://${bucket}`;
+    cachedStorage = getStorage(app, bucketUrl);
+  }
+  return cachedStorage;
 }
 
 export async function testFirestoreConnection(): Promise<boolean> {

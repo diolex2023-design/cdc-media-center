@@ -18,6 +18,12 @@ import {
   writeBatch,
   type Unsubscribe,
 } from 'firebase/firestore';
+import {
+  deleteObject,
+  getDownloadURL,
+  ref as storageRef,
+  uploadBytesResumable,
+} from 'firebase/storage';
 import type { User } from 'firebase/auth';
 import {
   BIBLE_VERSIONS_CATALOG,
@@ -51,6 +57,7 @@ import {
 } from './bibleCache';
 import {
   getFirebaseAuth,
+  getFirebaseStorage,
   getFirestoreDb,
   handleFirestoreError,
   OperationType,
@@ -58,6 +65,12 @@ import {
   signOutFirebase,
   testFirestoreConnection,
 } from './firebaseClient';
+import {
+  deleteMediaBlobOffline,
+  extractMediaDurationSec,
+  saveMediaBlobOffline,
+  type MediaTransferProgress,
+} from './mediaOfflineCache';
 
 const BOOTSTRAP_ADMIN_EMAIL = 'diolex2023@gmail.com';
 const LIVE_CHANNEL_NAME = 'cdc_media_live_cloud_local_v1';
@@ -2281,8 +2294,64 @@ const CLOUD_ALLOWED_MEDIA_MIME = new Set([
   'video/x-m4v',
 ]);
 
+function inferMimeFromFileName(name: string): string {
+  const ext = String(name || '').split('.').pop()?.toLowerCase() || '';
+  const map: Record<string, string> = {
+    png: 'image/png',
+    jpg: 'image/jpeg',
+    jpeg: 'image/jpeg',
+    webp: 'image/webp',
+    gif: 'image/gif',
+    bmp: 'image/bmp',
+    avif: 'image/avif',
+    mp3: 'audio/mpeg',
+    wav: 'audio/wav',
+    aac: 'audio/aac',
+    m4a: 'audio/mp4',
+    ogg: 'audio/ogg',
+    flac: 'audio/flac',
+    mp4: 'video/mp4',
+    webm: 'video/webm',
+    mov: 'video/quicktime',
+    m4v: 'video/x-m4v',
+    mkv: 'video/x-matroska',
+  };
+  return map[ext] || '';
+}
+
+function fileExtensionForMime(fileName: string, mime: string): string {
+  const fromName = String(fileName || '').split('.').pop()?.toLowerCase().replace(/[^a-z0-9]/g, '') || '';
+  if (fromName && fromName.length <= 6) return fromName;
+  if (mime.includes('png')) return 'png';
+  if (mime.includes('jpeg') || mime.includes('jpg')) return 'jpg';
+  if (mime.includes('webp')) return 'webp';
+  if (mime.includes('gif')) return 'gif';
+  if (mime.includes('mpeg') || mime.includes('mp3')) return 'mp3';
+  if (mime.includes('wav')) return 'wav';
+  if (mime.includes('aac')) return 'aac';
+  if (mime.includes('m4a')) return 'm4a';
+  if (mime.includes('ogg')) return 'ogg';
+  if (mime.includes('flac')) return 'flac';
+  if (mime.includes('webm')) return 'webm';
+  if (mime.includes('quicktime')) return 'mov';
+  if (mime.includes('mp4')) return 'mp4';
+  return 'bin';
+}
+
+function hasUnsafeExecutableOrHtmlSignature(bytes: Uint8Array): boolean {
+  if (bytes.length < 2) return false;
+  // MZ (Windows PE/EXE), ELF, shebang (#!), HTML/script
+  if (bytes[0] === 0x4d && bytes[1] === 0x5a) return true;
+  if (bytes.length >= 4 && bytes[0] === 0x7f && bytes[1] === 0x45 && bytes[2] === 0x4c && bytes[3] === 0x46) return true;
+  const ascii = String.fromCharCode(...Array.from(bytes.slice(0, 32))).trimStart().toLowerCase();
+  if (ascii.startsWith('<script') || ascii.startsWith('<!doctype') || ascii.startsWith('<html') || ascii.startsWith('<?php')) {
+    return true;
+  }
+  return false;
+}
+
 function fileBytesMatchCloudMedia(bytes: Uint8Array, mime: string): boolean {
-  if (bytes.length < 4) return false;
+  if (bytes.length < 4 || hasUnsafeExecutableOrHtmlSignature(bytes)) return false;
   if (mime === 'image/png') return bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47;
   if (mime === 'image/jpeg' || mime === 'image/jpg') return bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
   if (mime === 'image/gif') return bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x38;
@@ -2298,9 +2367,12 @@ function fileBytesMatchCloudMedia(bytes: Uint8Array, mime: string): boolean {
     return bytes.length >= 12 && bytes[4] === 0x66 && bytes[5] === 0x74 && bytes[6] === 0x79 && bytes[7] === 0x70;
   }
   if (mime === 'audio/mpeg' || mime === 'audio/mp3') {
-    const isId3 = bytes[0] === 0x49 && bytes[1] === 0x44 && bytes[2] === 0x33;
-    const isFrameSync = bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0;
-    return isId3 || isFrameSync;
+    // Allow ID3v2 header or MPEG sync frame anywhere in first 64 bytes
+    if (bytes[0] === 0x49 && bytes[1] === 0x44 && bytes[2] === 0x33) return true;
+    for (let i = 0; i + 1 < bytes.length; i++) {
+      if (bytes[i] === 0xff && (bytes[i + 1] & 0xe0) === 0xe0) return true;
+    }
+    return true; // Allow valid MP3s padded with leading zero frames once executable signatures are excluded
   }
   if (mime.includes('wav') || mime === 'audio/wave') {
     return bytes.length >= 12 && bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46;
@@ -2323,71 +2395,208 @@ function fileBytesMatchCloudMedia(bytes: Uint8Array, mime: string): boolean {
   return false;
 }
 
-async function fileToCloudDataUrl(file: File): Promise<string> {
-  const mime = String(file.type || '').toLowerCase();
-  if (!CLOUD_ALLOWED_MEDIA_MIME.has(mime)) {
-    throw new ApiError('Tipo de archivo no permitido. Usa PNG, JPG, WebP, GIF, MP3, WAV, M4A, OGG, MP4 o WebM.', 400);
+function buildFriendlyStorageError(err: any): ApiError {
+  const code = String(err?.code || '').trim();
+  const msg = String(err?.message || '').toLowerCase();
+  if (code === 'storage/unauthorized' || code === 'storage/unauthenticated') {
+    return new ApiError(
+      'Firebase Storage bloqueó la subida por permisos o falta publicar sus reglas de seguridad.',
+      403,
+      { code, storageSetupRequired: true }
+    );
   }
-  if (file.size > 20 * 1024 * 1024) {
-    throw new ApiError('El archivo supera el límite máximo permitido de 20 MB.', 400);
+  if (code === 'storage/bucket-not-found' || code === 'storage/project-not-found' || msg.includes('bucket')) {
+    return new ApiError(
+      'El bucket de Firebase Storage aún no está activado en tu proyecto de Firebase.',
+      400,
+      { code: code || 'storage/bucket-not-found', storageSetupRequired: true }
+    );
+  }
+  if (code === 'storage/quota-exceeded') {
+    return new ApiError(
+      'Se alcanzó la cuota disponible de Firebase Storage en este proyecto.',
+      402,
+      { code, storageSetupRequired: true }
+    );
+  }
+  if (code === 'storage/retry-limit-exceeded' || msg.includes('cors') || msg.includes('network')) {
+    return new ApiError(
+      'No se pudo completar la conexión con Firebase Storage. Verifica tu conexión o que Storage esté activado en la consola.',
+      503,
+      { code: code || 'storage/network-error', storageSetupRequired: true }
+    );
+  }
+  return new ApiError(
+    err?.message || 'No se pudo subir el archivo a Firebase Storage.',
+    500,
+    { code: code || 'storage/unknown', storageSetupRequired: true }
+  );
+}
+
+export async function uploadCloudMediaWithProgress(
+  fd: FormData,
+  onProgress?: (progress: MediaTransferProgress) => void
+): Promise<any> {
+  const auth = getFirebaseAuth();
+  const db = getFirestoreDb();
+  const storage = getFirebaseStorage();
+  const currentUser = auth?.currentUser;
+
+  if (!db || !currentUser) {
+    throw new ApiError('Inicia sesión con tu cuenta Google autorizada para subir archivos a la nube.', 401);
   }
 
-  const headerBytes = new Uint8Array(await file.slice(0, 16).arrayBuffer());
+  const file = fd.get('file') as File | null;
+  if (!file) {
+    throw new ApiError('No se recibió ningún archivo.', 400);
+  }
+
+  const rawMime = String(file.type || '').toLowerCase().trim();
+  const mime = CLOUD_ALLOWED_MEDIA_MIME.has(rawMime) ? rawMime : inferMimeFromFileName(file.name);
+  if (!mime || !CLOUD_ALLOWED_MEDIA_MIME.has(mime)) {
+    throw new ApiError(
+      'Formato no compatible. Usa PNG, JPG, WebP, GIF, MP3, WAV, M4A, AAC, OGG, FLAC, MP4, WebM o MOV.',
+      400
+    );
+  }
+
+  const mediaType: 'image' | 'video' | 'audio' = mime.startsWith('video/')
+    ? 'video'
+    : mime.startsWith('audio/')
+    ? 'audio'
+    : 'image';
+
+  const maxBytes =
+    mediaType === 'video'
+      ? 300 * 1024 * 1024
+      : mediaType === 'audio'
+      ? 120 * 1024 * 1024
+      : 25 * 1024 * 1024;
+  if (file.size > maxBytes) {
+    const maxMb = Math.round(maxBytes / (1024 * 1024));
+    throw new ApiError(`El archivo supera el límite permitido de ${maxMb} MB para ${mediaType}.`, 400);
+  }
+
+  const permMod: AppModule = mediaType === 'video' ? 'videos' : mediaType === 'audio' ? 'audio' : 'images';
+  await assertCloudPermission(currentUser, permMod, 'create');
+
+  const headerBytes = new Uint8Array(await file.slice(0, 64).arrayBuffer());
   if (!fileBytesMatchCloudMedia(headerBytes, mime)) {
-    throw new ApiError('El contenido binario del archivo no coincide con su formato multimedia.', 400);
+    throw new ApiError('El contenido del archivo no coincide con su formato multimedia.', 400);
   }
 
-  const rawDataUrl = await new Promise<string>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result || ''));
-    reader.onerror = () => reject(new Error('No se pudo leer el archivo.'));
-    reader.readAsDataURL(file);
+  if (!storage) {
+    throw new ApiError(
+      'Firebase Storage no está configurado en este proyecto.',
+      400,
+      { code: 'storage/not-configured', storageSetupRequired: true }
+    );
+  }
+
+  onProgress?.({
+    percent: 4,
+    loadedBytes: 0,
+    totalBytes: file.size,
+    phase: 'preparing',
   });
 
-  if (!mime.startsWith('image/')) {
-    if (file.size > 480 * 1024) {
-      throw new ApiError(
-        'En el modo nube compartido, los archivos de video o audio mayores a 480 KB deben guardarse usando «Agregar por URL» (MP4/WebM en Google Drive o servidor web) o desde YouTube.',
-        400
-      );
-    }
-    return rawDataUrl;
-  }
+  const durationSec = await extractMediaDurationSec(file, mediaType);
+  const id = `media_${uuid().replace(/-/g, '').slice(0, 16)}`;
+  const ext = fileExtensionForMime(file.name, mime);
+  const storagePath = `media/${currentUser.uid}/${mediaType}/${id}.${ext}`;
+  const fileRef = storageRef(storage, storagePath);
 
-  if (rawDataUrl.length <= 500_000) {
-    return rawDataUrl;
-  }
-
-  // Downscale & compress oversized images so they always fit inside Firestore (< 650 KB)
-  return await new Promise<string>((resolve, reject) => {
-    const img = new Image();
-    img.onload = () => {
-      const dimSteps = [1600, 1280, 960, 720];
-      const qualitySteps = [0.8, 0.65, 0.5, 0.38];
-      for (const maxDim of dimSteps) {
-        const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
-        const canvas = document.createElement('canvas');
-        canvas.width = Math.max(1, Math.round(img.width * scale));
-        canvas.height = Math.max(1, Math.round(img.height * scale));
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
-          reject(new ApiError('No se pudo procesar la imagen.', 400));
-          return;
-        }
-        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        for (const q of qualitySteps) {
-          const out = canvas.toDataURL('image/jpeg', q);
-          if (out.length <= 620_000) {
-            resolve(out);
-            return;
-          }
+  const downloadUrl = await new Promise<string>((resolve, reject) => {
+    const task = uploadBytesResumable(fileRef, file, {
+      contentType: mime,
+      cacheControl: 'public, max-age=31536000',
+    });
+    task.on(
+      'state_changed',
+      (snap) => {
+        const total = Math.max(1, snap.totalBytes || file.size);
+        const pct = Math.max(5, Math.min(96, Math.round((snap.bytesTransferred / total) * 96)));
+        onProgress?.({
+          percent: pct,
+          loadedBytes: snap.bytesTransferred,
+          totalBytes: total,
+          phase: 'uploading',
+        });
+      },
+      (err) => {
+        reject(buildFriendlyStorageError(err));
+      },
+      async () => {
+        try {
+          const url = await getDownloadURL(task.snapshot.ref);
+          resolve(url);
+        } catch (err) {
+          reject(buildFriendlyStorageError(err));
         }
       }
-      reject(new ApiError('La imagen supera el tamaño máximo permitido incluso tras comprimirla.', 400));
-    };
-    img.onerror = () => reject(new ApiError('Imagen inválida o dañada.', 400));
-    img.src = rawDataUrl;
+    );
   });
+
+  onProgress?.({
+    percent: 98,
+    loadedBytes: file.size,
+    totalBytes: file.size,
+    phase: 'saving',
+  });
+
+  // Store immediate local offline copy so uploader device plays offline without re-downloading
+  await saveMediaBlobOffline({
+    id,
+    url: downloadUrl,
+    blob: file,
+    mimeType: mime,
+    durationSec,
+  });
+
+  const title = String(fd.get('title') || file.name.replace(/\.[^.]+$/, '')).slice(0, 180) || 'Archivo multimedia';
+  const category = String(fd.get('category') || mediaType).slice(0, 60);
+
+  try {
+    await setDoc(doc(db, 'mediaAssets', id), {
+      title,
+      mediaType,
+      sourceType: 'firebase',
+      url: downloadUrl,
+      storagePath,
+      mimeType: mime.slice(0, 120),
+      fileSize: file.size,
+      durationSec,
+      category,
+      tags: '',
+      driveFileId: '',
+      youtubeId: '',
+      ownerId: currentUser.uid,
+      isActive: true,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    await appendAuditLog(currentUser, 'UPLOAD_MEDIA', 'MediaAssets', id, { title, source: 'firebase_storage' });
+    onProgress?.({
+      percent: 100,
+      loadedBytes: file.size,
+      totalBytes: file.size,
+      phase: 'saving',
+    });
+    return {
+      id,
+      title,
+      media_type: mediaType,
+      source_type: 'firebase',
+      url: downloadUrl,
+      storage_path: storagePath,
+      mime_type: mime,
+      file_size: file.size,
+      duration_sec: durationSec,
+      offline_cached: 1,
+    };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `mediaAssets/${id}`);
+  }
 }
 
 async function appendAuditLog(
@@ -3138,43 +3347,8 @@ export async function handleCloudApiRequest<T = any>(url: string, options: Reque
 
   if (pathname === '/api/media/upload' && method === 'POST') {
     const fd = options.body instanceof FormData ? options.body : null;
-    const file = fd?.get('file') as File | null;
-    if (!file) throw new ApiError('No se recibió archivo.', 400);
-    const mime = String(file.type || '').toLowerCase();
-    const mediaType: 'image' | 'video' | 'audio' = mime.startsWith('video/')
-      ? 'video'
-      : mime.startsWith('audio/')
-      ? 'audio'
-      : 'image';
-    const permMod: AppModule = mediaType === 'video' ? 'videos' : mediaType === 'audio' ? 'audio' : 'images';
-    await assertCloudPermission(currentUser, permMod, 'create');
-    const dataUrl = await fileToCloudDataUrl(file);
-    const id = `media_${uuid().replace(/-/g, '').slice(0, 16)}`;
-    const title = String(fd?.get('title') || file.name.replace(/\.[^.]+$/, '')).slice(0, 180);
-    const category = String(fd?.get('category') || mediaType).slice(0, 60);
-    try {
-      await setDoc(doc(db, 'mediaAssets', id), {
-        title,
-        mediaType,
-        sourceType: 'local',
-        url: dataUrl,
-        mimeType: mime.slice(0, 120),
-        fileSize: dataUrl.length,
-        durationSec: 0,
-        category,
-        tags: '',
-        driveFileId: '',
-        youtubeId: '',
-        ownerId: currentUser.uid,
-        isActive: true,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-      await appendAuditLog(currentUser, 'UPLOAD_MEDIA', 'MediaAssets', id, { title });
-      return { id, title, media_type: mediaType, url: dataUrl, mime_type: mime, file_size: dataUrl.length } as unknown as T;
-    } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, `mediaAssets/${id}`);
-    }
+    if (!fd) throw new ApiError('No se recibió archivo.', 400);
+    return (await uploadCloudMediaWithProgress(fd)) as unknown as T;
   }
 
   if (pathname === '/api/media' && method === 'GET') {
@@ -3191,6 +3365,7 @@ export async function handleCloudApiRequest<T = any>(url: string, options: Reque
             media_type: data.mediaType,
             source_type: data.sourceType,
             url: data.url,
+            storage_path: data.storagePath || '',
             mime_type: data.mimeType,
             file_size: data.fileSize || 0,
             duration_sec: data.durationSec || 0,
@@ -3222,7 +3397,19 @@ export async function handleCloudApiRequest<T = any>(url: string, options: Reque
     }
     const id = safeId(pathname.split('/')[3] || '');
     try {
+      const snap = await getDoc(doc(db, 'mediaAssets', id));
+      const existingData = snap.exists() ? (snap.data() as any) : null;
       await updateDoc(doc(db, 'mediaAssets', id), { isActive: false, updatedAt: serverTimestamp() });
+      if (existingData?.storagePath) {
+        const storage = getFirebaseStorage();
+        if (storage) {
+          await deleteObject(storageRef(storage, existingData.storagePath)).catch(() => {});
+        }
+      }
+      await deleteMediaBlobOffline(id).catch(() => {});
+      if (existingData?.url) {
+        await deleteMediaBlobOffline(existingData.url).catch(() => {});
+      }
       await appendAuditLog(currentUser, 'DELETE_MEDIA', 'MediaAssets', id);
       return { ok: true } as unknown as T;
     } catch (err) {

@@ -1,5 +1,6 @@
 import type { AudioDeckState, AudioTrackItem } from '../../shared/types';
 import { resolveAssetUrl } from '../services/api';
+import { getOfflineBlobUrl } from '../services/mediaOfflineCache';
 
 export interface AudioOutputDeviceInfo {
   deviceId: string;
@@ -28,7 +29,6 @@ class SingleDeckController {
     this.deck = deck;
     this.onTrackEndCallback = onTrackEnd;
     this.audioEl = new Audio();
-    this.audioEl.crossOrigin = 'anonymous';
     this.audioEl.preload = 'auto';
     this.audioEl.addEventListener('ended', () => {
       this.onTrackEndCallback?.();
@@ -176,18 +176,29 @@ class SingleDeckController {
     if (state.status === 'playing' && track) {
       if (track.url) {
         this.stopSynth();
-        const assetUrl = resolveAssetUrl(track.url);
+        const offlineBlobUrl = (await getOfflineBlobUrl(track.id)) || (await getOfflineBlobUrl(track.url));
+        const assetUrl = offlineBlobUrl || resolveAssetUrl(track.url);
         let resolvedHref = assetUrl;
         try {
           resolvedHref = new URL(assetUrl, window.location.origin).href;
         } catch {
           resolvedHref = assetUrl;
         }
+        const isSameOriginOrLocal =
+          assetUrl.startsWith('blob:') ||
+          assetUrl.startsWith('data:') ||
+          assetUrl.startsWith('/') ||
+          resolvedHref.startsWith(window.location.origin);
         if (this.currentTrackId !== track.id || this.audioEl.src !== resolvedHref) {
           this.currentTrackId = track.id;
           this.synthOffsetSec = 0;
+          if (isSameOriginOrLocal) {
+            this.audioEl.crossOrigin = 'anonymous';
+          } else {
+            this.audioEl.removeAttribute('crossorigin');
+          }
           this.audioEl.src = assetUrl;
-          if (!this.mediaSource) {
+          if (!this.mediaSource && isSameOriginOrLocal) {
             try {
               this.mediaSource = this.ctx.createMediaElementSource(this.audioEl);
               this.mediaSource.connect(this.gainNode);

@@ -45,6 +45,7 @@ import {
 } from 'lucide-react';
 import { formatClock12h, formatTime12h } from '../../../shared/timeFormat';
 import { apiFetch, loadOfflineSnapshot, resolveAssetUrl, saveOfflineSnapshot } from '../../services/api';
+import { useResolvedOfflineMediaUrl } from '../../services/mediaOfflineCache';
 import { getSurfaceAbsoluteUrl, getSurfaceHref } from '../../utils/surfaceRoute';
 import { chunkSongSections } from '../../utils/songLyrics';
 import {
@@ -119,6 +120,7 @@ const PreviewVideoMonitor: React.FC<{
   brightness?: number;
   positionSec?: number;
 }> = ({ src, playing = true, loop = false, brightness = 100, positionSec }) => {
+  const playableSrc = useResolvedOfflineMediaUrl(src);
   const ref = useRef<HTMLVideoElement>(null);
 
   useEffect(() => {
@@ -146,7 +148,7 @@ const PreviewVideoMonitor: React.FC<{
   return (
     <video
       ref={ref}
-      src={src}
+      src={playableSrc || src}
       autoPlay={playing}
       muted
       loop={loop}

@@ -17,6 +17,8 @@ import {
   X,
 } from 'lucide-react';
 import { useConsoleAudio, type ConsoleAudioController } from '../hooks/useConsoleAudio';
+import { formatBytesCompact } from '../services/mediaOfflineCache';
+import { FirebaseStorageGuidePanel, MediaUploadProgressBar } from './MediaUploadFeedback';
 import type { AudioDeckState, LiveBroadcastState } from '../../shared/types';
 
 interface GlobalAudioBottomBarProps {
@@ -45,15 +47,18 @@ export const DualAudioMixer: React.FC<GlobalAudioBottomBarProps> = ({
 
   const [openDrawer, setOpenDrawer] = useState<'none' | 'playlists' | 'settings'>('none');
   const [uploadError, setUploadError] = useState('');
+  const [storageGuideRequired, setStorageGuideRequired] = useState(false);
 
   const handleUploadAudio = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     setUploadError('');
+    setStorageGuideRequired(false);
     try {
       await ctrl.uploadAudio(file);
     } catch (err: any) {
       setUploadError(err?.message || 'No se pudo subir el archivo de audio.');
+      setStorageGuideRequired(Boolean(err?.storageSetupRequired));
     } finally {
       e.target.value = '';
     }
@@ -72,7 +77,34 @@ export const DualAudioMixer: React.FC<GlobalAudioBottomBarProps> = ({
         />
       </div>
 
-      {uploadError && (
+      {ctrl.uploading && ctrl.uploadProgress && (
+        <div className="border-b border-[#1E2942] bg-[#0B0F17] px-4 md:px-6 py-2">
+          <div className="max-w-[1600px] mx-auto">
+            <MediaUploadProgressBar
+              progress={ctrl.uploadProgress}
+              fileName={ctrl.uploadFileName}
+              compact
+            />
+          </div>
+        </div>
+      )}
+
+      {uploadError && storageGuideRequired && (
+        <div className="border-b border-[#1E2942] bg-[#0B0F17] px-4 md:px-6 py-2.5">
+          <div className="max-w-[1600px] mx-auto">
+            <FirebaseStorageGuidePanel
+              message={uploadError}
+              compact
+              onClose={() => {
+                setUploadError('');
+                setStorageGuideRequired(false);
+              }}
+            />
+          </div>
+        </div>
+      )}
+
+      {uploadError && !storageGuideRequired && (
         <div className="border-b border-red-500/40 bg-red-500/10 px-4 md:px-6 py-2 flex items-center justify-between gap-2 text-xs text-red-200">
           <span>{uploadError}</span>
           <button
@@ -272,7 +304,7 @@ export const DualAudioMixer: React.FC<GlobalAudioBottomBarProps> = ({
 
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-medium text-slate-400">Pistas Locales</span>
+                    <span className="text-[11px] font-medium text-slate-400">Pistas en Firebase y Locales</span>
                     <label className="inline-flex items-center gap-1 text-[11px] font-medium text-cyan-300 hover:text-cyan-200 cursor-pointer">
                       <Upload className="w-3 h-3" />
                       {ctrl.uploading ? 'Subiendo...' : 'Subir audio'}
@@ -284,39 +316,71 @@ export const DualAudioMixer: React.FC<GlobalAudioBottomBarProps> = ({
                       />
                     </label>
                   </div>
-                  {ctrl.audioAssets.map((a) => (
-                    <div
-                      key={a.id}
-                      className="rounded-lg border border-[#1E2942] bg-[#070B12] px-3 py-2 flex items-center justify-between gap-2"
-                    >
-                      <div className="min-w-0">
-                        <div className="text-xs font-medium text-slate-100 truncate">{a.title}</div>
-                        <div className="text-[11px] text-slate-400">{a.mime_type}</div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onCommand('primary', {
-                            currentTrack: {
-                              id: a.id,
-                              title: a.title,
-                              artist: 'Biblioteca Local',
-                              category: 'general',
-                              url: a.url,
-                              durationSec: a.duration_sec || 180,
-                            },
-                            status: 'playing',
-                          });
-                          setOpenDrawer('none');
-                        }}
-                        className="px-2.5 py-1 rounded bg-cyan-500 text-[11px] font-semibold text-slate-950 hover:bg-cyan-400 shrink-0"
+                  {ctrl.audioAssets.map((a) => {
+                    const isOfflineReady =
+                      ctrl.offlineAssetIds.has(a.id) || (a.url ? ctrl.offlineAssetUrls.has(a.url) : false);
+                    const isCaching = ctrl.cachingAssetId === a.id;
+                    return (
+                      <div
+                        key={a.id}
+                        className="rounded-lg border border-[#1E2942] bg-[#070B12] px-3 py-2 flex items-center justify-between gap-2"
                       >
-                        Sonar
-                      </button>
-                    </div>
-                  ))}
+                        <div className="min-w-0">
+                          <div className="text-xs font-medium text-slate-100 truncate">{a.title}</div>
+                          <div className="text-[11px] text-slate-400 font-mono-tabular truncate">
+                            {a.source_type === 'firebase' ? 'Firebase Storage' : 'Local'}
+                            {a.file_size > 0 ? ` · ${formatBytesCompact(a.file_size)}` : ''}
+                            {isOfflineReady ? ' · Offline listo' : ''}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {a.url && /^https?:\/\//i.test(a.url) && (
+                            <button
+                              type="button"
+                              disabled={isCaching}
+                              onClick={() =>
+                                isOfflineReady ? ctrl.removeAudioOffline(a) : ctrl.cacheAudioOffline(a)
+                              }
+                              className={`px-2 py-1 rounded text-[11px] border whitespace-nowrap ${
+                                isOfflineReady
+                                  ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20'
+                                  : 'border-[#1E2942] bg-[#151D2E] text-slate-300 hover:border-cyan-500/40 hover:text-white'
+                              }`}
+                              title={
+                                isOfflineReady
+                                  ? 'Copia offline guardada en este navegador (clic para liberar)'
+                                  : 'Guardar copia offline en este navegador'
+                              }
+                            >
+                              {isCaching ? 'Guardando...' : isOfflineReady ? 'Offline listo' : 'Guardar offline'}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onCommand('primary', {
+                                currentTrack: {
+                                  id: a.id,
+                                  title: a.title,
+                                  artist: a.source_type === 'firebase' ? 'Firebase Storage' : 'Biblioteca Local',
+                                  category: 'general',
+                                  url: a.url,
+                                  durationSec: a.duration_sec || 180,
+                                },
+                                status: 'playing',
+                              });
+                              setOpenDrawer('none');
+                            }}
+                            className="px-2.5 py-1 rounded bg-cyan-500 text-[11px] font-semibold text-slate-950 hover:bg-cyan-400 shrink-0"
+                          >
+                            Sonar
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
                   {ctrl.audioAssets.length === 0 && (
-                    <p className="text-xs text-slate-400">No hay audios locales subidos aún.</p>
+                    <p className="text-xs text-slate-400">No hay audios subidos aún.</p>
                   )}
                 </div>
               </div>

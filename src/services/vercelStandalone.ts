@@ -1999,6 +1999,7 @@ export async function handleStandaloneApiRequest<T = any>(url: string, options: 
     const ts = nowIso();
     const title = String(fd?.get('title') || file.name.replace(/\.[^.]+$/, ''));
     const category = String(fd?.get('category') || mediaType);
+    const durationSec = Math.max(0, Number(fd?.get('durationSec') || 0) || 0);
     db.mediaAssets.unshift({
       id,
       title,
@@ -2007,7 +2008,7 @@ export async function handleStandaloneApiRequest<T = any>(url: string, options: 
       url: dataUrl,
       mime_type: mime,
       file_size: file.size,
-      duration_sec: 0,
+      duration_sec: durationSec,
       category,
       tags: '',
       drive_file_id: '',
@@ -2018,7 +2019,7 @@ export async function handleStandaloneApiRequest<T = any>(url: string, options: 
     });
     addAudit(db, user, 'UPLOAD_MEDIA', 'MediaAssets', id, { title });
     await saveDb(db);
-    return { id, title, media_type: mediaType, url: dataUrl, mime_type: mime, file_size: file.size } as unknown as T;
+    return { id, title, media_type: mediaType, url: dataUrl, mime_type: mime, file_size: file.size, duration_sec: durationSec } as unknown as T;
   }
 
   if (pathname === '/api/media' && method === 'GET') {
@@ -2031,7 +2032,13 @@ export async function handleStandaloneApiRequest<T = any>(url: string, options: 
 
   if (pathname.startsWith('/api/media/') && method === 'DELETE') {
     const id = pathname.split('/')[3];
+    const target = db.mediaAssets.find((m) => m.id === id);
     db.mediaAssets = db.mediaAssets.filter((m) => m.id !== id);
+    const { deleteMediaBlobOffline } = await import('./mediaOfflineCache');
+    await deleteMediaBlobOffline(id).catch(() => {});
+    if (target?.url) {
+      await deleteMediaBlobOffline(target.url).catch(() => {});
+    }
     addAudit(db, user, 'DELETE_MEDIA', 'MediaAssets', id);
     await saveDb(db);
     return { ok: true } as unknown as T;

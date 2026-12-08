@@ -230,11 +230,12 @@ service cloud.firestore {
 
     function isValidMediaAsset(data) {
       return data.keys().hasAll(['title', 'mediaType', 'sourceType', 'url', 'mimeType', 'fileSize', 'durationSec', 'category', 'tags', 'driveFileId', 'youtubeId', 'ownerId', 'isActive', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['title', 'mediaType', 'sourceType', 'url', 'mimeType', 'fileSize', 'durationSec', 'category', 'tags', 'driveFileId', 'youtubeId', 'ownerId', 'isActive', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['title', 'mediaType', 'sourceType', 'url', 'storagePath', 'mimeType', 'fileSize', 'durationSec', 'category', 'tags', 'driveFileId', 'youtubeId', 'ownerId', 'isActive', 'createdAt', 'updatedAt']) &&
         data.title is string && data.title.size() >= 1 && data.title.size() <= 180 &&
         data.mediaType in ['image', 'video', 'audio', 'youtube'] &&
-        data.sourceType in ['local', 'youtube', 'drive', 'url'] &&
+        data.sourceType in ['local', 'youtube', 'drive', 'url', 'firebase'] &&
         data.url is string && data.url.size() <= 750000 && isSafeMediaUrl(data.url, true) &&
+        (!('storagePath' in data) || (data.storagePath is string && data.storagePath.size() <= 500 && (data.storagePath == '' || data.storagePath.matches('^media/[a-zA-Z0-9_\\-]+/(image|video|audio)/[a-zA-Z0-9_\\-.]+$')))) &&
         data.mimeType is string && data.mimeType.size() <= 120 &&
         data.fileSize is number && data.fileSize >= 0 &&
         data.durationSec is number && data.durationSec >= 0 &&

@@ -1,0 +1,29 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    // Bloquear todo por defecto
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+
+    // Archivos multimedia de la congregación organizados por usuario y tipo
+    match /media/{userId}/{mediaType}/{fileName} {
+      allow read: if request.auth != null && request.auth.token.email_verified == true;
+
+      allow create, update: if request.auth != null
+        && request.auth.token.email_verified == true
+        && request.auth.uid == userId
+        && mediaType in ['image', 'video', 'audio']
+        && fileName.size() <= 180
+        && (
+          (mediaType == 'image' && request.resource.size <= 25 * 1024 * 1024 && request.resource.contentType.matches('image/.*')) ||
+          (mediaType == 'audio' && request.resource.size <= 120 * 1024 * 1024 && request.resource.contentType.matches('audio/.*')) ||
+          (mediaType == 'video' && request.resource.size <= 300 * 1024 * 1024 && request.resource.contentType.matches('video/.*'))
+        );
+
+      allow delete: if request.auth != null
+        && request.auth.token.email_verified == true
+        && (request.auth.uid == userId || request.auth.token.email == 'diolex2023@gmail.com');
+    }
+  }
+}

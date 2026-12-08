@@ -4,6 +4,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import { SlideCanvasRenderer } from '../components/presentations/SlideCanvasRenderer';
 import { useMediaSocket } from '../hooks/useMediaSocket';
 import { resolveAssetUrl } from '../services/api';
+import { useResolvedOfflineMediaUrl } from '../services/mediaOfflineCache';
 import type { ProjectionTransition, VideoTransportCommand } from '../../shared/types';
 
 let projectionHasUserGesture = false;
@@ -36,6 +37,7 @@ const VideoProjectionPlayer: React.FC<{
   videoCommand,
   onTelemetry,
 }) => {
+  const playableUrl = useResolvedOfflineMediaUrl(mediaUrl);
   const videoRef = useRef<HTMLVideoElement>(null);
   const [autoplayMuted, setAutoplayMuted] = useState(false);
   const [needsManualPlay, setNeedsManualPlay] = useState(false);
@@ -224,7 +226,7 @@ const VideoProjectionPlayer: React.FC<{
     <div className="absolute inset-0 w-full h-full bg-black">
       <video
         ref={videoRef}
-        src={mediaUrl}
+        src={playableUrl || mediaUrl}
         autoPlay={videoPlaying !== false}
         playsInline
         preload="auto"

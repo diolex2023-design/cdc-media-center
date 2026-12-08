@@ -1,0 +1,353 @@
+import { useEffect, useState } from 'react';
+
+export interface CachedMediaRecord {
+  id: string;
+  url: string;
+  blob: Blob;
+  mimeType: string;
+  fileSize: number;
+  durationSec: number;
+  savedAt: string;
+}
+
+export interface MediaTransferProgress {
+  percent: number;
+  loadedBytes: number;
+  totalBytes: number;
+  phase?: 'preparing' | 'uploading' | 'downloading' | 'saving';
+}
+
+const DB_NAME = 'cdc_media_blobs_db';
+const DB_VERSION = 1;
+const STORE_NAME = 'blobs';
+
+// In-memory object URL registry keyed by asset id AND canonical URL
+const memoryObjectUrlMap = new Map<string, string>();
+const knownOfflineUrls = new Set<string>();
+const knownOfflineIds = new Set<string>();
+
+function openMediaBlobDb(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    if (typeof indexedDB === 'undefined') {
+      reject(new Error('IndexedDB unavailable'));
+      return;
+    }
+    const req = indexedDB.open(DB_NAME, DB_VERSION);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains(STORE_NAME)) {
+        const store = db.createObjectStore(STORE_NAME, { keyPath: 'id' });
+        store.createIndex('url', 'url', { unique: false });
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+export function formatBytesCompact(bytes: number): string {
+  const n = Math.max(0, Number(bytes || 0));
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(0)} KB`;
+  if (n < 1024 * 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(n / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
+export async function extractMediaDurationSec(
+  file: Blob,
+  mediaType: 'image' | 'video' | 'audio'
+): Promise<number> {
+  if (mediaType === 'image' || typeof document === 'undefined' || typeof URL === 'undefined') {
+    return 0;
+  }
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    return await new Promise<number>((resolve) => {
+      const el = document.createElement(mediaType === 'video' ? 'video' : 'audio');
+      let settled = false;
+      const done = (dur: number) => {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(timer);
+        el.removeAttribute('src');
+        el.load();
+        resolve(Number.isFinite(dur) && dur > 0 ? Math.round(dur) : 0);
+      };
+      const timer = window.setTimeout(() => done(0), 3500);
+      el.preload = 'metadata';
+      el.onloadedmetadata = () => done(el.duration || 0);
+      el.onerror = () => done(0);
+      el.src = objectUrl;
+    });
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
+
+function registerMemoryBlobUrl(id: string, url: string, blob: Blob): string {
+  const prevById = memoryObjectUrlMap.get(id);
+  if (prevById) {
+    knownOfflineIds.add(id);
+    if (url) {
+      knownOfflineUrls.add(url);
+      memoryObjectUrlMap.set(url, prevById);
+    }
+    return prevById;
+  }
+  const objectUrl = URL.createObjectURL(blob);
+  memoryObjectUrlMap.set(id, objectUrl);
+  knownOfflineIds.add(id);
+  if (url) {
+    memoryObjectUrlMap.set(url, objectUrl);
+    knownOfflineUrls.add(url);
+  }
+  return objectUrl;
+}
+
+export function getCachedOfflineUrlSync(urlOrId?: string | null): string | null {
+  if (!urlOrId) return null;
+  return memoryObjectUrlMap.get(String(urlOrId).trim()) || null;
+}
+
+export async function saveMediaBlobOffline(entry: {
+  id: string;
+  url: string;
+  blob: Blob;
+  mimeType?: string;
+  durationSec?: number;
+}): Promise<string> {
+  const cleanId = String(entry.id || '').trim();
+  const cleanUrl = String(entry.url || '').trim();
+  const objectUrl = registerMemoryBlobUrl(cleanId, cleanUrl, entry.blob);
+
+  try {
+    const db = await openMediaBlobDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      const record: CachedMediaRecord = {
+        id: cleanId,
+        url: cleanUrl,
+        blob: entry.blob,
+        mimeType: entry.mimeType || entry.blob.type || 'application/octet-stream',
+        fileSize: entry.blob.size,
+        durationSec: entry.durationSec || 0,
+        savedAt: new Date().toISOString(),
+      };
+      tx.objectStore(STORE_NAME).put(record);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  } catch {
+    // Non-fatal in restricted storage environments; in-memory blob URL still works for current session
+  }
+
+  return objectUrl;
+}
+
+export async function getOfflineBlobRecord(urlOrId: string): Promise<CachedMediaRecord | null> {
+  const key = String(urlOrId || '').trim();
+  if (!key) return null;
+  try {
+    const db = await openMediaBlobDb();
+    return await new Promise<CachedMediaRecord | null>((resolve) => {
+      const tx = db.transaction(STORE_NAME, 'readonly');
+      const store = tx.objectStore(STORE_NAME);
+      const reqById = store.get(key);
+      reqById.onsuccess = () => {
+        if (reqById.result) {
+          resolve(reqById.result as CachedMediaRecord);
+          return;
+        }
+        if (store.indexNames.contains('url')) {
+          const reqByUrl = store.index('url').get(key);
+          reqByUrl.onsuccess = () => resolve((reqByUrl.result as CachedMediaRecord) || null);
+          reqByUrl.onerror = () => resolve(null);
+        } else {
+          resolve(null);
+        }
+      };
+      reqById.onerror = () => resolve(null);
+    });
+  } catch {
+    return null;
+  }
+}
+
+export async function getOfflineBlobUrl(urlOrId?: string | null): Promise<string | null> {
+  const key = String(urlOrId || '').trim();
+  if (!key) return null;
+  const mem = memoryObjectUrlMap.get(key);
+  if (mem) return mem;
+
+  const rec = await getOfflineBlobRecord(key);
+  if (!rec || !(rec.blob instanceof Blob)) return null;
+  return registerMemoryBlobUrl(rec.id, rec.url, rec.blob);
+}
+
+export async function listOfflineMediaStatus(): Promise<{ ids: Set<string>; urls: Set<string> }> {
+  const ids = new Set<string>(knownOfflineIds);
+  const urls = new Set<string>(knownOfflineUrls);
+  try {
+    const db = await openMediaBlobDb();
+    await new Promise<void>((resolve) => {
+      const tx = db.transaction(STORE_NAME, 'readonly');
+      const req = tx.objectStore(STORE_NAME).openCursor();
+      req.onsuccess = () => {
+        const cursor = req.result;
+        if (!cursor) {
+          resolve();
+          return;
+        }
+        const val = cursor.value as CachedMediaRecord;
+        if (val?.id) {
+          ids.add(val.id);
+          knownOfflineIds.add(val.id);
+        }
+        if (val?.url) {
+          urls.add(val.url);
+          knownOfflineUrls.add(val.url);
+        }
+        cursor.continue();
+      };
+      req.onerror = () => resolve();
+    });
+  } catch {
+    // ignore
+  }
+  return { ids, urls };
+}
+
+export async function downloadAndCacheMediaOffline(
+  id: string,
+  url: string,
+  onProgress?: (p: MediaTransferProgress) => void
+): Promise<string> {
+  const cleanUrl = String(url || '').trim();
+  if (!cleanUrl) throw new Error('URL multimedia inválida.');
+
+  const existing = await getOfflineBlobUrl(cleanUrl);
+  if (existing) return existing;
+
+  const res = await fetch(cleanUrl);
+  if (!res.ok) {
+    throw new Error(`No se pudo descargar la copia local (HTTP ${res.status}).`);
+  }
+
+  const totalBytes = Number(res.headers.get('content-length') || 0);
+  const mimeType = res.headers.get('content-type') || 'application/octet-stream';
+
+  let blob: Blob;
+  if (res.body && typeof res.body.getReader === 'function') {
+    const reader = res.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let loadedBytes = 0;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) {
+        chunks.push(value);
+        loadedBytes += value.byteLength;
+        onProgress?.({
+          percent: totalBytes > 0 ? Math.min(99, Math.round((loadedBytes / totalBytes) * 100)) : 0,
+          loadedBytes,
+          totalBytes: totalBytes || loadedBytes,
+          phase: 'downloading',
+        });
+      }
+    }
+    blob = new Blob(chunks as BlobPart[], { type: mimeType });
+  } else {
+    blob = await res.blob();
+  }
+
+  onProgress?.({
+    percent: 100,
+    loadedBytes: blob.size,
+    totalBytes: blob.size,
+    phase: 'saving',
+  });
+
+  return saveMediaBlobOffline({
+    id,
+    url: cleanUrl,
+    blob,
+    mimeType: blob.type || mimeType,
+  });
+}
+
+export async function deleteMediaBlobOffline(idOrUrl: string): Promise<void> {
+  const key = String(idOrUrl || '').trim();
+  if (!key) return;
+
+  const rec = await getOfflineBlobRecord(key);
+  const keysToClear = new Set<string>([key]);
+  if (rec?.id) keysToClear.add(rec.id);
+  if (rec?.url) keysToClear.add(rec.url);
+
+  for (const k of keysToClear) {
+    const objUrl = memoryObjectUrlMap.get(k);
+    if (objUrl) {
+      try {
+        URL.revokeObjectURL(objUrl);
+      } catch {
+        // ignore
+      }
+      memoryObjectUrlMap.delete(k);
+    }
+    knownOfflineIds.delete(k);
+    knownOfflineUrls.delete(k);
+  }
+
+  try {
+    const db = await openMediaBlobDb();
+    await new Promise<void>((resolve) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      const store = tx.objectStore(STORE_NAME);
+      if (rec?.id) {
+        store.delete(rec.id);
+      } else {
+        store.delete(key);
+      }
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    });
+  } catch {
+    // ignore
+  }
+}
+
+export function useResolvedOfflineMediaUrl(rawUrl?: string | null, assetId?: string | null): string {
+  const cleanUrl = String(rawUrl || '').trim();
+  const cleanId = String(assetId || '').trim();
+  const [resolved, setResolved] = useState<string>(() => {
+    if (!cleanUrl && !cleanId) return '';
+    return getCachedOfflineUrlSync(cleanId) || getCachedOfflineUrlSync(cleanUrl) || cleanUrl;
+  });
+
+  useEffect(() => {
+    if (!cleanUrl && !cleanId) {
+      setResolved('');
+      return;
+    }
+    const syncHit = getCachedOfflineUrlSync(cleanId) || getCachedOfflineUrlSync(cleanUrl);
+    if (syncHit) {
+      setResolved(syncHit);
+      return;
+    }
+    setResolved(cleanUrl);
+
+    let cancelled = false;
+    (async () => {
+      const hit = (cleanId ? await getOfflineBlobUrl(cleanId) : null) || (cleanUrl ? await getOfflineBlobUrl(cleanUrl) : null);
+      if (!cancelled && hit) {
+        setResolved(hit);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [cleanUrl, cleanId]);
+
+  return resolved;
+}

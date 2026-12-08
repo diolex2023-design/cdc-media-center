@@ -1,6 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AudioOutputDeviceInfo, DualAudioEngine } from '../audio/DualAudioEngine';
-import { apiFetch } from '../services/api';
+import { apiFetch, uploadMediaWithProgress } from '../services/api';
+import {
+  deleteMediaBlobOffline,
+  downloadAndCacheMediaOffline,
+  listOfflineMediaStatus,
+  type MediaTransferProgress,
+} from '../services/mediaOfflineCache';
 import type { AudioDeckState, AudioTrackItem } from '../../shared/types';
 
 export interface ConsoleAudioController {
@@ -12,11 +18,18 @@ export interface ConsoleAudioController {
   audioAssets: any[];
   outputs: AudioOutputDeviceInfo[];
   uploading: boolean;
+  uploadProgress: MediaTransferProgress | null;
+  uploadFileName: string;
+  offlineAssetIds: Set<string>;
+  offlineAssetUrls: Set<string>;
+  cachingAssetId: string | null;
   shuffled: boolean;
   toggleShuffle: () => void;
   seekTo: (sec: number) => void;
   stepTrack: (dir: 1 | -1) => void;
   uploadAudio: (file: File) => Promise<void>;
+  cacheAudioOffline: (asset: { id: string; url: string }) => Promise<void>;
+  removeAudioOffline: (asset: { id: string; url: string }) => Promise<void>;
   loadAudioData: () => Promise<void>;
   onCommand: (deck: 'primary' | 'secondary', patch: Record<string, unknown>) => void;
 }
@@ -35,6 +48,11 @@ export function useConsoleAudio(
     { deviceId: 'default', label: 'Salida Principal del Sistema' },
   ]);
   const [uploading, setUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<MediaTransferProgress | null>(null);
+  const [uploadFileName, setUploadFileName] = useState('');
+  const [offlineAssetIds, setOfflineAssetIds] = useState<Set<string>>(() => new Set());
+  const [offlineAssetUrls, setOfflineAssetUrls] = useState<Set<string>>(() => new Set());
+  const [cachingAssetId, setCachingAssetId] = useState<string | null>(null);
   const [shuffled, setShuffled] = useState(false);
 
   const primaryRef = useRef(primary);
@@ -53,6 +71,12 @@ export function useConsoleAudio(
     shuffledRef.current = shuffled;
   }, [shuffled]);
 
+  const refreshOfflineStatus = useCallback(async () => {
+    const status = await listOfflineMediaStatus();
+    setOfflineAssetIds(status.ids);
+    setOfflineAssetUrls(status.urls);
+  }, []);
+
   const loadAudioData = useCallback(async () => {
     try {
       const [plRes, mediaRes] = await Promise.all([
@@ -61,10 +85,11 @@ export function useConsoleAudio(
       ]);
       setPlaylists(plRes.playlists || []);
       setAudioAssets(mediaRes || []);
+      await refreshOfflineStatus();
     } catch {
-      // Offline fallback ignored
+      await refreshOfflineStatus().catch(() => {});
     }
-  }, []);
+  }, [refreshOfflineStatus]);
 
   useEffect(() => {
     loadAudioData();
@@ -131,19 +156,21 @@ export function useConsoleAudio(
   const uploadAudio = useCallback(
     async (file: File) => {
       setUploading(true);
+      setUploadFileName(file.name);
+      setUploadProgress({ percent: 2, loadedBytes: 0, totalBytes: file.size, phase: 'preparing' });
       try {
         const fd = new FormData();
         fd.append('file', file);
         fd.append('title', file.name.replace(/\.[^.]+$/, ''));
         fd.append('category', 'principal');
-        const created = await apiFetch('/api/media/upload', { method: 'POST', body: fd });
+        const created = await uploadMediaWithProgress(fd, (p) => setUploadProgress(p));
         const newTrack: AudioTrackItem = {
           id: created.id,
           title: created.title,
-          artist: 'Archivo Local',
+          artist: created.source_type === 'firebase' ? 'Firebase Storage' : 'Archivo Local',
           category: 'general',
           url: created.url,
-          durationSec: 180,
+          durationSec: Math.max(1, Number(created.duration_sec || 180)),
         };
         const curQueue = primaryRef.current?.queue || [];
         onCommandRef.current('primary', {
@@ -154,9 +181,36 @@ export function useConsoleAudio(
         await loadAudioData();
       } finally {
         setUploading(false);
+        setUploadProgress(null);
+        setUploadFileName('');
       }
     },
     [loadAudioData]
+  );
+
+  const cacheAudioOffline = useCallback(
+    async (asset: { id: string; url: string }) => {
+      if (!asset?.url) return;
+      setCachingAssetId(asset.id);
+      try {
+        await downloadAndCacheMediaOffline(asset.id, asset.url);
+        await refreshOfflineStatus();
+      } finally {
+        setCachingAssetId(null);
+      }
+    },
+    [refreshOfflineStatus]
+  );
+
+  const removeAudioOffline = useCallback(
+    async (asset: { id: string; url: string }) => {
+      await deleteMediaBlobOffline(asset.id);
+      if (asset.url) {
+        await deleteMediaBlobOffline(asset.url);
+      }
+      await refreshOfflineStatus();
+    },
+    [refreshOfflineStatus]
   );
 
   const toggleShuffle = useCallback(() => {
@@ -172,11 +226,18 @@ export function useConsoleAudio(
     audioAssets,
     outputs,
     uploading,
+    uploadProgress,
+    uploadFileName,
+    offlineAssetIds,
+    offlineAssetUrls,
+    cachingAssetId,
     shuffled,
     toggleShuffle,
     seekTo,
     stepTrack,
     uploadAudio,
+    cacheAudioOffline,
+    removeAudioOffline,
     loadAudioData,
     onCommand,
   };

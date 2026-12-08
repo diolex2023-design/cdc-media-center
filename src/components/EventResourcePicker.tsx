@@ -1,8 +1,10 @@
 import React, { useState } from 'react';
 import { AlignLeft, Check, LayoutGrid, Plus, Search, Trash2, Upload } from 'lucide-react';
-import { apiFetch, resolveAssetUrl } from '../services/api';
+import { apiFetch, resolveAssetUrl, uploadMediaWithProgress } from '../services/api';
+import type { MediaTransferProgress } from '../services/mediaOfflineCache';
 import { EditableSongSection, plainTextToSections, sectionsToPlainText } from '../utils/songLyrics';
 import { BibleData, BibleResourcePicker } from './BibleResourcePicker';
+import { FirebaseStorageGuidePanel, MediaUploadProgressBar } from './MediaUploadFeedback';
 import { YouTubeSearchPanel } from './YouTubeSearchPanel';
 import type { YouTubeSearchResult } from '../../shared/types';
 
@@ -46,6 +48,9 @@ export const EventResourcePicker: React.FC<EventResourcePickerProps> = ({
   const [resourceTab, setResourceTab] = useState<ResourceTabId>('songs');
   const [showCreateForm, setShowCreateForm] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<MediaTransferProgress | null>(null);
+  const [uploadFileName, setUploadFileName] = useState('');
+  const [storageGuideRequired, setStorageGuideRequired] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [createdBanner, setCreatedBanner] = useState('');
 
@@ -182,13 +187,16 @@ export const EventResourcePicker: React.FC<EventResourcePickerProps> = ({
     if (!file) return;
     setBusy(true);
     setErrorMsg('');
+    setStorageGuideRequired(false);
+    setUploadFileName(file.name);
+    setUploadProgress({ percent: 2, loadedBytes: 0, totalBytes: file.size, phase: 'preparing' });
     try {
       const fd = new FormData();
       fd.append('file', file);
       const cleanTitle = file.name.replace(/\.[^.]+$/, '');
       fd.append('title', cleanTitle);
       fd.append('category', mediaType);
-      const res = await apiFetch('/api/media/upload', { method: 'POST', body: fd });
+      const res = await uploadMediaWithProgress(fd, (p) => setUploadProgress(p));
       await onRefreshLibrary();
       await onAddResource(
         mediaType,
@@ -199,8 +207,11 @@ export const EventResourcePicker: React.FC<EventResourcePickerProps> = ({
       notifyCreated(`${mediaType === 'image' ? 'Imagen' : 'Video'} "${res.title || cleanTitle}" subido y agregado al guion`);
     } catch (err: any) {
       setErrorMsg(err?.message || 'No se pudo subir el archivo.');
+      setStorageGuideRequired(Boolean(err?.storageSetupRequired));
     } finally {
       setBusy(false);
+      setUploadProgress(null);
+      setUploadFileName('');
       e.target.value = '';
     }
   };
@@ -352,7 +363,20 @@ export const EventResourcePicker: React.FC<EventResourcePickerProps> = ({
       </div>
 
       {/* Feedback / Error banners */}
-      {errorMsg && (
+      {busy && uploadProgress && (
+        <MediaUploadProgressBar progress={uploadProgress} fileName={uploadFileName} compact />
+      )}
+      {errorMsg && storageGuideRequired && (
+        <FirebaseStorageGuidePanel
+          message={errorMsg}
+          compact
+          onClose={() => {
+            setErrorMsg('');
+            setStorageGuideRequired(false);
+          }}
+        />
+      )}
+      {errorMsg && !storageGuideRequired && (
         <div className="rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-300">
           {errorMsg}
         </div>

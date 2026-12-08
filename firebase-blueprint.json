@@ -171,13 +171,14 @@
     },
     "MediaAsset": {
       "title": "MediaAsset",
-      "description": "Shared media asset reference (YouTube, URL, Drive, or compact image under 700 KB).",
+      "description": "Shared media asset reference (Firebase Storage, YouTube, URL, Drive, or compact image).",
       "type": "object",
       "properties": {
         "title": { "type": "string", "minLength": 1, "maxLength": 180 },
         "mediaType": { "type": "string", "enum": ["image", "video", "audio", "youtube"] },
-        "sourceType": { "type": "string", "enum": ["local", "youtube", "drive", "url"] },
+        "sourceType": { "type": "string", "enum": ["local", "youtube", "drive", "url", "firebase"] },
         "url": { "type": "string", "maxLength": 750000 },
+        "storagePath": { "type": "string", "maxLength": 500 },
         "mimeType": { "type": "string", "maxLength": 120 },
         "fileSize": { "type": "number" },
         "durationSec": { "type": "number" },

@@ -45,7 +45,9 @@ import {
   type SlideShapeKind,
   type SlideTextElement,
 } from '../../../shared/types';
-import { apiFetch, resolveAssetUrl } from '../../services/api';
+import { apiFetch, resolveAssetUrl, uploadMediaWithProgress } from '../../services/api';
+import type { MediaTransferProgress } from '../../services/mediaOfflineCache';
+import { FirebaseStorageGuidePanel, MediaUploadProgressBar } from '../MediaUploadFeedback';
 import { SlideCanvasRenderer } from './SlideCanvasRenderer';
 import {
   SANCTUARY_BACKDROPS,
@@ -157,6 +159,9 @@ export const SlideStudio: React.FC<SlideStudioProps> = ({
 
   const [mediaImages, setMediaImages] = useState<any[]>([]);
   const [uploadingImg, setUploadingImg] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<MediaTransferProgress | null>(null);
+  const [uploadFileName, setUploadFileName] = useState('');
+  const [storageGuideRequired, setStorageGuideRequired] = useState(false);
   const [saveState, setSaveState] = useState<'saved' | 'saving' | 'dirty'>('saved');
   const [saveError, setSaveError] = useState('');
 
@@ -464,18 +469,24 @@ export const SlideStudio: React.FC<SlideStudioProps> = ({
     if (!file) return;
     setUploadingImg(true);
     setSaveError('');
+    setStorageGuideRequired(false);
+    setUploadFileName(file.name);
+    setUploadProgress({ percent: 2, loadedBytes: 0, totalBytes: file.size, phase: 'preparing' });
     try {
       const fd = new FormData();
       fd.append('file', file);
       fd.append('title', file.name.replace(/\.[^.]+$/, ''));
       fd.append('category', 'presentations');
-      const uploaded = await apiFetch('/api/media/upload', { method: 'POST', body: fd });
+      const uploaded = await uploadMediaWithProgress(fd, (p) => setUploadProgress(p));
       await loadMediaImages();
       if (uploaded?.url) applyImageChoice(uploaded.url);
     } catch (err: any) {
       setSaveError(err?.message || 'Error al subir la imagen.');
+      setStorageGuideRequired(Boolean(err?.storageSetupRequired));
     } finally {
       setUploadingImg(false);
+      setUploadProgress(null);
+      setUploadFileName('');
       e.target.value = '';
     }
   };
@@ -1666,23 +1677,38 @@ export const SlideStudio: React.FC<SlideStudioProps> = ({
               </button>
             </div>
 
-            <div className="flex items-center gap-3">
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept="image/*"
-                className="hidden"
-                onChange={handleUploadImageFromComputer}
-              />
-              <button
-                type="button"
-                disabled={uploadingImg}
-                onClick={() => fileInputRef.current?.click()}
-                className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-cyan-500 text-slate-950 text-xs font-semibold hover:bg-cyan-400 disabled:opacity-50"
-              >
-                <Upload className="w-3.5 h-3.5" />
-                {uploadingImg ? 'Subiendo...' : 'Subir imagen desde el computador'}
-              </button>
+            <div className="space-y-2.5">
+              <div className="flex items-center gap-3">
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={handleUploadImageFromComputer}
+                />
+                <button
+                  type="button"
+                  disabled={uploadingImg}
+                  onClick={() => fileInputRef.current?.click()}
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-cyan-500 text-slate-950 text-xs font-semibold hover:bg-cyan-400 disabled:opacity-50"
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  {uploadingImg ? 'Subiendo...' : 'Subir imagen desde el computador'}
+                </button>
+              </div>
+              {uploadingImg && uploadProgress && (
+                <MediaUploadProgressBar progress={uploadProgress} fileName={uploadFileName} compact />
+              )}
+              {saveError && storageGuideRequired && (
+                <FirebaseStorageGuidePanel
+                  message={saveError}
+                  compact
+                  onClose={() => {
+                    setSaveError('');
+                    setStorageGuideRequired(false);
+                  }}
+                />
+              )}
             </div>
 
             <div className="flex-1 overflow-y-auto space-y-4 pr-1">

@@ -1,4 +1,10 @@
 import { getDataModePreference, isCloudFirestoreConfigured } from './firebaseClient';
+import {
+  extractMediaDurationSec,
+  getCachedOfflineUrlSync,
+  saveMediaBlobOffline,
+  type MediaTransferProgress,
+} from './mediaOfflineCache';
 
 export type RuntimeDataMode = 'server' | 'cloud' | 'standalone';
 
@@ -70,6 +76,10 @@ export function resolveAssetUrl(url?: string | null): string {
   if (!url) return '';
   const trimmed = String(url).trim();
   if (!trimmed) return '';
+  const offlineBlobUrl = getCachedOfflineUrlSync(trimmed);
+  if (offlineBlobUrl) {
+    return offlineBlobUrl;
+  }
   if (trimmed.startsWith('/uploads/') || trimmed.startsWith('uploads/')) {
     return resolveApiUrl(trimmed.startsWith('/') ? trimmed : `/${trimmed}`);
   }
@@ -91,10 +101,18 @@ export function resolveAssetUrl(url?: string | null): string {
 
 export class ApiError extends Error {
   status: number;
-  constructor(message: string, status: number) {
+  code?: string;
+  storageSetupRequired?: boolean;
+  constructor(
+    message: string,
+    status: number,
+    extras?: { code?: string; storageSetupRequired?: boolean }
+  ) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
+    this.code = extras?.code;
+    this.storageSetupRequired = extras?.storageSetupRequired;
   }
 }
 
@@ -243,6 +261,128 @@ export async function apiFetch<T = any>(url: string, options: RequestInit = {}):
     );
   }
   return (await res.text()) as unknown as T;
+}
+
+export async function uploadMediaWithProgress(
+  formData: FormData,
+  onProgress?: (progress: MediaTransferProgress) => void
+): Promise<any> {
+  const file = formData.get('file') as File | null;
+  if (!file) {
+    throw new ApiError('No se recibió ningún archivo para subir.', 400);
+  }
+
+  onProgress?.({
+    percent: 2,
+    loadedBytes: 0,
+    totalBytes: file.size,
+    phase: 'preparing',
+  });
+
+  const mode = await resolveRuntimeDataMode();
+  if (mode === 'cloud' && isCloudFirestoreConfigured()) {
+    setCloudModeEnabled(true);
+    const mod = await import('./firebaseCloud');
+    return mod.uploadCloudMediaWithProgress(formData, onProgress);
+  }
+
+  if (mode === 'standalone') {
+    const mime = String(file.type || '').toLowerCase();
+    const mediaType: 'image' | 'video' | 'audio' = mime.startsWith('video/')
+      ? 'video'
+      : mime.startsWith('audio/')
+      ? 'audio'
+      : 'image';
+    const durationSec = await extractMediaDurationSec(file, mediaType);
+    if (durationSec > 0 && !formData.get('durationSec')) {
+      formData.append('durationSec', String(durationSec));
+    }
+    onProgress?.({
+      percent: 55,
+      loadedBytes: Math.round(file.size * 0.55),
+      totalBytes: file.size,
+      phase: 'saving',
+    });
+    const created = await runCloudOrStandalone<any>('standalone', '/api/media/upload', {
+      method: 'POST',
+      body: formData,
+    });
+    if (created?.id) {
+      await saveMediaBlobOffline({
+        id: created.id,
+        url: created.url || '',
+        blob: file,
+        mimeType: file.type,
+        durationSec,
+      });
+    }
+    onProgress?.({
+      percent: 100,
+      loadedBytes: file.size,
+      totalBytes: file.size,
+      phase: 'saving',
+    });
+    return created;
+  }
+
+  // Express Server upload via XMLHttpRequest to expose real upload progress
+  const uploaded = await new Promise<any>((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', resolveApiUrl('/api/media/upload'));
+    if (memoryToken) {
+      xhr.setRequestHeader('Authorization', `Bearer ${memoryToken}`);
+    }
+    xhr.upload.onprogress = (ev) => {
+      if (ev.lengthComputable) {
+        const pct = Math.max(5, Math.min(96, Math.round((ev.loaded / Math.max(1, ev.total)) * 96)));
+        onProgress?.({
+          percent: pct,
+          loadedBytes: ev.loaded,
+          totalBytes: ev.total,
+          phase: 'uploading',
+        });
+      }
+    };
+    xhr.onload = () => {
+      try {
+        const data = JSON.parse(xhr.responseText || '{}');
+        if (xhr.status >= 200 && xhr.status < 300) {
+          resolve(data);
+        } else {
+          reject(new ApiError(data?.error || `Error ${xhr.status}`, xhr.status));
+        }
+      } catch {
+        reject(new ApiError(`Error ${xhr.status} al subir archivo`, xhr.status || 500));
+      }
+    };
+    xhr.onerror = () => reject(new ApiError('Error de red al subir el archivo.', 0));
+    xhr.send(formData);
+  });
+
+  if (uploaded?.id && uploaded?.url) {
+    const resolved = resolveAssetUrl(uploaded.url);
+    await saveMediaBlobOffline({
+      id: uploaded.id,
+      url: uploaded.url,
+      blob: file,
+      mimeType: file.type,
+    });
+    if (resolved && resolved !== uploaded.url) {
+      await saveMediaBlobOffline({
+        id: `${uploaded.id}_abs`,
+        url: resolved,
+        blob: file,
+        mimeType: file.type,
+      });
+    }
+  }
+  onProgress?.({
+    percent: 100,
+    loadedBytes: file.size,
+    totalBytes: file.size,
+    phase: 'saving',
+  });
+  return uploaded;
 }
 
 // IndexedDB Offline Cache for Local-First resilience
