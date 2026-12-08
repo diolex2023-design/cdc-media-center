@@ -32,6 +32,7 @@ export interface ConsoleAudioController {
   uploadAudio: (file: File) => Promise<void>;
   cacheAudioOffline: (asset: { id: string; url: string }) => Promise<void>;
   removeAudioOffline: (asset: { id: string; url: string }) => Promise<void>;
+  deleteAudioAsset: (asset: { id: string; url: string }) => Promise<void>;
   loadAudioData: () => Promise<void>;
   onCommand: (deck: 'primary' | 'secondary', patch: Record<string, unknown>) => void;
 }
@@ -231,6 +232,22 @@ export function useConsoleAudio(
     [refreshOfflineStatus]
   );
 
+  const deleteAudioAsset = useCallback(
+    async (asset: { id: string; url: string }) => {
+      try {
+        await apiFetch(`/api/media/${asset.id}`, { method: 'DELETE' });
+      } catch {
+        // ignore api delete failure if local-only
+      }
+      await deleteMediaBlobOffline(asset.id);
+      if (asset.url) {
+        await deleteMediaBlobOffline(asset.url);
+      }
+      await loadAudioData();
+    },
+    [loadAudioData]
+  );
+
   const toggleShuffle = useCallback(() => {
     setShuffled((s) => !s);
   }, []);
@@ -258,6 +275,7 @@ export function useConsoleAudio(
     uploadAudio,
     cacheAudioOffline,
     removeAudioOffline,
+    deleteAudioAsset,
     loadAudioData,
     onCommand,
   };

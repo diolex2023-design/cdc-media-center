@@ -11,6 +11,7 @@ import {
   SlidersHorizontal,
   Speaker,
   Square,
+  Trash2,
   Upload,
   Volume2,
   VolumeX,
@@ -404,6 +405,14 @@ export const DualAudioMixer: React.FC<GlobalAudioBottomBarProps> = ({
                             className="px-2.5 py-1 rounded bg-cyan-500 text-[11px] font-semibold text-slate-950 hover:bg-cyan-400 shrink-0"
                           >
                             Sonar
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void ctrl.deleteAudioAsset(a)}
+                            className="p-1.5 rounded border border-[#1E2942] bg-[#151D2E] text-slate-400 hover:text-red-300 hover:border-red-500/40"
+                            title="Eliminar audio"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
                           </button>
                         </div>
                       </div>
