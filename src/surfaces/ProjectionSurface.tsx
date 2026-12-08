@@ -1531,14 +1531,14 @@ export const ProjectionSurface: React.FC = () => {
               </h1>
             ) : null}
 
-            {proj.reference && (
+            {(proj.reference || proj.itemType === 'bible') && (
               <p
                 className="font-sans font-semibold text-amber-300 tracking-wide drop-shadow"
                 style={{
                   fontSize: `clamp(0.95rem, 2.2vw, ${Math.min(84, Math.max(14, proj.referenceFontSize ?? 26))}px)`,
                 }}
               >
-                {proj.reference}
+                {proj.reference || (proj.itemType === 'bible' ? proj.title : '')}
               </p>
             )}
           </motion.div>

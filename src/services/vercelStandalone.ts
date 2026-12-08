@@ -337,15 +337,7 @@ function buildInitialDb(): StandaloneDbState {
         { id: uuid(), title: 'Casa de Campeones — Apertura', artist: 'CDC Worship Band', category: 'bienvenida', url: '', durationSec: 240, synthPreset: 'strings-amber' },
       ],
     },
-    {
-      name: 'Música de Oración y Ministración',
-      category: 'oracion',
-      description: 'Progresiones armónicas contemplativas para tiempos de altar y oración.',
-      items: [
-        { id: uuid(), title: 'Presencia Eterna (Ministración en Sol)', artist: 'CDC Instrumental', category: 'oracion', url: '', durationSec: 420, synthPreset: 'deep-worship' },
-        { id: uuid(), title: 'Quietud en Tu Altar', artist: 'CDC Instrumental', category: 'oracion', url: '', durationSec: 390, synthPreset: 'warm-pad' },
-      ],
-    },
+
     {
       name: 'Música de Transición',
       category: 'transicion',

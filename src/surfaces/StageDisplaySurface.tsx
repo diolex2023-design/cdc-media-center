@@ -315,8 +315,10 @@ export const StageDisplaySurface: React.FC = () => {
                         >
                           {proj?.content || 'Sin texto proyectado actualmente'}
                         </p>
-                        {proj?.reference && proj?.itemType === 'bible' && (
-                          <p className="text-lg md:text-xl font-semibold text-cyan-300">{proj.reference}</p>
+                        {(proj?.reference || proj?.itemType === 'bible') && (
+                          <p className="text-lg md:text-xl font-semibold text-cyan-300">
+                            {proj?.reference || (proj?.itemType === 'bible' ? proj?.title : '')}
+                          </p>
                         )}
                       </>
                     );

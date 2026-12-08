@@ -948,17 +948,7 @@ async function seedChurchCatalogOnce(user: User): Promise<void> {
     updatedAt: serverTimestamp(),
   });
 
-  batch.set(doc(db, 'audioPlaylists', 'pl_fondo_oracion'), {
-    name: 'Ambiental Oración y Ministración',
-    category: 'ambiental',
-    items: [
-      { id: 'trk_pad_1', title: 'Pad Cálido en Sol (Continuo)', artist: 'CDC Studio', category: 'oracion', url: '', durationSec: 300, synthPreset: 'warm-pad' },
-      { id: 'trk_piano_1', title: 'Piano Suave Contemplativo', artist: 'CDC Studio', category: 'ambiental', url: '', durationSec: 240, synthPreset: 'soft-piano' },
-    ],
-    isActive: true,
-    ownerId: user.uid,
-    updatedAt: serverTimestamp(),
-  });
+
 
   const initLive = createDefaultLiveState();
   batch.set(doc(db, 'liveBroadcast', 'current'), {

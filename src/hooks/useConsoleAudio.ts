@@ -87,7 +87,20 @@ export function useConsoleAudio(
         apiFetch('/api/audio/playlists'),
         apiFetch('/api/media?type=audio'),
       ]);
-      setPlaylists(plRes.playlists || []);
+      const rawPlaylists = plRes.playlists || [];
+      const filteredPlaylists = rawPlaylists.filter((pl: any) => {
+        const name = String(pl.name || '').toLowerCase();
+        const cat = String(pl.category || '').toLowerCase();
+        return (
+          !name.includes('oración') &&
+          !name.includes('oracion') &&
+          !name.includes('ministración') &&
+          !name.includes('ministracion') &&
+          cat !== 'oracion' &&
+          pl.id !== 'pl_fondo_oracion'
+        );
+      });
+      setPlaylists(filteredPlaylists);
       setAudioAssets(mediaRes || []);
       await refreshOfflineStatus();
     } catch {
