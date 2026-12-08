@@ -36,31 +36,6 @@ export const SANCTUARY_BACKDROPS = [
     label: 'Destellos Dorados Bokeh',
     url: '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku__3__7f1715bc.jfif',
   },
-  {
-    id: 'sanctuary-cyan',
-    label: 'Santuario Profundo',
-    url: '/src/assets/images/sanctuary_deep_cyan_1795892933091.jpg',
-  },
-  {
-    id: 'welcome-stage',
-    label: 'Escenario Bienvenida',
-    url: '/src/assets/images/church_welcome_stage_1795892934113.jpg',
-  },
-  {
-    id: 'worship-rays',
-    label: 'Adoración Dorada',
-    url: '/src/assets/images/worship_golden_rays_1795892933164.jpg',
-  },
-  {
-    id: 'scripture-stone',
-    label: 'Escritura Piedra',
-    url: '/src/assets/images/scripture_dark_stone_1795892933441.jpg',
-  },
-  {
-    id: 'prayer-bokeh',
-    label: 'Oración Cálida',
-    url: '/src/assets/images/prayer_ambient_bokeh_1795892934435.jpg',
-  },
 ];
 
 export function makeElementId(prefix = 'el'): string {
@@ -293,7 +268,7 @@ export const SLIDE_TEMPLATES_16_9: SlideTemplatePreset[] = [
       height: 1080,
       background: {
         type: 'image',
-        imageUrl: '/src/assets/images/sanctuary_deep_cyan_1795892933091.jpg',
+        imageUrl: '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku__1__e4f6adaf.jfif',
         overlayDarkness: 58,
       },
       elements: [
@@ -369,7 +344,7 @@ export const SLIDE_TEMPLATES_16_9: SlideTemplatePreset[] = [
       height: 1080,
       background: {
         type: 'image',
-        imageUrl: '/src/assets/images/scripture_dark_stone_1795892933441.jpg',
+        imageUrl: '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku__2__c2145bbb.jfif',
         overlayDarkness: 60,
       },
       elements: [
@@ -543,7 +518,7 @@ export const SLIDE_TEMPLATES_16_9: SlideTemplatePreset[] = [
       },
       elements: [
         createImageElement(
-          '/src/assets/images/church_welcome_stage_1795892934113.jpg',
+          '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku_089a0741.jfif',
           {
             name: 'Fotografía lateral',
             x: 90,
@@ -636,7 +611,7 @@ export const SLIDE_TEMPLATES_16_9: SlideTemplatePreset[] = [
       height: 1080,
       background: {
         type: 'image',
-        imageUrl: '/src/assets/images/worship_golden_rays_1795892933164.jpg',
+        imageUrl: '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku__3__7f1715bc.jfif',
         overlayDarkness: 30,
       },
       elements: [

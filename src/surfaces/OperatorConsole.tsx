@@ -438,11 +438,11 @@ const AuthenticatedConsole: React.FC<{
         churchName={churchName}
         onSelectEvent={(eventId) => {
           setSelectedEventId(eventId);
-          setActiveNav('dashboard');
+          setActiveNav('projection');
           setShowHome(false);
         }}
         onOpenConsole={() => {
-          setActiveNav('dashboard');
+          setActiveNav('projection');
           setShowHome(false);
         }}
         onLogout={onLogout}
@@ -477,10 +477,10 @@ const AuthenticatedConsole: React.FC<{
       {/* Left Sidebar (256px Colorida, 240px Minimalista, 224px Original) */}
       <aside
         className={`fixed lg:sticky top-0 left-0 z-50 h-screen shrink-0 border-r border-[#1E2942] bg-[#0E1420] flex flex-col transition-transform duration-200 lg:translate-x-0 ${
-          isColorful ? 'w-64' : isMinimalist ? 'w-60' : 'w-56'
+          isColorful ? 'w-60' : isMinimalist ? 'w-56' : 'w-52'
         } ${mobileMenuOpen ? 'translate-x-0' : '-translate-x-full'}`}
       >
-        <div className="px-4 h-14 border-b border-[#1E2942] flex items-center justify-between gap-2">
+        <div className="px-3 h-12 border-b border-[#1E2942] flex items-center justify-between gap-2">
           <div className="min-w-0">
             <div className="font-display text-sm font-bold text-white whitespace-nowrap truncate">
               CDC Media Center
@@ -497,16 +497,16 @@ const AuthenticatedConsole: React.FC<{
           </button>
         </div>
 
-        <nav className="flex-1 overflow-y-auto px-2.5 py-3 space-y-1">
+        <nav className="flex-1 overflow-y-auto px-2 py-2 space-y-0.5">
           <button
             type="button"
             onClick={() => {
               setShowHome(true);
               setMobileMenuOpen(false);
             }}
-            className="w-full flex items-center gap-2.5 px-3 py-2 mb-2 rounded-lg text-xs font-medium text-slate-300 hover:bg-[#151D2E] hover:text-white border border-[#1E2942]/80 transition-colors whitespace-nowrap"
+            className="w-full flex items-center gap-2 px-2.5 py-1.5 mb-1.5 rounded-lg text-xs font-medium text-slate-300 hover:bg-[#151D2E] hover:text-white border border-[#1E2942]/80 transition-colors whitespace-nowrap"
           >
-            <ArrowLeft className="w-4 h-4 shrink-0 text-cyan-400" />
+            <ArrowLeft className="w-3.5 h-3.5 shrink-0 text-cyan-400" />
             <span className="truncate">Inicio · Eventos</span>
           </button>
 
@@ -546,7 +546,7 @@ const AuthenticatedConsole: React.FC<{
                   setActiveNav(firstAllowedTab.id);
                   setMobileMenuOpen(false);
                 }}
-                className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
+                className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
                   active
                     ? isMinimalist
                       ? 'bg-[#181C24] text-[#F4F6FA] border border-[#323A4A] font-semibold'
@@ -573,7 +573,7 @@ const AuthenticatedConsole: React.FC<{
           })}
         </nav>
 
-        <div className="px-4 py-3 border-t border-[#1E2942] text-[11px] text-slate-500 flex items-center justify-between">
+        <div className="px-3 py-2 border-t border-[#1E2942] text-[11px] text-slate-500 flex items-center justify-between">
           <span className="truncate">{churchName}</span>
           <span className="font-mono-tabular shrink-0">v2.2</span>
         </div>
@@ -582,7 +582,7 @@ const AuthenticatedConsole: React.FC<{
       {/* Main Content Area */}
       <div className="flex-1 flex flex-col min-w-0">
         {/* Clean Single-Row Top Header */}
-        <header className="sticky top-0 z-30 h-14 border-b border-[#1E2942] bg-[#0E1420] px-4 md:px-6 flex items-center justify-between gap-3">
+        <header className="sticky top-0 z-30 h-12 border-b border-[#1E2942] bg-[#0E1420] px-3 md:px-4 flex items-center justify-between gap-2.5">
           {/* Left: Mobile Menu + Brand / Section Breadcrumb */}
           <div className="flex items-center gap-3 min-w-0">
             <button
@@ -697,8 +697,8 @@ const AuthenticatedConsole: React.FC<{
 
         {/* Sub-Navigation Tabs (Biblioteca multimedia, Planificación, Configuración) */}
         {sectionTabs.length > 1 && (
-          <div className="border-b border-[#1E2942] bg-[#0E1420]/70 px-4 md:px-6">
-            <div className="max-w-[1600px] mx-auto flex items-center gap-1.5 overflow-x-auto py-2">
+          <div className="border-b border-[#1E2942] bg-[#0E1420]/70 px-3 md:px-4">
+            <div className="max-w-[1600px] mx-auto flex items-center gap-1 overflow-x-auto py-1.5">
               {sectionTabs.map((tab) => {
                 const Icon = tab.icon;
                 const active = tab.id === activeTabMeta.id;
@@ -707,7 +707,7 @@ const AuthenticatedConsole: React.FC<{
                     type="button"
                     key={tab.id}
                     onClick={() => setActiveNav(tab.id)}
-                    className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                    className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                       active
                         ? 'bg-cyan-500 text-slate-950'
                         : 'text-slate-300 hover:bg-[#151D2E] hover:text-white'
@@ -727,7 +727,7 @@ const AuthenticatedConsole: React.FC<{
           className={
             activeTabMeta.id === 'presentations' && presentationStudioActive
               ? 'flex-1 p-0 w-full overflow-hidden'
-              : 'flex-1 p-4 md:p-6 max-w-[1600px] w-full mx-auto'
+              : 'flex-1 p-2.5 md:p-3.5 max-w-[1600px] w-full mx-auto'
           }
         >
           {renderContent()}

@@ -359,7 +359,7 @@ function createDefaultLiveState(): LiveBroadcastState {
     nextLabel: '',
     nextContent: '',
     nextItemTitle: '',
-    backgroundUrl: '/src/assets/images/church_welcome_stage_1795892934113.jpg',
+    backgroundUrl: '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku_089a0741.jfif',
     mediaType: 'none',
     mediaUrl: '',
     youtubeId: '',
@@ -592,6 +592,139 @@ async function ensureBundledCloudBackgroundsOnce(user: User): Promise<void> {
   }
 }
 
+const LEGACY_FACTORY_BACKDROP_MAP: Record<string, string> = {
+  '/src/assets/images/worship_golden_rays_1795892933164.jpg':
+    '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku_089a0741.jfif',
+  '/src/assets/images/worship_warm_gold_1795892933688.jpg':
+    '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku__3__7f1715bc.jfif',
+  '/src/assets/images/sanctuary_deep_cyan_1795892933091.jpg':
+    '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku__1__e4f6adaf.jfif',
+  '/src/assets/images/scripture_dark_stone_1795892933441.jpg':
+    '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku__2__c2145bbb.jfif',
+  '/src/assets/images/church_welcome_stage_1795892934113.jpg':
+    '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku_089a0741.jfif',
+  '/src/assets/images/prayer_ambient_bokeh_1795892934435.jpg':
+    '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku__3__7f1715bc.jfif',
+  '/src/assets/images/sermon_royal_blue_1795892933267.jpg':
+    '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku__1__e4f6adaf.jfif',
+};
+
+function isLegacyFactoryBackdropUrl(url: unknown): boolean {
+  if (typeof url !== 'string' || !url) return false;
+  return (
+    url in LEGACY_FACTORY_BACKDROP_MAP ||
+    /\/src\/assets\/images\/(worship_golden_rays|worship_warm_gold|sanctuary_deep_cyan|scripture_dark_stone|church_welcome_stage|prayer_ambient_bokeh|sermon_royal_blue)_/i.test(
+      url
+    )
+  );
+}
+
+function remapLegacyFactoryBackdropUrl(url: unknown): string {
+  const s = typeof url === 'string' ? url : '';
+  if (!s) return '';
+  if (s in LEGACY_FACTORY_BACKDROP_MAP) return LEGACY_FACTORY_BACKDROP_MAP[s];
+  if (isLegacyFactoryBackdropUrl(s)) {
+    return '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku_089a0741.jfif';
+  }
+  return s;
+}
+
+let legacyCleanupCheckedThisSession = false;
+
+async function cleanupLegacyBackdropsOnce(user: User): Promise<void> {
+  if (legacyCleanupCheckedThisSession) return;
+  const db = getDbOrThrow();
+  const sentinelRef = doc(db, 'settings', 'cleanup_legacy_backdrops_v1');
+  try {
+    const sentinelSnap = await getDoc(sentinelRef);
+    if (sentinelSnap.exists()) {
+      legacyCleanupCheckedThisSession = true;
+      return;
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, 'settings/cleanup_legacy_backdrops_v1');
+  }
+
+  try {
+    const batch = writeBatch(db);
+    let opCount = 0;
+
+    const mediaSnap = await getDocs(
+      query(collection(db, 'mediaAssets'), where('isActive', '==', true), limit(200))
+    );
+    mediaSnap.docs.forEach((d) => {
+      const data = d.data() as any;
+      if (isLegacyFactoryBackdropUrl(data.url) && opCount < 420) {
+        batch.update(d.ref, { isActive: false, updatedAt: serverTimestamp() });
+        opCount++;
+      }
+    });
+
+    const songsSnap = await getDocs(
+      query(collection(db, 'songs'), where('isActive', '==', true), limit(200))
+    );
+    songsSnap.docs.forEach((d) => {
+      const data = d.data() as any;
+      if (isLegacyFactoryBackdropUrl(data.backgroundUrl) && opCount < 420) {
+        batch.update(d.ref, {
+          backgroundUrl: remapLegacyFactoryBackdropUrl(data.backgroundUrl),
+          updatedAt: serverTimestamp(),
+        });
+        opCount++;
+      }
+    });
+
+    const presSnap = await getDocs(
+      query(collection(db, 'presentations'), where('isActive', '==', true), limit(80))
+    );
+    for (const pDoc of presSnap.docs) {
+      const slidesSnap = await getDocs(
+        query(collection(db, 'presentations', pDoc.id, 'slides'), limit(150))
+      );
+      slidesSnap.docs.forEach((sDoc) => {
+        const sData = sDoc.data() as any;
+        if (isLegacyFactoryBackdropUrl(sData.backgroundUrl) && opCount < 420) {
+          batch.update(sDoc.ref, {
+            backgroundUrl: remapLegacyFactoryBackdropUrl(sData.backgroundUrl),
+            updatedAt: serverTimestamp(),
+          });
+          opCount++;
+        }
+      });
+    }
+
+    const liveRef = doc(db, 'liveBroadcast', 'current');
+    const liveSnap = await getDoc(liveRef);
+    if (liveSnap.exists()) {
+      const liveData = liveSnap.data() as any;
+      if (isLegacyFactoryBackdropUrl(liveData?.projection?.backgroundUrl) && opCount < 420) {
+        batch.update(liveRef, {
+          projection: {
+            ...liveData.projection,
+            backgroundUrl: remapLegacyFactoryBackdropUrl(liveData.projection.backgroundUrl),
+          },
+          updatedBy: user.uid,
+          updatedAt: serverTimestamp(),
+        });
+        opCount++;
+      }
+    }
+
+    batch.set(sentinelRef, {
+      key: 'cleanup_legacy_backdrops_v1',
+      value: 'done',
+      description: 'Fondos predeterminados anteriores eliminados de la nube',
+      updatedBy: user.uid,
+      updatedAt: serverTimestamp(),
+    });
+
+    await batch.commit();
+    legacyCleanupCheckedThisSession = true;
+  } catch (err) {
+    console.warn('[CDC Cloud] cleanupLegacyBackdropsOnce warning:', err);
+  }
+}
+
 async function seedChurchCatalogOnce(user: User): Promise<void> {
   const db = getDbOrThrow();
   const sentinelRef = doc(db, 'settings', 'public_bootstrap');
@@ -689,7 +822,7 @@ async function seedChurchCatalogOnce(user: User): Promise<void> {
     musicalKey: 'G',
     bpm: 72,
     category: 'adoracion',
-    backgroundUrl: '/src/assets/images/sanctuary_deep_cyan_1795892933091.jpg',
+    backgroundUrl: '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku__1__e4f6adaf.jfif',
     sections: [
       { id: 'sec_cg_1', section_type: 'verso', label: 'Estrofa 1', lyrics: 'Señor mi Dios, al contemplar los cielos\nEl firmamento y las estrellas mil\nAl oír tu voz en los potentes truenos\nY ver brillar al sol en su cenit', chords: '[G]Señor mi Dios, al contemplar los [C]cielos\nAl oír tu [D]voz en los potentes [G]truenos', sort_order: 0 },
       { id: 'sec_cg_2', section_type: 'coro', label: 'Coro', lyrics: 'Mi corazón entona la canción\nCuán grande es Él, cuán grande es Él\nMi corazón entona la canción\nCuán grande es Él, cuán grande es Él', chords: '[G]Mi corazón en[C]tona la can[G]ción\nCuán grande es [D]Él, cuán grande es [G]Él', sort_order: 1 },
@@ -707,7 +840,7 @@ async function seedChurchCatalogOnce(user: User): Promise<void> {
     musicalKey: 'E',
     bpm: 124,
     category: 'jubilo',
-    backgroundUrl: '/src/assets/images/worship_warm_gold_1795892933688.jpg',
+    backgroundUrl: '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku__3__7f1715bc.jfif',
     sections: [
       { id: 'sec_ho_1', section_type: 'verso', label: 'Verso 1', lyrics: 'Veo al Rey de gloria viniendo con fuego y poder\nTodos verán, todos verán\nVeo su amor y gracia cubriendo todo nuestro ser\nCantaremos hoy, cantaremos hoy', chords: '[C#m]Veo al Rey de [E]gloria\n[F#m]Todos verán su [B]amor', sort_order: 0 },
       { id: 'sec_ho_2', section_type: 'coro', label: 'Coro', lyrics: 'Hosanna, Hosanna\nHosanna en las alturas\nHosanna, Hosanna\nHosanna en las alturas', chords: '[E]Hosanna, Ho[A]sanna\nHo[C#m]sanna en las al[B]turas', sort_order: 1 },
@@ -736,7 +869,7 @@ async function seedChurchCatalogOnce(user: User): Promise<void> {
     title: 'Bienvenidos a Casa de Campeones',
     body: 'Nos alegra adorar juntos en este día\nPrepara tu corazón para recibir la Palabra',
     notes: 'Proyectar 10 minutos antes del inicio.',
-    backgroundUrl: '/src/assets/images/church_welcome_stage_1795892934113.jpg',
+    backgroundUrl: '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku_089a0741.jfif',
     layoutType: 'center',
     renderMode: 'text',
     slideImageUrl: '',
@@ -749,7 +882,7 @@ async function seedChurchCatalogOnce(user: User): Promise<void> {
     title: 'Anuncios de la Semana',
     body: '• Miércoles 7:30 PM — Noche de Oración y Palabra\n• Viernes 7:00 PM — Reunión de Jóvenes\n• Domingo 10:00 AM — Culto de Celebración',
     notes: 'Leer durante el bloque de avisos.',
-    backgroundUrl: '/src/assets/images/sermon_royal_blue_1795892933267.jpg',
+    backgroundUrl: '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku__1__e4f6adaf.jfif',
     layoutType: 'left',
     renderMode: 'text',
     slideImageUrl: '',
@@ -929,6 +1062,7 @@ export async function syncFirebaseUserToSession(firebaseUser: User): Promise<Use
   if (isAdminUser || roleSlug === 'admin_total') {
     await seedChurchCatalogOnce(firebaseUser);
     await ensureBundledCloudBackgroundsOnce(firebaseUser);
+    await cleanupLegacyBackdropsOnce(firebaseUser);
   }
 
   const roleInfo = await loadRolePermissionsMap(roleSlug);
@@ -2050,7 +2184,7 @@ export async function handleCloudApiRequest<T = any>(url: string, options: Reque
           musical_key: data.musicalKey,
           bpm: data.bpm,
           category: data.category,
-          background_url: data.backgroundUrl,
+          background_url: remapLegacyFactoryBackdropUrl(data.backgroundUrl),
           version: data.version || 1,
           created_at: tsToIso(data.createdAt),
           updated_at: tsToIso(data.updatedAt),
@@ -2180,7 +2314,7 @@ export async function handleCloudApiRequest<T = any>(url: string, options: Reque
                   title: s.title || '',
                   body: s.body || '',
                   notes: s.notes || '',
-                  background_url: s.backgroundUrl || '',
+                  background_url: remapLegacyFactoryBackdropUrl(s.backgroundUrl || ''),
                   layout_type: s.layoutType || 'center',
                   render_mode: s.renderMode || 'text',
                   slide_image_url: s.slideImageUrl || '',
@@ -2344,7 +2478,7 @@ export async function handleCloudApiRequest<T = any>(url: string, options: Reque
           title: ex.title,
           body: ex.body,
           notes: '',
-          backgroundUrl: '/src/assets/images/sanctuary_deep_cyan_1795892933091.jpg',
+          backgroundUrl: '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku__1__e4f6adaf.jfif',
           layoutType: 'center',
           renderMode: 'text',
           slideImageUrl: '',
@@ -2586,7 +2720,7 @@ export async function handleCloudApiRequest<T = any>(url: string, options: Reque
             updated_at: tsToIso(data.updatedAt),
           };
         })
-        .filter((m) => (!typeFilter ? true : m.media_type === typeFilter));
+        .filter((m) => !isLegacyFactoryBackdropUrl(m.url) && (!typeFilter ? true : m.media_type === typeFilter));
       list.sort((a, b) => b.created_at.localeCompare(a.created_at));
       return list as unknown as T;
     } catch (err) {

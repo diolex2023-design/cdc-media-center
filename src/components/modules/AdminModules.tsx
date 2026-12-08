@@ -26,6 +26,7 @@ import {
 } from 'lucide-react';
 import { useAppTheme } from '../../context/ThemeContext';
 import { apiFetch, isCloudModeEnabled, loadOfflineSnapshot, saveOfflineSnapshot } from '../../services/api';
+import { getSurfaceHref } from '../../utils/surfaceRoute';
 import { EventResourcePicker } from '../EventResourcePicker';
 import {
   AUDIT_ACTION_LABELS_ES,
@@ -282,7 +283,7 @@ export const EventsModule: React.FC<{ onOperateEvent: (eventId?: string) => void
   };
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-3">
       {eventError && (
         <div className="rounded-xl border border-red-500/40 bg-red-500/10 px-4 py-2.5 text-xs text-red-200 flex items-center justify-between gap-2">
           <span>{eventError}</span>
@@ -318,14 +319,14 @@ export const EventsModule: React.FC<{ onOperateEvent: (eventId?: string) => void
         </div>
       )}
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-      <div className="lg:col-span-4 rounded-xl border border-[#1E2942] bg-[#0E1420] p-4 space-y-4">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
+      <div className="lg:col-span-4 rounded-xl border border-[#1E2942] bg-[#0E1420] p-3.5 space-y-3">
         <div className="flex items-center gap-2">
           <Calendar className="w-4 h-4 text-cyan-400" />
           <h2 className="font-display text-base font-bold text-white">Eventos y Servicios</h2>
         </div>
 
-        <form onSubmit={createEvent} className="space-y-2 border-b border-[#1E2942] pb-4">
+        <form onSubmit={createEvent} className="space-y-2 border-b border-[#1E2942] pb-3">
           <input
             type="text"
             required
@@ -406,12 +407,12 @@ export const EventsModule: React.FC<{ onOperateEvent: (eventId?: string) => void
         </div>
       </div>
 
-      <div className="lg:col-span-8 rounded-xl border border-[#1E2942] bg-[#0E1420] p-5 space-y-5">
+      <div className="lg:col-span-8 rounded-xl border border-[#1E2942] bg-[#0E1420] p-3.5 space-y-3.5">
         {selected ? (
           <>
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#1E2942] pb-4">
+            <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-[#1E2942] pb-3">
               <div>
-                <h3 className="font-display text-xl font-bold text-white">{selected.name}</h3>
+                <h3 className="font-display text-lg font-bold text-white">{selected.name}</h3>
                 <p className="text-xs text-slate-400 font-mono-tabular">
                   {selected.event_date} · {selected.event_time} · Estado:{' '}
                   <strong className="text-cyan-300">
@@ -419,14 +420,17 @@ export const EventsModule: React.FC<{ onOperateEvent: (eventId?: string) => void
                   </strong>
                 </p>
               </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <button
+              <div className="flex flex-wrap items-center gap-1.5">
+                <a
+                  href={getSurfaceHref('projection')}
+                  target="cdc_projection_screen"
+                  rel="noopener noreferrer"
                   onClick={() => onOperateEvent(selected.id)}
                   className="inline-flex items-center gap-1 rounded-lg border border-cyan-500/40 bg-cyan-500/15 px-3 py-1.5 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/25"
                 >
                   <Tv className="w-3.5 h-3.5" />
                   Abrir en Proyección
-                </button>
+                </a>
                 <button
                   onClick={async () => {
                     setEventError('');
@@ -438,28 +442,34 @@ export const EventsModule: React.FC<{ onOperateEvent: (eventId?: string) => void
                       setEventError(err?.message || 'No se pudo duplicar el evento.');
                     }
                   }}
-                  className="inline-flex items-center gap-1 rounded-lg border border-[#1E2942] bg-[#151D2E] px-3 py-1.5 text-xs text-slate-200"
+                  className="inline-flex items-center gap-1 rounded-lg border border-[#1E2942] bg-[#151D2E] px-2.5 py-1.5 text-xs text-slate-200"
                 >
                   <Copy className="w-3.5 h-3.5" />
                   Duplicar
                 </button>
                 <button
                   onClick={() => changeStatus('approved')}
-                  className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-3 py-1.5 text-xs text-emerald-300"
+                  className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1.5 text-xs text-emerald-300"
                 >
                   <CheckCircle2 className="w-3.5 h-3.5" />
                   Aprobar
                 </button>
-                <button
-                  onClick={() => changeStatus('live')}
-                  className="inline-flex items-center gap-1 rounded-lg bg-cyan-500 px-3.5 py-1.5 text-xs font-semibold text-slate-950 hover:bg-cyan-400"
+                <a
+                  href={getSurfaceHref('projection')}
+                  target="cdc_projection_screen"
+                  rel="noopener noreferrer"
+                  onClick={() => {
+                    void changeStatus('live');
+                    onOperateEvent(selected.id);
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg bg-cyan-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-cyan-400"
                 >
                   <Play className="w-3.5 h-3.5" />
                   Ejecutar en Vivo
-                </button>
+                </a>
                 <button
                   onClick={() => changeStatus('archived')}
-                  className="inline-flex items-center gap-1 rounded-lg border border-[#1E2942] px-3 py-1.5 text-xs text-slate-400 hover:text-white"
+                  className="inline-flex items-center gap-1 rounded-lg border border-[#1E2942] px-2.5 py-1.5 text-xs text-slate-400 hover:text-white"
                 >
                   <Archive className="w-3.5 h-3.5" />
                   Archivar
@@ -467,7 +477,7 @@ export const EventsModule: React.FC<{ onOperateEvent: (eventId?: string) => void
                 <button
                   type="button"
                   onClick={() => setConfirmDeleteEvent({ id: selected.id, name: selected.name })}
-                  className="inline-flex items-center gap-1 rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-1.5 text-xs font-medium text-red-300 hover:bg-red-500/20"
+                  className="inline-flex items-center gap-1 rounded-lg border border-red-500/40 bg-red-500/10 px-2.5 py-1.5 text-xs font-medium text-red-300 hover:bg-red-500/20"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                   Quitar
@@ -475,7 +485,7 @@ export const EventsModule: React.FC<{ onOperateEvent: (eventId?: string) => void
               </div>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               <div className="space-y-2">
                 <h4 className="text-xs font-semibold text-slate-300">Orden del Servicio ({selected.items?.length || 0})</h4>
                 <div className="space-y-1.5 max-h-96 overflow-y-auto">
@@ -671,39 +681,39 @@ export const MinistriesModule: React.FC = () => {
   };
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-3">
       {ministryErr && (
-        <div className="rounded-xl border border-red-500/40 bg-red-500/10 px-4 py-2.5 text-xs text-red-200 flex items-center justify-between gap-2">
+        <div className="rounded-xl border border-red-500/40 bg-red-500/10 px-4 py-2 text-xs text-red-200 flex items-center justify-between gap-2">
           <span>{ministryErr}</span>
           <button type="button" onClick={() => setMinistryErr('')} className="text-red-300 hover:text-white">
             Cerrar
           </button>
         </div>
       )}
-      <form onSubmit={create} className="rounded-xl border border-[#1E2942] bg-[#0E1420] p-4 flex flex-wrap gap-3">
+      <form onSubmit={create} className="rounded-xl border border-[#1E2942] bg-[#0E1420] p-3 flex flex-wrap gap-2.5">
         <input
           type="text"
           required
           value={name}
           onChange={(e) => setName(e.target.value)}
           placeholder="Nombre del ministerio..."
-          className="flex-1 min-w-[200px] rounded-lg border border-[#1E2942] bg-[#070B12] px-3 py-2 text-xs text-white"
+          className="flex-1 min-w-[200px] rounded-lg border border-[#1E2942] bg-[#070B12] px-3 py-1.5 text-xs text-white"
         />
         <input
           type="text"
           value={desc}
           onChange={(e) => setDesc(e.target.value)}
           placeholder="Descripción..."
-          className="flex-1 min-w-[220px] rounded-lg border border-[#1E2942] bg-[#070B12] px-3 py-2 text-xs text-white"
+          className="flex-1 min-w-[220px] rounded-lg border border-[#1E2942] bg-[#070B12] px-3 py-1.5 text-xs text-white"
         />
-        <button type="submit" className="px-4 py-2 rounded-lg bg-cyan-500 text-slate-950 text-xs font-semibold">
+        <button type="submit" className="px-3.5 py-1.5 rounded-lg bg-cyan-500 text-slate-950 text-xs font-semibold">
           Crear Ministerio
         </button>
       </form>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
         {ministries.map((m) => (
-          <div key={m.id} className="rounded-xl border border-[#1E2942] bg-[#0E1420] p-5 space-y-2">
+          <div key={m.id} className="rounded-xl border border-[#1E2942] bg-[#0E1420] p-3.5 space-y-1.5">
             <div className="flex items-center justify-between">
               <h3 className="font-display text-base font-bold text-white">{m.name}</h3>
               <span className="text-xs text-cyan-300">{m.members?.length || 0} integrantes</span>
@@ -765,9 +775,9 @@ export const UsersModule: React.FC = () => {
   const cloudMode = isCloudModeEnabled();
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-3">
       {cloudMode ? (
-        <div className="rounded-xl border border-emerald-500/35 bg-emerald-500/10 p-5 space-y-2">
+        <div className="rounded-xl border border-emerald-500/35 bg-emerald-500/10 p-3.5 space-y-1.5">
           <div className="flex items-center gap-2">
             <Users className="w-4 h-4 text-emerald-400" />
             <h2 className="font-display text-base font-bold text-white">Equipo Multi-Navegador (Google + Firebase)</h2>
@@ -778,7 +788,7 @@ export const UsersModule: React.FC = () => {
           {err && <p className="text-xs text-red-300">{err}</p>}
         </div>
       ) : (
-        <form onSubmit={createUser} className="rounded-xl border border-[#1E2942] bg-[#0E1420] p-5 space-y-3">
+        <form onSubmit={createUser} className="rounded-xl border border-[#1E2942] bg-[#0E1420] p-3.5 space-y-2.5">
           <div className="flex items-center gap-2">
             <Users className="w-4 h-4 text-cyan-400" />
             <h2 className="font-display text-base font-bold text-white">Crear Cuenta de Miembro</h2>
@@ -960,16 +970,16 @@ export const RolesModule: React.FC = () => {
   };
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-3">
       {roleErr && (
-        <div className="rounded-xl border border-red-500/40 bg-red-500/10 px-4 py-2.5 text-xs text-red-200 flex items-center justify-between gap-2">
+        <div className="rounded-xl border border-red-500/40 bg-red-500/10 px-4 py-2 text-xs text-red-200 flex items-center justify-between gap-2">
           <span>{roleErr}</span>
           <button type="button" onClick={() => setRoleErr('')} className="text-red-300 hover:text-white">
             Cerrar
           </button>
         </div>
       )}
-      <div className="rounded-xl border border-[#1E2942] bg-[#0E1420] p-4 flex flex-wrap items-center justify-between gap-4">
+      <div className="rounded-xl border border-[#1E2942] bg-[#0E1420] p-3.5 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2">
           <Shield className="w-5 h-5 text-cyan-400" />
           <div>
@@ -1098,8 +1108,8 @@ export const SyncModule: React.FC = () => {
   };
 
   return (
-    <div className="space-y-5">
-      <div className="rounded-xl border border-[#1E2942] bg-[#0E1420] p-5 flex flex-wrap items-center justify-between gap-4">
+    <div className="space-y-3">
+      <div className="rounded-xl border border-[#1E2942] bg-[#0E1420] p-3.5 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
           <Cloud className="w-5 h-5 text-cyan-400" />
           <div>
@@ -1278,9 +1288,9 @@ export const SettingsAuditModule: React.FC = () => {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-3.5">
       {/* Selector Global de Apariencia de la Interfaz */}
-      <div className="rounded-xl border border-[#1E2942] bg-[#0E1420] p-5 space-y-4">
+      <div className="rounded-xl border border-[#1E2942] bg-[#0E1420] p-3.5 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
             <Palette className="w-5 h-5 text-cyan-400 shrink-0" />
@@ -1312,7 +1322,7 @@ export const SettingsAuditModule: React.FC = () => {
           </div>
         )}
 
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
           {/* Opción 1: Original */}
           <button
             type="button"
@@ -1440,8 +1450,8 @@ export const SettingsAuditModule: React.FC = () => {
         </div>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        <form onSubmit={saveSettings} className="lg:col-span-5 rounded-xl border border-[#1E2942] bg-[#0E1420] p-5 space-y-4">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5">
+        <form onSubmit={saveSettings} className="lg:col-span-5 rounded-xl border border-[#1E2942] bg-[#0E1420] p-3.5 space-y-3">
           <div className="flex items-center gap-2">
             <SettingsIcon className="w-5 h-5 text-cyan-400" />
             <h2 className="font-display text-base font-bold text-white">Configuración y Seguridad</h2>
@@ -1502,7 +1512,7 @@ export const SettingsAuditModule: React.FC = () => {
           </button>
         </form>
 
-        <div className="lg:col-span-7 rounded-xl border border-[#1E2942] bg-[#0E1420] p-5 space-y-4">
+        <div className="lg:col-span-7 rounded-xl border border-[#1E2942] bg-[#0E1420] p-3.5 space-y-3">
           <div className="flex items-center gap-2">
             <History className="w-5 h-5 text-cyan-400" />
             <h2 className="font-display text-base font-bold text-white">Registro de Auditoría</h2>
@@ -1510,7 +1520,7 @@ export const SettingsAuditModule: React.FC = () => {
 
           <div className="max-h-96 overflow-y-auto divide-y divide-[#1E2942]">
             {audits.map((a) => (
-              <div key={a.id} className="py-2.5 flex items-center justify-between gap-3 text-xs">
+              <div key={a.id} className="py-2 flex items-center justify-between gap-3 text-xs">
                 <div>
                   <span className="font-semibold text-cyan-300">
                     {AUDIT_ACTION_LABELS_ES[a.action] || a.action}
@@ -1530,7 +1540,7 @@ export const SettingsAuditModule: React.FC = () => {
       </div>
 
       {schemaReport && (
-        <details className="rounded-xl border border-[#1E2942] bg-[#0E1420] p-5 group">
+        <details className="rounded-xl border border-[#1E2942] bg-[#0E1420] p-3.5 group">
           <summary className="list-none cursor-pointer flex flex-wrap items-center justify-between gap-3">
             <div>
               <h3 className="font-display text-sm font-bold text-white">

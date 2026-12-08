@@ -185,31 +185,6 @@ const BUNDLED_SANCTUARY_BACKDROPS = [
     title: 'Destellos Dorados Bokeh',
     url: '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku__3__7f1715bc.jfif',
   },
-  {
-    id: 'bk-worship',
-    title: 'Adoración Dorada',
-    url: '/src/assets/images/worship_golden_rays_1795892933164.jpg',
-  },
-  {
-    id: 'bk-sanctuary',
-    title: 'Santuario Profundo',
-    url: '/src/assets/images/sanctuary_deep_cyan_1795892933091.jpg',
-  },
-  {
-    id: 'bk-scripture',
-    title: 'Palabra y Piedra',
-    url: '/src/assets/images/scripture_dark_stone_1795892933441.jpg',
-  },
-  {
-    id: 'bk-prayer',
-    title: 'Oración Suave',
-    url: '/src/assets/images/prayer_ambient_bokeh_1795892934435.jpg',
-  },
-  {
-    id: 'bk-welcome',
-    title: 'Bienvenida Tarima',
-    url: '/src/assets/images/church_welcome_stage_1795892934113.jpg',
-  },
 ];
 
 // ---------------- 1. DASHBOARD MODULE (MINIMALIST OPERATIONAL SUMMARY) ----------------
@@ -440,11 +415,11 @@ export const DashboardModule: React.FC<{
   })();
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-3">
       {/* 1-3: Estado de Proyección, Transmisión OBS y Pantalla de Tarima en una sola franja limpia */}
       <div className="rounded-xl border border-[#1E2942] bg-[#0E1420] grid grid-cols-1 md:grid-cols-3 divide-y md:divide-y-0 md:divide-x divide-[#1E2942]">
         {/* Estado de Proyección */}
-        <div className="px-4 py-3.5 flex items-center justify-between gap-3">
+        <div className="px-3.5 py-2.5 flex items-center justify-between gap-2.5">
           <button
             type="button"
             onClick={() => onNavigate('projection')}
@@ -484,7 +459,7 @@ export const DashboardModule: React.FC<{
           </button>
           <a
             href={getSurfaceHref('projection')}
-            target="_blank"
+            target="cdc_projection_screen"
             rel="noopener noreferrer"
             className="text-xs font-medium text-cyan-300 hover:text-cyan-200 inline-flex items-center gap-1 shrink-0 whitespace-nowrap"
           >
@@ -493,7 +468,7 @@ export const DashboardModule: React.FC<{
         </div>
 
         {/* Estado de Transmisión OBS */}
-        <div className="px-4 py-3.5 flex items-center justify-between gap-3">
+        <div className="px-3.5 py-2.5 flex items-center justify-between gap-2.5">
           <button
             type="button"
             onClick={() => onNavigate('obs')}
@@ -534,7 +509,7 @@ export const DashboardModule: React.FC<{
         </div>
 
         {/* Estado de Pantalla de Tarima */}
-        <div className="px-4 py-3.5 flex items-center justify-between gap-3">
+        <div className="px-3.5 py-2.5 flex items-center justify-between gap-2.5">
           <button
             type="button"
             onClick={() => onNavigate('stage')}
@@ -576,9 +551,9 @@ export const DashboardModule: React.FC<{
       </div>
 
       {/* 4-6: Vista previa de proyección + Próximo contenido + Accesos rápidos */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-start">
         {/* 4: Vista previa de la proyección */}
-        <div className="lg:col-span-7 rounded-xl border border-[#1E2942] bg-[#0E1420] p-4 space-y-3">
+        <div className="lg:col-span-7 rounded-xl border border-[#1E2942] bg-[#0E1420] p-3.5 space-y-2.5">
           <div className="flex items-center justify-between gap-2">
             <div className="min-w-0">
               <h2 className="font-display text-sm font-semibold text-white">Vista Previa de Proyección</h2>
@@ -601,7 +576,7 @@ export const DashboardModule: React.FC<{
               </span>
               <a
                 href={getSurfaceHref('projection')}
-                target="_blank"
+                target="cdc_projection_screen"
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-1.5 rounded-lg border border-[#1E2942] bg-[#151D2E] px-2.5 py-1.5 text-xs font-medium text-slate-200 hover:border-cyan-500/40 whitespace-nowrap"
               >
@@ -612,7 +587,7 @@ export const DashboardModule: React.FC<{
 
           <div
             onClick={() => onNavigate('projection')}
-            className="relative aspect-video rounded-lg overflow-hidden border border-[#1E2942] bg-[#070B12] flex items-center justify-center p-6 text-center cursor-pointer group"
+            className="relative aspect-video rounded-lg overflow-hidden border border-[#1E2942] bg-[#070B12] flex items-center justify-center p-4 text-center cursor-pointer group"
           >
             {proj?.mode !== 'logo' &&
             proj?.itemType === 'slide' &&
@@ -1220,7 +1195,7 @@ export const ProjectionControlModule: React.FC<{
       nextLabel: nextSec ? nextSec.label : '',
       nextContent: nextSec ? nextSec.lyrics : '',
       nextItemTitle: nextItem ? nextItem.title : 'Fin del servicio',
-      backgroundUrl: song.background_url || '/src/assets/images/worship_golden_rays_1795892933164.jpg',
+      backgroundUrl: song.background_url || '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku_089a0741.jfif',
       mediaType: 'image',
       mediaUrl: '',
       youtubeId: '',
@@ -1267,7 +1242,7 @@ export const ProjectionControlModule: React.FC<{
       backgroundUrl:
         renderMode === 'image_slide'
           ? sl.slide_image_url
-          : sl.background_url || '/src/assets/images/church_welcome_stage_1795892934113.jpg',
+          : sl.background_url || '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku__1__e4f6adaf.jfif',
       slideRenderMode: renderMode,
       slideImageUrl: renderMode === 'image_slide' ? sl.slide_image_url || '' : '',
       slideCanvas: renderMode === 'canvas' ? canvasData : null,
@@ -1558,7 +1533,7 @@ export const ProjectionControlModule: React.FC<{
       nextLabel: '',
       nextContent: '',
       nextItemTitle: currentEvent?.items?.[selectedItemIdx + 1]?.title || 'Fin del servicio',
-      backgroundUrl: '/src/assets/images/scripture_dark_stone_1795892933441.jpg',
+      backgroundUrl: '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku__2__c2145bbb.jfif',
       mediaType: 'image',
       mediaUrl: '',
       youtubeId: '',
@@ -1609,7 +1584,7 @@ export const ProjectionControlModule: React.FC<{
             nextLabel: nextV ? `Versículo ${nextV.verse}` : '',
             nextContent: nextV ? nextV.text : '',
             nextItemTitle: nextItem ? nextItem.title : 'Fin del servicio',
-            backgroundUrl: '/src/assets/images/scripture_dark_stone_1795892933441.jpg',
+            backgroundUrl: '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku__2__c2145bbb.jfif',
             mediaType: 'image',
             activeEventId: currentEvent?.id || null,
             activeEventName: currentEvent?.name || 'Casa de Campeones',
@@ -1680,9 +1655,9 @@ export const ProjectionControlModule: React.FC<{
   }, []);
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-3">
       {/* Top Broadcast Toolbar: Active Event + Output Modes */}
-      <div className="rounded-xl border border-[#1E2942] bg-[#0E1420] p-3.5 flex flex-wrap items-center justify-between gap-3">
+      <div className="rounded-xl border border-[#1E2942] bg-[#0E1420] p-3 flex flex-wrap items-center justify-between gap-2.5">
         <div className="flex flex-wrap items-center gap-2 min-w-0">
           <select
             value={selectedEventId}
@@ -1858,7 +1833,7 @@ export const ProjectionControlModule: React.FC<{
       {showNewEventForm && (
         <form
           onSubmit={handleCreateEvent}
-          className="rounded-xl border border-cyan-500/40 bg-[#0E1420] p-4 space-y-3"
+          className="rounded-xl border border-cyan-500/40 bg-[#0E1420] p-3.5 space-y-2.5"
         >
           <div className="flex items-center justify-between">
             <h3 className="font-display text-sm font-bold text-white">Nuevo Evento para Proyección</h3>
@@ -1870,7 +1845,7 @@ export const ProjectionControlModule: React.FC<{
               Cerrar
             </button>
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
             <input
               type="text"
               required
@@ -1917,7 +1892,7 @@ export const ProjectionControlModule: React.FC<{
 
       {/* Inline Resource Picker for Active Event (Works Live / Al Aire) */}
       {showResourcePicker && currentEvent && (
-        <div className="rounded-xl border border-cyan-500/40 bg-[#0E1420] p-4 space-y-3">
+        <div className="rounded-xl border border-cyan-500/40 bg-[#0E1420] p-3.5 space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h3 className="font-display text-sm font-bold text-white">
@@ -1972,10 +1947,10 @@ export const ProjectionControlModule: React.FC<{
       </div>
 
       {/* Main 3-Column Live Desk */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-start">
         {/* Left: Run of Show / Escaleta */}
         <div
-          className={`lg:col-span-3 rounded-xl border border-[#1E2942] bg-[#0E1420] p-4 space-y-3 ${
+          className={`lg:col-span-3 rounded-xl border border-[#1E2942] bg-[#0E1420] p-3 space-y-2.5 ${
             mobilePane === 'script' ? 'block' : 'hidden lg:block'
           }`}
         >
@@ -2270,9 +2245,9 @@ export const ProjectionControlModule: React.FC<{
                     proj?.itemId === sl.parent.id && proj?.slideIndex === sl.idx && proj?.mode === 'live';
                   const bgThumb =
                     sl.kind === 'song'
-                      ? sl.parent.background_url || '/src/assets/images/worship_golden_rays_1795892933164.jpg'
+                      ? sl.parent.background_url || '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku_089a0741.jfif'
                       : sl.parent.slides?.[sl.idx]?.background_url ||
-                        '/src/assets/images/church_welcome_stage_1795892934113.jpg';
+                        '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku__1__e4f6adaf.jfif';
                   return (
                     <button
                       type="button"
@@ -2369,7 +2344,7 @@ export const ProjectionControlModule: React.FC<{
                             nextLabel: '',
                             nextContent: '',
                             nextItemTitle: nextItem ? nextItem.title : 'Fin del servicio',
-                            backgroundUrl: '/src/assets/images/scripture_dark_stone_1795892933441.jpg',
+                            backgroundUrl: '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku__2__c2145bbb.jfif',
                             mediaType: 'image',
                             activeEventId: currentEvent?.id || null,
                             activeEventName: currentEvent?.name || 'Casa de Campeones',
@@ -2407,7 +2382,7 @@ export const ProjectionControlModule: React.FC<{
                                 nextLabel: nextV ? `Versículo ${nextV.verse}` : '',
                                 nextContent: nextV ? nextV.text : '',
                                 nextItemTitle: nextItem ? nextItem.title : 'Fin del servicio',
-                                backgroundUrl: '/src/assets/images/scripture_dark_stone_1795892933441.jpg',
+                                backgroundUrl: '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku__2__c2145bbb.jfif',
                                 mediaType: 'image',
                                 activeEventId: currentEvent?.id || null,
                                 activeEventName: currentEvent?.name || 'Casa de Campeones',
@@ -2518,7 +2493,7 @@ export const ProjectionControlModule: React.FC<{
                           nextLabel: '',
                           nextContent: '',
                           nextItemTitle: nextItem ? nextItem.title : 'Fin del servicio',
-                          backgroundUrl: '/src/assets/images/scripture_dark_stone_1795892933441.jpg',
+                          backgroundUrl: '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku__2__c2145bbb.jfif',
                           mediaType: 'image',
                           activeEventId: currentEvent?.id || null,
                           activeEventName: currentEvent?.name || 'Casa de Campeones',
@@ -2634,7 +2609,7 @@ export const ProjectionControlModule: React.FC<{
               );
             })()
           ) : (
-            <div className="rounded-lg border border-dashed border-[#1E2942] bg-[#070B12] p-6 text-center text-xs text-slate-400">
+            <div className="rounded-lg border border-dashed border-[#1E2942] bg-[#070B12] p-4 text-center text-xs text-slate-400">
               Selecciona un elemento de la escaleta para proyectar sus bloques o contenido en vivo.
             </div>
           )}
@@ -2642,17 +2617,17 @@ export const ProjectionControlModule: React.FC<{
 
         {/* Right: Program Output Monitor + Consolidated Quick Controls */}
         <div
-          className={`lg:col-span-4 space-y-3 ${
+          className={`lg:col-span-4 space-y-2.5 ${
             mobilePane === 'output' ? 'block' : 'hidden lg:block'
           }`}
         >
           {/* Program Output Preview */}
-          <div className="rounded-xl border border-[#1E2942] bg-[#0E1420] p-4 space-y-2.5">
+          <div className="rounded-xl border border-[#1E2942] bg-[#0E1420] p-3 space-y-2">
             <div className="flex items-center justify-between text-xs">
               <span className="font-semibold text-white">Salida en Vivo (Congregación)</span>
               <a
                 href={getSurfaceHref('projection')}
-                target="_blank"
+                target="cdc_projection_screen"
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-1 text-cyan-300 hover:underline"
               >
@@ -4130,8 +4105,8 @@ export const ObsStudioModule: React.FC<{
   const previewBibleRef = getObsBiblicalReference(previewTarget, obs.style.showReference);
 
   return (
-    <div className="space-y-5">
-      <div className="rounded-xl border border-[#1E2942] bg-[#0E1420] p-4 flex flex-wrap items-center justify-between gap-4">
+    <div className="space-y-3">
+      <div className="rounded-xl border border-[#1E2942] bg-[#0E1420] p-3.5 flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="font-display text-base font-bold text-white">Fuente Web para Transmisión OBS</h2>
           <p className="text-xs text-slate-400">
@@ -4166,10 +4141,10 @@ export const ObsStudioModule: React.FC<{
         </div>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
         {/* Live Preview */}
-        <div className="lg:col-span-7 space-y-4">
-          <div className="rounded-xl border border-[#1E2942] bg-[#0E1420] p-4 space-y-3">
+        <div className="lg:col-span-7 space-y-3">
+          <div className="rounded-xl border border-[#1E2942] bg-[#0E1420] p-3.5 space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <span className="text-xs font-semibold text-slate-200">Vista Previa Sobre Cámara</span>
@@ -4206,9 +4181,9 @@ export const ObsStudioModule: React.FC<{
               </button>
             </div>
 
-            <div className="relative aspect-video rounded-lg overflow-hidden border border-[#1E2942] bg-black flex p-6">
+            <div className="relative aspect-video rounded-lg overflow-hidden border border-[#1E2942] bg-black flex p-4">
               <img
-                src="/src/assets/images/church_welcome_stage_1795892934113.jpg"
+                src="/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku_089a0741.jfif"
                 alt="Simulación cámara OBS"
                 referrerPolicy="no-referrer"
                 className="absolute inset-0 w-full h-full object-cover opacity-50"
@@ -4269,7 +4244,7 @@ export const ObsStudioModule: React.FC<{
           </div>
 
           {/* Saved Templates */}
-          <div className="rounded-xl border border-[#1E2942] bg-[#0E1420] p-4 space-y-3">
+          <div className="rounded-xl border border-[#1E2942] bg-[#0E1420] p-3.5 space-y-2.5">
             <h3 className="font-display text-sm font-semibold text-white">Plantillas Guardadas</h3>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               {templates.map((t) => (
@@ -4301,7 +4276,7 @@ export const ObsStudioModule: React.FC<{
         </div>
 
         {/* Style Controls: Typography, Size, Font Style, 2-Line Mode, Animation */}
-        <div className="lg:col-span-5 rounded-xl border border-[#1E2942] bg-[#0E1420] p-5 space-y-4">
+        <div className="lg:col-span-5 rounded-xl border border-[#1E2942] bg-[#0E1420] p-3.5 space-y-3">
           <h3 className="font-display text-base font-semibold text-white">Diseño y Tipografía OBS</h3>
 
           {/* Tipografía & Tamaño */}
@@ -4639,9 +4614,9 @@ export const StageControlModule: React.FC<{
       : proj?.nextLabel || 'Sin bloque siguiente';
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-3">
       {/* Header Strip */}
-      <div className="rounded-xl border border-[#1E2942] bg-[#0E1420] p-4 flex flex-wrap items-center justify-between gap-4">
+      <div className="rounded-xl border border-[#1E2942] bg-[#0E1420] p-3.5 flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="font-display text-base font-bold text-white">Control de Pantalla de Tarima</h2>
           <p className="text-xs text-slate-400">
@@ -4696,10 +4671,10 @@ export const StageControlModule: React.FC<{
         </div>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
         {/* Left: Messages for Pastor & Stage */}
-        <div className="lg:col-span-7 space-y-4">
-          <div className="rounded-xl border border-[#1E2942] bg-[#0E1420] p-5 space-y-4">
+        <div className="lg:col-span-7 space-y-3">
+          <div className="rounded-xl border border-[#1E2942] bg-[#0E1420] p-3.5 space-y-3">
             <div className="flex items-center justify-between">
               <h3 className="font-display text-sm font-semibold text-white">Mensajes para el Pastor y Tarima</h3>
               {stage.messages.length > 0 && (
@@ -4775,7 +4750,7 @@ export const StageControlModule: React.FC<{
           </div>
 
           {/* Active Stage Messages & Clean Marquee Monitor */}
-          <div className="rounded-xl border border-[#1E2942] bg-[#0E1420] p-5 space-y-4">
+          <div className="rounded-xl border border-[#1E2942] bg-[#0E1420] p-3.5 space-y-3">
             <div className="flex items-center justify-between">
               <h3 className="font-display text-sm font-semibold text-white">
                 Mensaje Activo en Tarima
@@ -4877,8 +4852,8 @@ export const StageControlModule: React.FC<{
         </div>
 
         {/* Right: Timers & Collapsible Display Options */}
-        <div className="lg:col-span-5 space-y-4">
-          <div className="rounded-xl border border-[#1E2942] bg-[#0E1420] p-5 space-y-4">
+        <div className="lg:col-span-5 space-y-3">
+          <div className="rounded-xl border border-[#1E2942] bg-[#0E1420] p-3.5 space-y-3">
             <h3 className="font-display text-base font-semibold text-white">Cronómetros de Tarima</h3>
             <div className="space-y-2.5">
               {stage.timers.map((t) => (

@@ -282,7 +282,7 @@ function loadInitialLiveState(): LiveBroadcastState {
     nextLabel: '',
     nextContent: '',
     nextItemTitle: 'Culto Dominical — Casa de Campeones',
-    backgroundUrl: '/src/assets/images/church_welcome_stage_1795892934113.jpg',
+    backgroundUrl: '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku_089a0741.jfif',
     slideRenderMode: 'text',
     slideImageUrl: '',
     slideCanvas: null,

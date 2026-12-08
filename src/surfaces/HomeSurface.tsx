@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
   Calendar,
@@ -12,6 +12,7 @@ import homeBackdrop from '../assets/images/home_deep_blue_backdrop_1796087717424
 import cdcLogoTransparent from '../assets/images/cdc_logo_transparent.png';
 import { useAppTheme } from '../context/ThemeContext';
 import { apiFetch, loadOfflineSnapshot, saveOfflineSnapshot } from '../services/api';
+import { getSurfaceHref } from '../utils/surfaceRoute';
 import type { UserSessionInfo } from '../../shared/types';
 
 interface HomeSurfaceProps {
@@ -88,6 +89,7 @@ export const HomeSurface: React.FC<HomeSurfaceProps> = ({
   const [loadError, setLoadError] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [highlightedEventId, setHighlightedEventId] = useState<string | null>(null);
+  const projectionAnchorRef = useRef<HTMLAnchorElement | null>(null);
 
   // New Event Modal state
   const [showCreateModal, setShowCreateModal] = useState(false);
@@ -159,6 +161,9 @@ export const HomeSurface: React.FC<HomeSurfaceProps> = ({
       setCreateError('Escribe un nombre para el evento.');
       return;
     }
+    if (openImmediately) {
+      projectionAnchorRef.current?.click();
+    }
     setCreating(true);
     setCreateError('');
     try {
@@ -197,7 +202,18 @@ export const HomeSurface: React.FC<HomeSurfaceProps> = ({
   };
 
   return (
-    <div className="relative min-h-screen w-full flex flex-col justify-center items-center px-4 sm:px-6 py-8 overflow-x-hidden bg-[#081635] text-[#F1F5FF]">
+    <div className="relative min-h-screen w-full flex flex-col justify-center items-center px-3 sm:px-5 py-4 sm:py-6 overflow-x-hidden bg-[#081635] text-[#F1F5FF]">
+      <a
+        ref={projectionAnchorRef}
+        href={getSurfaceHref('projection')}
+        target="cdc_projection_screen"
+        rel="noopener noreferrer"
+        className="hidden"
+        aria-hidden="true"
+        tabIndex={-1}
+      >
+        Proyección
+      </a>
       {/* Fondo texturizado azul profundo */}
       <img
         src={homeBackdrop}
@@ -207,29 +223,29 @@ export const HomeSurface: React.FC<HomeSurfaceProps> = ({
       />
       <div className="absolute inset-0 bg-[#081635]/55 pointer-events-none" />
 
-      <main className="relative z-10 w-full max-w-3xl flex flex-col gap-8">
+      <main className="relative z-10 w-full max-w-3xl flex flex-col gap-5">
         {/* Cabecera: Logo, nombre del software y nombre del usuario */}
-        <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-6 border-b border-[#1A4F8B]">
-          <div className="flex items-center gap-4 min-w-0">
+        <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-[#1A4F8B]">
+          <div className="flex items-center gap-3 min-w-0">
             <img
               src={cdcLogoTransparent}
               alt={`Logo ${churchName}`}
-              className="h-14 sm:h-16 w-auto shrink-0 object-contain select-none"
+              className="h-12 sm:h-14 w-auto shrink-0 object-contain select-none"
             />
             <div className="flex flex-col gap-0.5 min-w-0">
-              <h1 className="font-display text-2xl sm:text-[36px] sm:leading-[42px] font-bold text-[#F1F5FF] tracking-tight truncate">
+              <h1 className="font-display text-xl sm:text-3xl font-bold text-[#F1F5FF] tracking-tight truncate">
                 CDC Media Center
               </h1>
-              <p className="text-sm text-[#A5C0E5] truncate">{churchName}</p>
+              <p className="text-xs sm:text-sm text-[#A5C0E5] truncate">{churchName}</p>
             </div>
           </div>
 
           <div className="flex items-center gap-2 self-start sm:self-auto shrink-0">
-            <div className="flex items-center gap-3 bg-[#02203C]/95 border border-[#1A4F8B] rounded-lg px-4 py-2.5">
-              <div className="w-9 h-9 rounded-full bg-[#0F427E] text-[#F1F5FF] border border-[#3B82C4] flex items-center justify-center shrink-0">
-                <User className="w-5 h-5 text-[#6BB2F8]" aria-hidden="true" />
+            <div className="flex items-center gap-2.5 bg-[#02203C]/95 border border-[#1A4F8B] rounded-lg px-3 py-1.5">
+              <div className="w-8 h-8 rounded-full bg-[#0F427E] text-[#F1F5FF] border border-[#3B82C4] flex items-center justify-center shrink-0">
+                <User className="w-4 h-4 text-[#6BB2F8]" aria-hidden="true" />
               </div>
-              <span className="text-[15px] font-semibold text-[#F1F5FF] whitespace-nowrap">
+              <span className="text-sm font-semibold text-[#F1F5FF] whitespace-nowrap">
                 {user.displayName}
               </span>
             </div>
@@ -239,7 +255,7 @@ export const HomeSurface: React.FC<HomeSurfaceProps> = ({
               onClick={onLogout}
               title="Cerrar sesión"
               aria-label="Cerrar sesión"
-              className="h-[58px] px-3.5 rounded-lg bg-[#02203C]/95 border border-[#1A4F8B] text-[#A5C0E5] hover:text-[#F1F5FF] hover:border-[#6BB2F8] hover:bg-[#052444] transition-colors flex items-center justify-center"
+              className="h-11 px-3 rounded-lg bg-[#02203C]/95 border border-[#1A4F8B] text-[#A5C0E5] hover:text-[#F1F5FF] hover:border-[#6BB2F8] hover:bg-[#052444] transition-colors flex items-center justify-center"
             >
               <LogOut className="w-4 h-4" />
             </button>
@@ -247,9 +263,9 @@ export const HomeSurface: React.FC<HomeSurfaceProps> = ({
         </header>
 
         {/* Sección Eventos + Agregar nuevo evento */}
-        <section aria-labelledby="titulo-eventos" className="flex flex-col gap-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <h2 id="titulo-eventos" className="font-display text-lg font-semibold text-[#F1F5FF]">
+        <section aria-labelledby="titulo-eventos" className="flex flex-col gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <h2 id="titulo-eventos" className="font-display text-base font-semibold text-[#F1F5FF]">
               Eventos
             </h2>
 
@@ -291,26 +307,28 @@ export const HomeSurface: React.FC<HomeSurfaceProps> = ({
           )}
 
           {highlightedEventId && (
-            <div className="rounded-lg border border-[#6BB2F8]/50 bg-[#0F427E]/90 px-4 py-2.5 flex items-center justify-between gap-3 text-xs text-[#F1F5FF]">
-              <span>Evento agregado a la lista. Selecciona el evento para entrar a la consola.</span>
-              <button
-                type="button"
+            <div className="rounded-lg border border-[#6BB2F8]/50 bg-[#0F427E]/90 px-3.5 py-2 flex items-center justify-between gap-2.5 text-xs text-[#F1F5FF]">
+              <span>Evento agregado. Selecciónalo para ir directo a Control en vivo y abrir proyección.</span>
+              <a
+                href={getSurfaceHref('projection')}
+                target="cdc_projection_screen"
+                rel="noopener noreferrer"
                 onClick={() => onSelectEvent(highlightedEventId)}
                 className="font-semibold text-[#6BB2F8] hover:underline whitespace-nowrap shrink-0"
               >
-                Abrir ahora →
-              </button>
+                Iniciar en vivo →
+              </a>
             </div>
           )}
 
           {/* Lista de eventos */}
-          <div className="bg-[#02203C]/95 border border-[#1A4F8B] rounded-xl p-3">
+          <div className="bg-[#02203C]/95 border border-[#1A4F8B] rounded-xl p-2">
             {loading ? (
-              <div className="flex flex-col gap-2" aria-label="Cargando eventos">
+              <div className="flex flex-col gap-1.5" aria-label="Cargando eventos">
                 {[0, 1, 2].map((idx) => (
                   <div
                     key={idx}
-                    className="h-[74px] rounded-lg border border-[#1A4F8B]/60 bg-[#052444]/70 animate-pulse px-4 py-4 flex items-center justify-between"
+                    className="h-[58px] rounded-lg border border-[#1A4F8B]/60 bg-[#052444]/70 animate-pulse px-3.5 py-2.5 flex items-center justify-between"
                   >
                     <div className="flex items-center gap-3">
                       <div className="w-5 h-5 rounded bg-[#1A4F8B]/60" />
@@ -355,33 +373,35 @@ export const HomeSurface: React.FC<HomeSurfaceProps> = ({
                 </div>
               </div>
             ) : (
-              <ul className="flex flex-col gap-2">
+              <ul className="flex flex-col gap-1.5">
                 {orderedEvents.map((ev, index) => {
                   const isFeatured = highlightedEventId ? ev.id === highlightedEventId : index === 0;
                   const isLive = ev.status === 'live';
                   return (
                     <li key={ev.id}>
-                      <button
-                        type="button"
+                      <a
+                        href={getSurfaceHref('projection')}
+                        target="cdc_projection_screen"
+                        rel="noopener noreferrer"
                         onClick={() => onSelectEvent(ev.id)}
-                        className={`w-full text-left rounded-lg px-4 py-4 flex items-center justify-between gap-4 transition-colors duration-100 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6BB2F8] cursor-pointer ${
+                        className={`w-full text-left rounded-lg px-3.5 py-2.5 flex items-center justify-between gap-3 transition-colors duration-100 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6BB2F8] cursor-pointer ${
                           isFeatured
                             ? 'bg-[#0F427E]/90 border border-[#6BB2F8]/50 hover:bg-[#0F427E] hover:border-[#6BB2F8]'
                             : 'bg-[#052444]/95 border border-[#1A4F8B] hover:bg-[#032C4F] hover:border-[#6BB2F8]'
                         }`}
                       >
-                        <div className="flex items-center gap-3 min-w-0">
+                        <div className="flex items-center gap-2.5 min-w-0">
                           <Calendar
-                            className={`w-5 h-5 shrink-0 ${
+                            className={`w-4 h-4 shrink-0 ${
                               isFeatured ? 'text-[#6BB2F8]' : 'text-[#A5C0E5]'
                             }`}
                             aria-hidden="true"
                           />
-                          <div className="flex flex-col gap-1 min-w-0">
-                            <span className="text-[15px] leading-5 font-semibold text-[#F1F5FF] truncate">
+                          <div className="flex flex-col gap-0.5 min-w-0">
+                            <span className="text-sm leading-5 font-semibold text-[#F1F5FF] truncate">
                               {ev.name}
                             </span>
-                            <span className="font-mono text-xs text-[#A5C0E5] tabular-nums flex items-center gap-2 truncate">
+                            <span className="font-mono text-xs text-[#A5C0E5] tabular-nums flex items-center gap-1.5 truncate">
                               {isLive && (
                                 <span
                                   className="w-2 h-2 rounded-full bg-[#34D399] shrink-0"
@@ -396,13 +416,18 @@ export const HomeSurface: React.FC<HomeSurfaceProps> = ({
                           </div>
                         </div>
 
-                        <ArrowRight
-                          className={`w-5 h-5 shrink-0 ${
-                            isFeatured ? 'text-[#6BB2F8]' : 'text-[#A5C0E5]'
-                          }`}
-                          aria-hidden="true"
-                        />
-                      </button>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <span className="hidden sm:inline text-[11px] font-medium text-[#A5C0E5]">
+                            Iniciar y proyectar
+                          </span>
+                          <ArrowRight
+                            className={`w-4 h-4 shrink-0 ${
+                              isFeatured ? 'text-[#6BB2F8]' : 'text-[#A5C0E5]'
+                            }`}
+                            aria-hidden="true"
+                          />
+                        </div>
+                      </a>
                     </li>
                   );
                 })}
@@ -431,8 +456,8 @@ export const HomeSurface: React.FC<HomeSurfaceProps> = ({
           aria-modal="true"
           aria-labelledby="modal-nuevo-evento-titulo"
         >
-          <div className="w-full max-w-md rounded-xl border border-[#1A4F8B] bg-[#02203C] p-6 space-y-5 shadow-2xl">
-            <div className="flex items-center justify-between gap-3 border-b border-[#1A4F8B] pb-4">
+          <div className="w-full max-w-md rounded-xl border border-[#1A4F8B] bg-[#02203C] p-4 space-y-3.5 shadow-2xl">
+            <div className="flex items-center justify-between gap-3 border-b border-[#1A4F8B] pb-3">
               <div>
                 <h3
                   id="modal-nuevo-evento-titulo"

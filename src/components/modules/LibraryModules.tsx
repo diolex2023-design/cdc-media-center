@@ -79,11 +79,10 @@ import {
 
 // ---------------- SONGS MODULE ----------------
 const SANCTUARY_PRESETS = [
-  { id: 'b1', title: 'Rayo Dorado Adoración', url: '/src/assets/images/worship_golden_rays_1795892933164.jpg', type: 'image' },
-  { id: 'b2', title: 'Santuario Cian Profundo', url: '/src/assets/images/sanctuary_deep_cyan_1795892933091.jpg', type: 'image' },
-  { id: 'b3', title: 'Piedra Oscura Escritura', url: '/src/assets/images/scripture_dark_stone_1795892933441.jpg', type: 'image' },
-  { id: 'b4', title: 'Escenario Bienvenida', url: '/src/assets/images/church_welcome_stage_1795892934113.jpg', type: 'image' },
-  { id: 'b5', title: 'Azul Real Predicación', url: '/src/assets/images/sermon_royal_blue_1795892933267.jpg', type: 'image' },
+  { id: 'media_bg_cielo_lago_nocturno', title: 'Cielo Nocturno y Lago', url: '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku_089a0741.jfif', type: 'image' },
+  { id: 'media_bg_via_lactea_montanas', title: 'Vía Láctea en las Montañas', url: '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku__1__e4f6adaf.jfif', type: 'image' },
+  { id: 'media_bg_oceano_amanecer', title: 'Océano al Amanecer', url: '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku__2__c2145bbb.jfif', type: 'image' },
+  { id: 'media_bg_destellos_dorados_bokeh', title: 'Destellos Dorados Bokeh', url: '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku__3__7f1715bc.jfif', type: 'image' },
 ];
 
 export const SongsModule: React.FC<{
@@ -137,7 +136,7 @@ export const SongsModule: React.FC<{
       musical_key: 'G',
       bpm: 72,
       category: 'Adoración',
-      background_url: '/src/assets/images/worship_golden_rays_1795892933164.jpg',
+      background_url: '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku_089a0741.jfif',
       sections: initialSections,
     });
     setRawLyricsText(sectionsToPlainText(initialSections));
@@ -203,8 +202,8 @@ export const SongsModule: React.FC<{
   }, [mediaItems]);
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-      <div className="lg:col-span-4 rounded-xl border border-[#1E2942] bg-[#0E1420] p-4 space-y-3">
+    <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
+      <div className="lg:col-span-4 rounded-xl border border-[#1E2942] bg-[#0E1420] p-3.5 space-y-2.5">
         <div className="flex items-center justify-between">
           <h2 className="font-display text-base font-bold text-white">Canciones</h2>
           <button
@@ -250,9 +249,9 @@ export const SongsModule: React.FC<{
         </div>
       </div>
 
-      <div className="lg:col-span-8 rounded-xl border border-[#1E2942] bg-[#0E1420] p-5">
+      <div className="lg:col-span-8 rounded-xl border border-[#1E2942] bg-[#0E1420] p-3.5">
         {editing ? (
-          <form onSubmit={saveSong} className="space-y-4">
+          <form onSubmit={saveSong} className="space-y-3">
             <div className="flex items-center justify-between">
               <h3 className="font-display text-lg font-bold text-white">
                 {editing.id ? 'Editar Canción' : 'Nueva Canción'}
@@ -618,7 +617,7 @@ export const SongsModule: React.FC<{
             {(() => {
               const slides = chunkSongSections(selected.sections || [], lyricsSplitMode);
               return viewMode === 'text' ? (
-                <div className="rounded-xl border border-[#1E2942] bg-[#070B12] p-5 space-y-5 max-h-[540px] overflow-y-auto">
+                <div className="rounded-xl border border-[#1E2942] bg-[#070B12] p-3.5 space-y-3 max-h-[540px] overflow-y-auto">
                   {slides.map((sec, idx) => (
                     <div
                       key={`${selected.id}-${idx}`}
@@ -651,7 +650,7 @@ export const SongsModule: React.FC<{
                             nextContent: nextSec ? nextSec.lyrics : '',
                             lyricsSplitMode,
                             backgroundUrl:
-                              selected.background_url || '/src/assets/images/worship_golden_rays_1795892933164.jpg',
+                              selected.background_url || '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku_089a0741.jfif',
                             mediaType: 'image',
                             mediaUrl: '',
                             youtubeId: '',
@@ -674,7 +673,7 @@ export const SongsModule: React.FC<{
                     >
                       <div className="relative aspect-video bg-black flex flex-col items-center justify-center p-4 text-center">
                         <img
-                          src={selected.background_url || '/src/assets/images/worship_golden_rays_1795892933164.jpg'}
+                          src={selected.background_url || '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku_089a0741.jfif'}
                           alt={sec.label}
                           referrerPolicy="no-referrer"
                           className="absolute inset-0 w-full h-full object-cover opacity-45"
@@ -705,7 +704,7 @@ export const SongsModule: React.FC<{
                               nextContent: nextSec ? nextSec.lyrics : '',
                               lyricsSplitMode,
                               backgroundUrl:
-                                selected.background_url || '/src/assets/images/worship_golden_rays_1795892933164.jpg',
+                                selected.background_url || '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku_089a0741.jfif',
                               mediaType: 'image',
                               mediaUrl: '',
                               youtubeId: '',
@@ -1250,7 +1249,7 @@ export const BiblesModule: React.FC<{
         totalSlides: 1,
         nextLabel: '',
         nextContent: '',
-        backgroundUrl: '/src/assets/images/scripture_dark_stone_1795892933441.jpg',
+        backgroundUrl: '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku__2__c2145bbb.jfif',
         mediaType: 'image',
       });
     }
@@ -1278,7 +1277,7 @@ export const BiblesModule: React.FC<{
       totalSlides: 1,
       nextLabel: '',
       nextContent: '',
-      backgroundUrl: '/src/assets/images/scripture_dark_stone_1795892933441.jpg',
+      backgroundUrl: '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku__2__c2145bbb.jfif',
       mediaType: 'image',
     });
     if (book) {
@@ -1314,7 +1313,7 @@ export const BiblesModule: React.FC<{
       totalSlides: 1,
       nextLabel: '',
       nextContent: '',
-      backgroundUrl: '/src/assets/images/scripture_dark_stone_1795892933441.jpg',
+      backgroundUrl: '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku__2__c2145bbb.jfif',
       mediaType: 'image',
     });
     setLastProjectedVerse({
@@ -1434,8 +1433,8 @@ export const BiblesModule: React.FC<{
   const canNextChapter = Boolean(activeBook && chapter < (activeBook.chapters_count || 1));
 
   return (
-    <div className="space-y-5">
-      <div className="rounded-xl border border-[#1E2942] bg-[#0E1420] p-4 space-y-4">
+    <div className="space-y-3">
+      <div className="rounded-xl border border-[#1E2942] bg-[#0E1420] p-3.5 space-y-3">
         {/* Header + Version Switcher Pills + Smart Search */}
         <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-3">
@@ -2351,7 +2350,7 @@ export const PresentationsModule: React.FC<{
       backgroundUrl:
         renderMode === 'image_slide'
           ? sl.slide_image_url
-          : sl.background_url || '/src/assets/images/church_welcome_stage_1795892934113.jpg',
+          : sl.background_url || '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku__1__e4f6adaf.jfif',
       slideRenderMode: renderMode,
       slideImageUrl: renderMode === 'image_slide' ? sl.slide_image_url || '' : '',
       slideCanvas: renderMode === 'canvas' ? parsedCanvas : null,
@@ -2465,8 +2464,8 @@ export const PresentationsModule: React.FC<{
   }
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-      <div className="lg:col-span-4 rounded-xl border border-[#1E2942] bg-[#0E1420] p-4 space-y-4">
+    <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
+      <div className="lg:col-span-4 rounded-xl border border-[#1E2942] bg-[#0E1420] p-3.5 space-y-3">
         <div className="flex items-center justify-between gap-2">
           <h2 className="font-display text-base font-bold text-white flex items-center gap-2">
             <FileSliders className="w-4 h-4 text-cyan-400" />
@@ -2576,10 +2575,10 @@ export const PresentationsModule: React.FC<{
         </div>
       </div>
 
-      <div className="lg:col-span-8 rounded-xl border border-[#1E2942] bg-[#0E1420] p-5 space-y-4">
+      <div className="lg:col-span-8 rounded-xl border border-[#1E2942] bg-[#0E1420] p-3.5 space-y-3">
         {selected ? (
           <>
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#1E2942] pb-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-[#1E2942] pb-2.5">
               <div className="min-w-0">
                 <h3 className="font-display text-xl font-bold text-white truncate">{selected.title}</h3>
                 <p className="text-xs text-slate-400">
@@ -2812,7 +2811,7 @@ export const MediaGalleryModule: React.FC<{
   };
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-3">
       {mediaError && (
         <div className="rounded-xl border border-red-500/40 bg-red-500/10 px-4 py-2.5 text-xs text-red-200 flex items-center justify-between gap-2">
           <span>{mediaError}</span>
@@ -2821,8 +2820,8 @@ export const MediaGalleryModule: React.FC<{
           </button>
         </div>
       )}
-      <div className="rounded-xl border border-[#1E2942] bg-[#0E1420] p-4 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-4">
+      <div className="rounded-xl border border-[#1E2942] bg-[#0E1420] p-3.5 space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
             {mediaType === 'image' ? (
               <ImageIcon className="w-5 h-5 text-cyan-400" />
@@ -2913,7 +2912,7 @@ export const MediaGalleryModule: React.FC<{
           </p>
         </div>
       ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
           {items.map((item) => (
             <div key={item.id} className="rounded-xl border border-[#1E2942] bg-[#0E1420] overflow-hidden flex flex-col">
               <div className="aspect-video bg-black relative">
@@ -3072,8 +3071,8 @@ export const YouTubeModule: React.FC<{
   };
 
   return (
-    <div className="space-y-5">
-      <div className="rounded-xl border border-[#1E2942] bg-[#0E1420] p-5 space-y-4">
+    <div className="space-y-3">
+      <div className="rounded-xl border border-[#1E2942] bg-[#0E1420] p-3.5 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <Youtube className="w-5 h-5 text-red-400" />
@@ -3137,7 +3136,7 @@ export const YouTubeModule: React.FC<{
         )}
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
         {items.map((yt) => (
           <div key={yt.id} className="rounded-xl border border-[#1E2942] bg-[#0E1420] overflow-hidden">
             <div className="aspect-video bg-black">
@@ -3149,7 +3148,7 @@ export const YouTubeModule: React.FC<{
                 allow="encrypted-media; fullscreen"
               />
             </div>
-            <div className="p-4 flex items-center justify-between gap-3">
+            <div className="p-3 flex items-center justify-between gap-2.5">
               <div className="min-w-0">
                 <div className="text-sm font-semibold text-white truncate">{yt.title}</div>
                 <div className="text-xs text-slate-400 font-mono-tabular">ID: {yt.youtube_id}</div>
@@ -3295,8 +3294,8 @@ export const GoogleDriveModule: React.FC = () => {
   };
 
   return (
-    <div className="space-y-5">
-      <div className="rounded-xl border border-[#1E2942] bg-[#0E1420] p-5 flex flex-wrap items-center justify-between gap-4">
+    <div className="space-y-3">
+      <div className="rounded-xl border border-[#1E2942] bg-[#0E1420] p-3.5 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
           <FolderSync className="w-5 h-5 text-cyan-400" />
           <div>
@@ -3446,7 +3445,7 @@ export const GoogleDriveModule: React.FC = () => {
       {/* Explicit Confirmation Modal for Destructive Drive Operations */}
       {deleteTarget && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
-          <div className="w-full max-w-md rounded-xl border border-red-500/40 bg-[#0E1420] p-6 space-y-4">
+          <div className="w-full max-w-md rounded-xl border border-red-500/40 bg-[#0E1420] p-4 space-y-3">
             <h3 className="font-display text-lg font-bold text-white">Confirmar eliminación en Google Drive</h3>
             <p className="text-sm text-slate-300">
               ¿Estás seguro de que deseas eliminar permanentemente el archivo{' '}

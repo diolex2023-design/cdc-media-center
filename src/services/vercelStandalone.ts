@@ -301,22 +301,17 @@ function buildInitialDb(): StandaloneDbState {
     { id: minPastoralId, name: 'Ministerio Pastoral', description: 'Predicación, consejería y dirección espiritual de la iglesia.', color_hex: '#8B5CF6', created_at: ts, updated_at: ts },
   ];
 
-  const bgWorship = '/src/assets/images/worship_golden_rays_1795892933164.jpg';
-  const bgCyan = '/src/assets/images/sanctuary_deep_cyan_1795892933091.jpg';
-  const bgScripture = '/src/assets/images/scripture_dark_stone_1795892933441.jpg';
-  const bgWelcome = '/src/assets/images/church_welcome_stage_1795892934113.jpg';
-  const bgPrayer = '/src/assets/images/prayer_ambient_bokeh_1795892934435.jpg';
+  const bgWorship = '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku_089a0741.jfif';
+  const bgCyan = '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku__1__e4f6adaf.jfif';
+  const bgScripture = '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku__2__c2145bbb.jfif';
+  const bgWelcome = '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku_089a0741.jfif';
+  const bgPrayer = '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku__3__7f1715bc.jfif';
 
   const mediaAssets: StandaloneDbState['mediaAssets'] = [
     { id: 'media_bg_cielo_lago_nocturno', title: 'Cielo Nocturno y Lago', media_type: 'image', source_type: 'local', url: '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku_089a0741.jfif', mime_type: 'image/jpeg', file_size: 0, duration_sec: 0, category: 'fondos', tags: 'noche,lago,montanas,adoracion,cielo', drive_file_id: '', youtube_id: '', offline_cached: 1, created_at: ts, updated_at: ts },
     { id: 'media_bg_via_lactea_montanas', title: 'Vía Láctea en las Montañas', media_type: 'image', source_type: 'local', url: '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku__1__e4f6adaf.jfif', mime_type: 'image/jpeg', file_size: 0, duration_sec: 0, category: 'fondos', tags: 'estrellas,via lactea,montanas,adoracion', drive_file_id: '', youtube_id: '', offline_cached: 1, created_at: ts, updated_at: ts },
     { id: 'media_bg_oceano_amanecer', title: 'Océano al Amanecer', media_type: 'image', source_type: 'local', url: '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku__2__c2145bbb.jfif', mime_type: 'image/jpeg', file_size: 0, duration_sec: 0, category: 'oracion', tags: 'oceano,amanecer,oracion,calma', drive_file_id: '', youtube_id: '', offline_cached: 1, created_at: ts, updated_at: ts },
     { id: 'media_bg_destellos_dorados_bokeh', title: 'Destellos Dorados Bokeh', media_type: 'image', source_type: 'local', url: '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku__3__7f1715bc.jfif', mime_type: 'image/jpeg', file_size: 0, duration_sec: 0, category: 'fondos', tags: 'bokeh,dorado,azul,adoracion', drive_file_id: '', youtube_id: '', offline_cached: 1, created_at: ts, updated_at: ts },
-    { id: uuid(), title: 'Luces Doradas de Adoración', media_type: 'image', source_type: 'local', url: bgWorship, mime_type: 'image/jpeg', file_size: 0, duration_sec: 0, category: 'fondos', tags: 'adoracion,ambar,escenario', drive_file_id: '', youtube_id: '', offline_cached: 1, created_at: ts, updated_at: ts },
-    { id: uuid(), title: 'Santuario Cian Profundo', media_type: 'image', source_type: 'local', url: bgCyan, mime_type: 'image/jpeg', file_size: 0, duration_sec: 0, category: 'fondos', tags: 'santuario,cian,moderno', drive_file_id: '', youtube_id: '', offline_cached: 1, created_at: ts, updated_at: ts },
-    { id: uuid(), title: 'Piedra Oscura Bíblica', media_type: 'image', source_type: 'local', url: bgScripture, mime_type: 'image/jpeg', file_size: 0, duration_sec: 0, category: 'biblia', tags: 'escritura,piedra,dorado', drive_file_id: '', youtube_id: '', offline_cached: 1, created_at: ts, updated_at: ts },
-    { id: uuid(), title: 'Auditorio Bienvenida CDC', media_type: 'image', source_type: 'local', url: bgWelcome, mime_type: 'image/jpeg', file_size: 0, duration_sec: 0, category: 'bienvenida', tags: 'auditorio,casa de campeones', drive_file_id: '', youtube_id: '', offline_cached: 1, created_at: ts, updated_at: ts },
-    { id: uuid(), title: 'Atmósfera de Oración', media_type: 'image', source_type: 'local', url: bgPrayer, mime_type: 'image/jpeg', file_size: 0, duration_sec: 0, category: 'oracion', tags: 'oracion,bokeh,calma', drive_file_id: '', youtube_id: '', offline_cached: 1, created_at: ts, updated_at: ts },
     { id: uuid(), title: 'Video Bumper — Bienvenidos a Casa de Campeones', media_type: 'youtube', source_type: 'youtube', url: 'https://www.youtube.com/watch?v=jfKfPfyJRdk', mime_type: 'video/youtube', file_size: 0, duration_sec: 180, category: 'bienvenida', tags: 'youtube,bumper,intro', drive_file_id: '', youtube_id: 'jfKfPfyJRdk', offline_cached: 1, created_at: ts, updated_at: ts },
   ];
 
@@ -599,6 +594,7 @@ function buildInitialDb(): StandaloneDbState {
     screen_access_token: { value: uuid().replace(/-/g, '').slice(0, 16), is_secret: true, description: 'Clave protegida para pantallas OBS y Tarima', updated_at: ts },
     cloud_sync_url: { value: '', is_secret: false, description: 'Endpoint remoto opcional', updated_at: ts },
     custom_backgrounds_v1: { value: 'seeded', is_secret: false, description: 'Fondos personalizados CDC incluidos', updated_at: ts },
+    cleanup_legacy_backdrops_v1: { value: 'done', is_secret: false, description: 'Fondos anteriores eliminados', updated_at: ts },
   };
 
   return {
@@ -673,6 +669,33 @@ async function loadDb(): Promise<StandaloneDbState> {
           existing.settings = {
             ...(existing.settings || {}),
             custom_backgrounds_v1: { value: 'seeded', is_secret: false, description: 'Fondos personalizados CDC incluidos', updated_at: ts },
+          };
+          await saveDb(existing);
+        }
+        if (!existing.settings?.cleanup_legacy_backdrops_v1) {
+          const ts = nowIso();
+          const legacyMap: Record<string, string> = {
+            '/src/assets/images/worship_golden_rays_1795892933164.jpg': '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku_089a0741.jfif',
+            '/src/assets/images/worship_warm_gold_1795892933688.jpg': '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku__3__7f1715bc.jfif',
+            '/src/assets/images/sanctuary_deep_cyan_1795892933091.jpg': '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku__1__e4f6adaf.jfif',
+            '/src/assets/images/scripture_dark_stone_1795892933441.jpg': '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku__2__c2145bbb.jfif',
+            '/src/assets/images/church_welcome_stage_1795892934113.jpg': '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku_089a0741.jfif',
+            '/src/assets/images/prayer_ambient_bokeh_1795892934435.jpg': '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku__3__7f1715bc.jfif',
+            '/src/assets/images/sermon_royal_blue_1795892933267.jpg': '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku__1__e4f6adaf.jfif',
+          };
+          existing.mediaAssets = (existing.mediaAssets || []).filter((m) => !legacyMap[m.url]);
+          existing.songs = (existing.songs || []).map((s) =>
+            legacyMap[s.background_url] ? { ...s, background_url: legacyMap[s.background_url], updated_at: ts } : s
+          );
+          existing.presentations = (existing.presentations || []).map((p) => ({
+            ...p,
+            slides: (p.slides || []).map((sl) =>
+              legacyMap[sl.background_url] ? { ...sl, background_url: legacyMap[sl.background_url] } : sl
+            ),
+          }));
+          existing.settings = {
+            ...(existing.settings || {}),
+            cleanup_legacy_backdrops_v1: { value: 'done', is_secret: false, description: 'Fondos anteriores eliminados', updated_at: ts },
           };
           await saveDb(existing);
         }
@@ -905,7 +928,7 @@ function createDefaultLiveState(db?: StandaloneDbState): LiveBroadcastState {
     nextLabel: '',
     nextContent: '',
     nextItemTitle: '',
-    backgroundUrl: '/src/assets/images/church_welcome_stage_1795892934113.jpg',
+    backgroundUrl: '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku_089a0741.jfif',
     mediaType: 'none',
     mediaUrl: '',
     youtubeId: '',
@@ -1466,7 +1489,7 @@ export async function handleStandaloneApiRequest<T = any>(url: string, options: 
       musical_key: String(jsonBody.musical_key || 'C'),
       bpm: Number(jsonBody.bpm) || 72,
       category: String(jsonBody.category || 'Adoración'),
-      background_url: String(jsonBody.background_url || '/src/assets/images/worship_golden_rays_1795892933164.jpg'),
+      background_url: String(jsonBody.background_url || '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku_089a0741.jfif'),
       version: 1,
       created_at: ts,
       updated_at: ts,
@@ -1735,7 +1758,7 @@ export async function handleStandaloneApiRequest<T = any>(url: string, options: 
           title: ex.title,
           body: ex.body,
           notes: '',
-          background_url: '/src/assets/images/sanctuary_deep_cyan_1795892933091.jpg',
+          background_url: '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku__1__e4f6adaf.jfif',
           layout_type: 'center',
           render_mode: 'text',
           slide_image_url: '',
@@ -1764,7 +1787,7 @@ export async function handleStandaloneApiRequest<T = any>(url: string, options: 
         title: ex.title,
         body: ex.body,
         notes: '',
-        background_url: '/src/assets/images/sanctuary_deep_cyan_1795892933091.jpg',
+        background_url: '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku__1__e4f6adaf.jfif',
         layout_type: 'center',
         render_mode: 'text',
         slide_image_url: '',

@@ -948,23 +948,22 @@ export class DatabaseService {
       insertMin.run(minYouthId, 'Jóvenes Casa de Campeones', 'Reuniones juveniles, discipulado y eventos especiales.', '#10B981', ts, ts);
       insertMin.run(minPastoralId, 'Ministerio Pastoral', 'Predicación, consejería y dirección espiritual de la iglesia.', '#8B5CF6', ts, ts);
 
-      // 4. Seed Generated Backdrops & Media Assets
-      const bgWorship = '/src/assets/images/worship_golden_rays_1795892933164.jpg';
-      const bgCyan = '/src/assets/images/sanctuary_deep_cyan_1795892933091.jpg';
-      const bgScripture = '/src/assets/images/scripture_dark_stone_1795892933441.jpg';
-      const bgWelcome = '/src/assets/images/church_welcome_stage_1795892934113.jpg';
-      const bgPrayer = '/src/assets/images/prayer_ambient_bokeh_1795892934435.jpg';
+      // 4. Seed Bundled Gemini Backdrops & Media Assets
+      const bgWorship = '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku_089a0741.jfif';
+      const bgCyan = '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku__1__e4f6adaf.jfif';
+      const bgScripture = '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku__2__c2145bbb.jfif';
+      const bgWelcome = '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku_089a0741.jfif';
+      const bgPrayer = '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku__3__7f1715bc.jfif';
 
       const insertMedia = this.connection.prepare(
         `INSERT INTO MediaAssets (id, title, media_type, source_type, url, mime_type, duration_sec, category, tags, youtube_id, offline_cached, created_at, updated_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`
       );
 
-      insertMedia.run(uuid(), 'Luces Doradas de Adoración', 'image', 'local', bgWorship, 'image/jpeg', 0, 'fondos', 'adoracion,ambar,escenario', '', ts, ts);
-      insertMedia.run(uuid(), 'Santuario Cian Profundo', 'image', 'local', bgCyan, 'image/jpeg', 0, 'fondos', 'santuario,cian,moderno', '', ts, ts);
-      insertMedia.run(uuid(), 'Piedra Oscura Bíblica', 'image', 'local', bgScripture, 'image/jpeg', 0, 'biblia', 'escritura,piedra,dorado', '', ts, ts);
-      insertMedia.run(uuid(), 'Auditorio Bienvenida CDC', 'image', 'local', bgWelcome, 'image/jpeg', 0, 'bienvenida', 'auditorio,casa de campeones', '', ts, ts);
-      insertMedia.run(uuid(), 'Atmósfera de Oración', 'image', 'local', bgPrayer, 'image/jpeg', 0, 'oracion', 'oracion,bokeh,calma', '', ts, ts);
+      insertMedia.run('media_bg_cielo_lago_nocturno', 'Cielo Nocturno y Lago', 'image', 'local', bgWorship, 'image/jpeg', 0, 'fondos', 'noche,lago,montanas,adoracion,cielo', '', ts, ts);
+      insertMedia.run('media_bg_via_lactea_montanas', 'Vía Láctea en las Montañas', 'image', 'local', bgCyan, 'image/jpeg', 0, 'fondos', 'estrellas,via lactea,montanas,adoracion', '', ts, ts);
+      insertMedia.run('media_bg_oceano_amanecer', 'Océano al Amanecer', 'image', 'local', bgScripture, 'image/jpeg', 0, 'oracion', 'oceano,amanecer,oracion,calma', '', ts, ts);
+      insertMedia.run('media_bg_destellos_dorados_bokeh', 'Destellos Dorados Bokeh', 'image', 'local', bgPrayer, 'image/jpeg', 0, 'fondos', 'bokeh,dorado,azul,adoracion', '', ts, ts);
 
       insertMedia.run(
         uuid(),

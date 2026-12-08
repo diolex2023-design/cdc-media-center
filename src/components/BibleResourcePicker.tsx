@@ -549,7 +549,7 @@ export const BibleResourcePicker: React.FC<BibleResourcePickerProps> = ({
       totalSlides: 1,
       nextLabel: '',
       nextContent: '',
-      backgroundUrl: '/src/assets/images/scripture_dark_stone_1795892933441.jpg',
+      backgroundUrl: '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku__2__c2145bbb.jfif',
       mediaType: 'image',
     });
   };

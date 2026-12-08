@@ -486,7 +486,7 @@ export async function registerApiRoutes(app: FastifyInstance) {
         body.musical_key,
         body.bpm,
         body.category,
-        sanitizeAssetUrl(body.background_url, '/src/assets/images/worship_golden_rays_1795892933164.jpg'),
+        sanitizeAssetUrl(body.background_url, '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku_089a0741.jfif'),
         ts,
         ts
       );
@@ -924,7 +924,7 @@ export async function registerApiRoutes(app: FastifyInstance) {
           sl.title,
           sl.body,
           sl.notes,
-          sanitizeAssetUrl(sl.background_url, '/src/assets/images/sanctuary_deep_cyan_1795892933091.jpg'),
+          sanitizeAssetUrl(sl.background_url, '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku__1__e4f6adaf.jfif'),
           sl.layout_type,
           sl.render_mode || 'text',
           sanitizeAssetUrl(sl.slide_image_url, ''),

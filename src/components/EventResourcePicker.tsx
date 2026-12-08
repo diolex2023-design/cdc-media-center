@@ -107,7 +107,7 @@ export const EventResourcePicker: React.FC<EventResourcePickerProps> = ({
           musical_key: songKey.trim() || 'G',
           bpm: 72,
           category: 'Adoración',
-          background_url: '/src/assets/images/worship_golden_rays_1795892933164.jpg',
+          background_url: '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku_089a0741.jfif',
           sections,
         }),
       });
@@ -143,7 +143,7 @@ export const EventResourcePicker: React.FC<EventResourcePickerProps> = ({
         title: rawSlides.length > 1 ? `Diapositiva ${idx + 1}` : presTitle.trim(),
         body,
         notes: '',
-        background_url: '/src/assets/images/church_welcome_stage_1795892934113.jpg',
+        background_url: '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku__1__e4f6adaf.jfif',
         layout_type: 'center',
       }));
 
