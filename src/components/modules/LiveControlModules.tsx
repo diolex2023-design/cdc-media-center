@@ -1010,7 +1010,24 @@ export const ProjectionControlModule: React.FC<{
         apiFetch('/api/bibles').catch(() => ({ versions: [], books: [], verses: [] })),
         apiFetch('/api/ministries').catch(() => []),
       ]);
-      const evList = evs || [];
+      let evList = evs || [];
+      if (evList.length === 0) {
+        try {
+          await apiFetch('/api/events', {
+            method: 'POST',
+            body: JSON.stringify({
+              name: 'Culto Dominical en Vivo',
+              event_date: new Date().toISOString().slice(0, 10),
+              event_time: '10:00',
+              notes: 'Servicio principal en vivo',
+            }),
+          });
+          const freshEvs = await apiFetch('/api/events');
+          evList = freshEvs || [];
+        } catch {
+          // ignore auto-seed error
+        }
+      }
       setEvents(evList);
       setSongs(sgs || []);
       setPresentations(prs || []);
