@@ -295,6 +295,7 @@ function loadInitialLiveState(): LiveBroadcastState {
     bgBrightness: 100,
     fontFamily: 'Outfit',
     fontSize: 64,
+    referenceFontSize: 26,
     textColor: '#FFFFFF',
     textAlign: 'center',
     textPosition: 'center',

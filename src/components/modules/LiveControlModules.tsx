@@ -27,6 +27,7 @@ import {
   Pause,
   Play,
   Plus,
+  Power,
   Radio,
   Repeat,
   RotateCcw,
@@ -43,6 +44,7 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
+import { formatClock12h, formatTime12h } from '../../../shared/timeFormat';
 import { apiFetch, loadOfflineSnapshot, resolveAssetUrl, saveOfflineSnapshot } from '../../services/api';
 import { getSurfaceAbsoluteUrl, getSurfaceHref } from '../../utils/surfaceRoute';
 import { chunkSongSections } from '../../utils/songLyrics';
@@ -709,7 +711,7 @@ export const DashboardModule: React.FC<{
                   {activeEvent && (
                     <div className="text-[11px] text-slate-400 font-mono-tabular truncate">
                       {activeEvent.event_date}
-                      {activeEvent.event_time ? ` · ${activeEvent.event_time}` : ''}
+                      {activeEvent.event_time ? ` · ${formatTime12h(activeEvent.event_time)}` : ''}
                       {activeEvent.status ? ` · ${EVENT_STATUS_LABELS_ES[activeEvent.status] || activeEvent.status}` : ''}
                     </div>
                   )}
@@ -1655,144 +1657,184 @@ export const ProjectionControlModule: React.FC<{
   }, []);
 
   return (
-    <div className="space-y-3">
-      {/* Top Broadcast Toolbar: Active Event + Output Modes */}
-      <div className="rounded-xl border border-[#1E2942] bg-[#0E1420] p-3 flex flex-wrap items-center justify-between gap-2.5">
-        <div className="flex flex-wrap items-center gap-2 min-w-0">
-          <select
-            value={selectedEventId}
-            onChange={(e) => {
-              setSelectedEventId(e.target.value);
-              const ev = events.find((x) => x.id === e.target.value);
-              setSelectedItem(ev?.items?.[0] || null);
-            }}
-            aria-label="Evento activo"
-            className="rounded-lg border border-[#1E2942] bg-[#070B12] px-3 py-2 text-xs sm:text-sm text-white max-w-[240px] sm:max-w-xs"
-          >
-            {events.length === 0 ? (
-              <option value="">Sin eventos creados</option>
-            ) : (
-              events.map((ev) => (
-                <option key={ev.id} value={ev.id}>
-                  {ev.name} ({ev.event_date})
-                </option>
-              ))
-            )}
-          </select>
-          <button
-            type="button"
-            onClick={() => {
-              setShowNewEventForm((v) => !v);
-              setShowResourcePicker(false);
-            }}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[#1E2942] bg-[#151D2E] px-3 py-2 text-xs font-semibold text-slate-100 hover:border-cyan-500/40 whitespace-nowrap"
-          >
-            <Plus className="w-3.5 h-3.5 text-cyan-400" />
-            Evento
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setShowResourcePicker((v) => !v);
-              setShowNewEventForm(false);
-            }}
-            disabled={!currentEvent}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-cyan-500 px-3 py-2 text-xs font-semibold text-slate-950 hover:bg-cyan-400 disabled:opacity-40 whitespace-nowrap"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            Agregar Recursos
-          </button>
-          {currentEvent && (
+    <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-start">
+      {/* Left & Center Workspace (Toolbar, Resource Picker, Escaleta & Diapositivas) */}
+      <div className="lg:col-span-8 space-y-2.5 min-w-0">
+        {/* Top Broadcast Toolbar: Active Event + Output Modes */}
+        <div className="rounded-xl border border-[#1E2942] bg-[#0E1420] p-2.5 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+            <select
+              value={selectedEventId}
+              onChange={(e) => {
+                setSelectedEventId(e.target.value);
+                const ev = events.find((x) => x.id === e.target.value);
+                setSelectedItem(ev?.items?.[0] || null);
+              }}
+              aria-label="Evento activo"
+              className="rounded-lg border border-[#1E2942] bg-[#070B12] px-2.5 py-1.5 text-xs text-white max-w-[210px] sm:max-w-[240px]"
+            >
+              {events.length === 0 ? (
+                <option value="">Sin eventos creados</option>
+              ) : (
+                events.map((ev) => (
+                  <option key={ev.id} value={ev.id}>
+                    {ev.name} ({ev.event_date}{ev.event_time ? ` · ${formatTime12h(ev.event_time)}` : ''})
+                  </option>
+                ))
+              )}
+            </select>
             <button
               type="button"
               onClick={() => {
-                setEventActionError('');
-                setConfirmDeleteEvent({ id: currentEvent.id, name: currentEvent.name });
+                setShowNewEventForm((v) => !v);
+                setShowResourcePicker(false);
               }}
-              title="Quitar evento seleccionado"
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[#1E2942] bg-[#151D2E] px-3 py-2 text-xs font-medium text-slate-300 hover:border-red-500/40 hover:text-red-300 whitespace-nowrap"
+              className="inline-flex items-center gap-1 rounded-lg border border-[#1E2942] bg-[#151D2E] px-2.5 py-1.5 text-xs font-semibold text-slate-100 hover:border-cyan-500/40 whitespace-nowrap"
             >
-              <Trash2 className="w-3.5 h-3.5" />
-              Quitar evento
+              <Plus className="w-3.5 h-3.5 text-cyan-400" />
+              Evento
             </button>
-          )}
-        </div>
+            <button
+              type="button"
+              onClick={() => {
+                setShowResourcePicker((v) => !v);
+                setShowNewEventForm(false);
+              }}
+              disabled={!currentEvent}
+              className="inline-flex items-center gap-1 rounded-lg bg-cyan-500 px-2.5 py-1.5 text-xs font-semibold text-slate-950 hover:bg-cyan-400 disabled:opacity-40 whitespace-nowrap"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              Agregar Recursos
+            </button>
+            {currentEvent && (
+              <button
+                type="button"
+                onClick={() => {
+                  setEventActionError('');
+                  setConfirmDeleteEvent({ id: currentEvent.id, name: currentEvent.name });
+                }}
+                title="Quitar evento seleccionado"
+                className="inline-flex items-center gap-1 rounded-lg border border-[#1E2942] bg-[#151D2E] px-2.5 py-1.5 text-xs font-medium text-slate-300 hover:border-red-500/40 hover:text-red-300 whitespace-nowrap"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                Quitar evento
+              </button>
+            )}
+          </div>
 
-        {/* Critical Output Modes + Keyboard Shortcuts Legend */}
-        <div className="flex flex-col items-end gap-1.5">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => onSetMode('live')}
-              className={`px-3.5 py-2 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap transition-colors ${
-                proj?.mode === 'live'
-                  ? 'bg-cyan-500 text-slate-950'
-                  : 'border border-[#1E2942] bg-[#151D2E] text-slate-200 hover:border-slate-500'
-              }`}
-            >
-              <Radio className="w-3.5 h-3.5" />
-              Al Aire
-            </button>
-            <button
-              type="button"
-              onClick={() => onSetMode(proj?.mode === 'clear_text' ? 'live' : 'clear_text')}
-              className={`px-3.5 py-2 rounded-lg text-xs font-semibold border whitespace-nowrap transition-colors ${
-                proj?.mode === 'clear_text'
-                  ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-200'
-                  : 'border-[#1E2942] bg-[#151D2E] text-slate-200 hover:border-slate-500'
-              }`}
-            >
-              Solo Fondo
-            </button>
-            <button
-              type="button"
-              onClick={() => onSetMode(proj?.mode === 'logo' ? 'live' : 'logo')}
-              className={`px-3.5 py-2 rounded-lg text-xs font-semibold border whitespace-nowrap transition-colors ${
-                proj?.mode === 'logo'
-                  ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-200'
-                  : 'border-[#1E2942] bg-[#151D2E] text-slate-200 hover:border-slate-500'
-              }`}
-            >
-              Logo CDC
-            </button>
-            <button
-              type="button"
-              onClick={() => onSetMode(proj?.mode === 'freeze' ? 'live' : 'freeze')}
-              className={`px-3.5 py-2 rounded-lg text-xs font-semibold border inline-flex items-center gap-1.5 whitespace-nowrap transition-colors ${
-                proj?.mode === 'freeze'
-                  ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-200'
-                  : 'border-[#1E2942] bg-[#151D2E] text-slate-200 hover:border-slate-500'
-              }`}
-            >
-              <Snowflake className="w-3.5 h-3.5" />
-              Congelar
-            </button>
-            <button
-              type="button"
-              onClick={() => onSetMode(proj?.mode === 'blackout' ? 'live' : 'blackout')}
-              className={`px-3.5 py-2 rounded-lg text-xs font-semibold border whitespace-nowrap transition-colors ${
-                proj?.mode === 'blackout'
-                  ? 'border-red-500 bg-red-600 text-white'
-                  : 'border-red-500/40 bg-red-500/10 text-red-200 hover:bg-red-500/20'
-              }`}
-            >
-              Pantalla Negra
-            </button>
-          </div>
-          <div className="hidden sm:flex items-center gap-2 text-[10px] text-slate-400 font-mono-tabular">
-            <span>Atajos:</span>
-            <span>→ / Espacio Sig.</span>
-            <span>·</span>
-            <span>← Ant.</span>
-            <span>·</span>
-            <span>B Negra</span>
-            <span>·</span>
-            <span>L Logo</span>
-            <span>·</span>
-            <span>C Solo Fondo</span>
+          {/* Critical Output Modes + Keyboard Shortcuts Legend */}
+          <div className="flex flex-col items-start gap-1 w-full">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => onSetMode('live')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap transition-colors ${
+                  proj?.mode === 'live'
+                    ? 'bg-cyan-500 text-slate-950'
+                    : 'border border-[#1E2942] bg-[#151D2E] text-slate-200 hover:border-slate-500'
+                }`}
+              >
+                <Radio className="w-3.5 h-3.5" />
+                Al Aire
+              </button>
+              <button
+                type="button"
+                onClick={() => onSetMode(proj?.mode === 'clear_text' ? 'live' : 'clear_text')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold border whitespace-nowrap transition-colors ${
+                  proj?.mode === 'clear_text'
+                    ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-200'
+                    : 'border-[#1E2942] bg-[#151D2E] text-slate-200 hover:border-slate-500'
+                }`}
+              >
+                Solo Fondo
+              </button>
+              <button
+                type="button"
+                onClick={() => onSetMode(proj?.mode === 'logo' ? 'live' : 'logo')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold border whitespace-nowrap transition-colors ${
+                  proj?.mode === 'logo'
+                    ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-200'
+                    : 'border-[#1E2942] bg-[#151D2E] text-slate-200 hover:border-slate-500'
+                }`}
+              >
+                Logo CDC
+              </button>
+              <button
+                type="button"
+                onClick={() => onSetMode(proj?.mode === 'freeze' ? 'live' : 'freeze')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold border inline-flex items-center gap-1.5 whitespace-nowrap transition-colors ${
+                  proj?.mode === 'freeze'
+                    ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-200'
+                    : 'border-[#1E2942] bg-[#151D2E] text-slate-200 hover:border-slate-500'
+                }`}
+              >
+                <Snowflake className="w-3.5 h-3.5" />
+                Congelar
+              </button>
+              <button
+                type="button"
+                onClick={() => onSetMode(proj?.mode === 'blackout' ? 'live' : 'blackout')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold border whitespace-nowrap transition-colors ${
+                  proj?.mode === 'blackout'
+                    ? 'border-red-500 bg-red-600 text-white'
+                    : 'border-red-500/40 bg-red-500/10 text-red-200 hover:bg-red-500/20'
+                }`}
+              >
+                Pantalla Negra
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const requestedAt = new Date().toISOString();
+                  onVideoCommand?.({ action: 'pause' });
+                  onAudioCommand?.('primary', { status: 'stopped', positionSec: 0 });
+                  onAudioCommand?.('secondary', { status: 'stopped', positionSec: 0 });
+                  try {
+                    if (typeof BroadcastChannel !== 'undefined') {
+                      const ctrlChannel = new BroadcastChannel('cdc_projection_window_ctrl');
+                      ctrlChannel.postMessage({ type: 'close-projection', requestedAt });
+                      ctrlChannel.close();
+                    }
+                  } catch {
+                    // ignore BroadcastChannel failures
+                  }
+                  onSendProjection({
+                    mode: 'blackout',
+                    content: '',
+                    title: '',
+                    subtitle: '',
+                    reference: '',
+                    sectionLabel: '',
+                    mediaType: 'none',
+                    mediaUrl: '',
+                    youtubeId: '',
+                    slideImageUrl: '',
+                    slideCanvas: null,
+                    videoPlaying: false,
+                    closeRequestedAt: requestedAt,
+                  });
+                }}
+                title="Detener salida en vivo, pausar multimedia y cerrar la pantalla de proyección"
+                className="px-2.5 py-1.5 rounded-lg text-xs font-semibold border border-rose-500/50 bg-rose-950/60 text-rose-200 hover:bg-rose-600 hover:text-white inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
+              >
+                <Power className="w-3.5 h-3.5" />
+                Detener en vivo
+              </button>
+            </div>
+            <div className="hidden sm:flex items-center gap-2 text-[10px] text-slate-400 font-mono-tabular">
+              <span>Atajos:</span>
+              <span>→ / Espacio Sig.</span>
+              <span>·</span>
+              <span>← Ant.</span>
+              <span>·</span>
+              <span>B Negra</span>
+              <span>·</span>
+              <span>L Logo</span>
+              <span>·</span>
+              <span>C Solo Fondo</span>
+            </div>
           </div>
         </div>
-      </div>
 
       {eventActionError && (
         <div className="rounded-xl border border-red-500/40 bg-red-500/10 px-4 py-2.5 text-xs text-red-200 flex items-center justify-between gap-2">
@@ -1946,11 +1988,11 @@ export const ProjectionControlModule: React.FC<{
         ))}
       </div>
 
-      {/* Main 3-Column Live Desk */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-start">
+      {/* Main 2-Column Live Desk (Escaleta + Diapositivas) inside Left Workspace */}
+      <div className="grid grid-cols-1 lg:grid-cols-[225px_minmax(0,1fr)] xl:grid-cols-[248px_minmax(0,1fr)] gap-3 items-start">
         {/* Left: Run of Show / Escaleta */}
         <div
-          className={`lg:col-span-3 rounded-xl border border-[#1E2942] bg-[#0E1420] p-3 space-y-2.5 ${
+          className={`rounded-xl border border-[#1E2942] bg-[#0E1420] p-3 space-y-2.5 ${
             mobilePane === 'script' ? 'block' : 'hidden lg:block'
           }`}
         >
@@ -2088,7 +2130,7 @@ export const ProjectionControlModule: React.FC<{
 
         {/* Center: Active Item Current/Next Banner + Slides / Verses / Media */}
         <div
-          className={`lg:col-span-5 rounded-xl border border-[#1E2942] bg-[#0E1420] p-4 space-y-3 ${
+          className={`min-w-0 rounded-xl border border-[#1E2942] bg-[#0E1420] p-3.5 space-y-2.5 ${
             mobilePane === 'cues' ? 'block' : 'hidden lg:block'
           }`}
         >
@@ -2614,25 +2656,67 @@ export const ProjectionControlModule: React.FC<{
             </div>
           )}
         </div>
+      </div>
+      </div>
 
-        {/* Right: Program Output Monitor + Consolidated Quick Controls */}
-        <div
-          className={`lg:col-span-4 space-y-2.5 ${
-            mobilePane === 'output' ? 'block' : 'hidden lg:block'
-          }`}
-        >
+      {/* Right: Fixed Program Output Monitor + Consolidated Quick Controls (Sticky on Desktop with Internal Scroll) */}
+      <div
+        className={`lg:col-span-4 space-y-2.5 lg:sticky lg:top-14 lg:h-[calc(100vh-7.25rem)] lg:overflow-y-auto lg:overscroll-contain lg:pr-1 ${
+          mobilePane === 'output' ? 'block' : 'hidden lg:block'
+        }`}
+      >
           {/* Program Output Preview */}
           <div className="rounded-xl border border-[#1E2942] bg-[#0E1420] p-3 space-y-2">
-            <div className="flex items-center justify-between text-xs">
-              <span className="font-semibold text-white">Salida en Vivo (Congregación)</span>
-              <a
-                href={getSurfaceHref('projection')}
-                target="cdc_projection_screen"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 text-cyan-300 hover:underline"
-              >
-                Abrir pantalla <ExternalLink className="w-3 h-3" />
-              </a>
+            <div className="flex items-center justify-between text-xs gap-2">
+              <span className="font-semibold text-white truncate">Salida en Vivo (Congregación)</span>
+              <div className="flex items-center gap-2 shrink-0">
+                <a
+                  href={getSurfaceHref('projection')}
+                  target="cdc_projection_screen"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 text-cyan-300 hover:underline"
+                >
+                  Abrir pantalla <ExternalLink className="w-3 h-3" />
+                </a>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const requestedAt = new Date().toISOString();
+                    onVideoCommand?.({ action: 'pause' });
+                    onAudioCommand?.('primary', { status: 'stopped', positionSec: 0 });
+                    onAudioCommand?.('secondary', { status: 'stopped', positionSec: 0 });
+                    try {
+                      if (typeof BroadcastChannel !== 'undefined') {
+                        const ctrlChannel = new BroadcastChannel('cdc_projection_window_ctrl');
+                        ctrlChannel.postMessage({ type: 'close-projection', requestedAt });
+                        ctrlChannel.close();
+                      }
+                    } catch {
+                      // ignore BroadcastChannel failures
+                    }
+                    onSendProjection({
+                      mode: 'blackout',
+                      content: '',
+                      title: '',
+                      subtitle: '',
+                      reference: '',
+                      sectionLabel: '',
+                      mediaType: 'none',
+                      mediaUrl: '',
+                      youtubeId: '',
+                      slideImageUrl: '',
+                      slideCanvas: null,
+                      videoPlaying: false,
+                      closeRequestedAt: requestedAt,
+                    });
+                  }}
+                  title="Detener en vivo y cerrar pantalla de proyección"
+                  className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-semibold border border-rose-500/40 text-rose-300 hover:bg-rose-600 hover:text-white transition-colors"
+                >
+                  <Power className="w-3 h-3" />
+                  Detener
+                </button>
+              </div>
             </div>
             <div
               className={`relative aspect-video rounded-lg overflow-hidden border border-[#1E2942] bg-black flex p-3 ${
@@ -2736,6 +2820,16 @@ export const ProjectionControlModule: React.FC<{
                       >
                         {proj?.content || (proj?.itemType === 'slide' ? '' : proj?.title) || 'En espera'}
                       </p>
+                      {proj?.reference && (
+                        <p
+                          className="mt-1 font-semibold text-cyan-300 truncate"
+                          style={{
+                            fontSize: `${Math.max(9, Math.round((proj?.referenceFontSize ?? 26) * 0.36))}px`,
+                          }}
+                        >
+                          {proj.reference}
+                        </p>
+                      )}
                     </div>
                   ) : null}
                 </>
@@ -3686,6 +3780,22 @@ export const ProjectionControlModule: React.FC<{
                     </div>
                   </div>
 
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="text-slate-400">Tamaño referencia</span>
+                      <span className="font-mono-tabular text-cyan-300">{proj?.referenceFontSize ?? 26}px</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={14}
+                      max={64}
+                      step={2}
+                      value={proj?.referenceFontSize ?? 26}
+                      onChange={(e) => onSendProjection({ referenceFontSize: Number(e.target.value) })}
+                      className="w-full accent-cyan-400"
+                    />
+                  </div>
+
                   <div className="grid grid-cols-2 gap-2">
                     <div>
                       <label className="block text-[11px] text-slate-400 mb-1">Posición</label>
@@ -4024,7 +4134,6 @@ export const ProjectionControlModule: React.FC<{
           </div>
         </div>
       </div>
-    </div>
   );
 };
 
@@ -4656,7 +4765,7 @@ export const StageControlModule: React.FC<{
           <div>
             <div className="text-[11px] font-medium text-slate-400">Reloj en tarima</div>
             <div className="font-mono-tabular text-xl font-bold text-white mt-0.5">
-              {now.toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+              {formatClock12h(now, true)}
             </div>
           </div>
           <Clock className="w-5 h-5 text-cyan-400 shrink-0" />

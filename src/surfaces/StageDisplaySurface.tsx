@@ -4,6 +4,7 @@ import { useMediaSocket } from '../hooks/useMediaSocket';
 import { getAuthToken, isCloudModeEnabled, resolveAssetUrl } from '../services/api';
 import { getFirebaseAuth } from '../services/firebaseClient';
 import { DEFAULT_STAGE_MARQUEE_SPEED_SEC, type StageProfile } from '../../shared/types';
+import { formatClock12h } from '../../shared/timeFormat';
 import { SlideCanvasRenderer } from '../components/presentations/SlideCanvasRenderer';
 
 function formatSeconds(totalSec: number): string {
@@ -15,18 +16,6 @@ function formatSeconds(totalSec: number): string {
     return `${String(hrs).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
   }
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
-}
-
-function formatClock12h(date: Date, includeSeconds = true): string {
-  const rawHours = date.getHours();
-  const period = rawHours >= 12 ? 'PM' : 'AM';
-  const hours12 = rawHours % 12 || 12;
-  const mins = String(date.getMinutes()).padStart(2, '0');
-  if (!includeSeconds) {
-    return `${hours12}:${mins} ${period}`;
-  }
-  const secs = String(date.getSeconds()).padStart(2, '0');
-  return `${hours12}:${mins}:${secs} ${period}`;
 }
 
 export const StageDisplaySurface: React.FC = () => {

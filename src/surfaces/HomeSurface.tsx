@@ -14,6 +14,7 @@ import { useAppTheme } from '../context/ThemeContext';
 import { apiFetch, loadOfflineSnapshot, saveOfflineSnapshot } from '../services/api';
 import { getSurfaceHref } from '../utils/surfaceRoute';
 import type { UserSessionInfo } from '../../shared/types';
+import { formatTime12h } from '../../shared/timeFormat';
 
 interface HomeSurfaceProps {
   user: UserSessionInfo;
@@ -27,20 +28,20 @@ const WEEKDAYS_ES = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Vier
 const MONTHS_ES = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
 
 function formatEventSchedule(dateStr?: string, timeStr?: string): string {
-  if (!dateStr) return timeStr ? timeStr.slice(0, 5) : 'Sin fecha';
+  const time12 = timeStr ? formatTime12h(timeStr) : '';
+  if (!dateStr) return time12 || 'Sin fecha';
   const parts = dateStr.split('-').map((n) => Number(n));
   if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) {
-    return `${dateStr}${timeStr ? ` · ${timeStr.slice(0, 5)}` : ''}`;
+    return `${dateStr}${time12 ? ` · ${time12}` : ''}`;
   }
   const [year, month, day] = parts;
   const dt = new Date(year, month - 1, day);
   if (Number.isNaN(dt.getTime())) {
-    return `${dateStr}${timeStr ? ` · ${timeStr.slice(0, 5)}` : ''}`;
+    return `${dateStr}${time12 ? ` · ${time12}` : ''}`;
   }
   const weekday = WEEKDAYS_ES[dt.getDay()] || '';
   const monthLabel = MONTHS_ES[dt.getMonth()] || '';
-  const cleanTime = (timeStr || '').slice(0, 5);
-  return `${weekday} ${day} ${monthLabel}${cleanTime ? ` · ${cleanTime}` : ''}`;
+  return `${weekday} ${day} ${monthLabel}${time12 ? ` · ${time12}` : ''}`;
 }
 
 function toEventTimestamp(ev: any): number {

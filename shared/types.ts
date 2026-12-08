@@ -232,6 +232,7 @@ export interface ProjectionState {
   bgBrightness?: number;
   fontFamily?: ProjectionFontFamily;
   fontSize?: number;
+  referenceFontSize?: number;
   textColor?: string;
   textAlign?: ProjectionTextAlign;
   textPosition?: ProjectionTextPosition;
@@ -250,6 +251,7 @@ export interface ProjectionState {
   activeEventId: string | null;
   activeEventName: string;
   activeEventItemIndex: number;
+  closeRequestedAt?: string;
   updatedAt: string;
 }
 

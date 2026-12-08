@@ -4,7 +4,7 @@ import {
   normalizeBibleText,
   TOTAL_BIBLE_CHAPTERS,
 } from '../../shared/bibleCatalog';
-import { apiFetch, getAuthToken } from './api';
+import { apiFetch, getAuthToken, isCloudModeEnabled } from './api';
 
 export interface CachedVerseEntry {
   verse: number;
@@ -259,7 +259,48 @@ export async function saveCachedBibleBook(
   }
 }
 
-async function getCachedChapterKeysForVersion(versionCode: string): Promise<string[]> {
+export async function saveCachedBibleChaptersBulk(
+  items: Array<{
+    versionCode: string;
+    bookOrder: number;
+    chapter: number;
+    verses: CachedVerseEntry[];
+  }>
+): Promise<number> {
+  const validItems = items.filter((item) => Array.isArray(item.verses) && item.verses.length > 0);
+  if (validItems.length === 0) return 0;
+
+  const touchedCodes = new Set<string>();
+  try {
+    const db = await openBibleCacheDb();
+    await new Promise<void>((resolve) => {
+      const tx = db.transaction(BIBLE_IDB_CHAPTERS_STORE, 'readwrite');
+      const store = tx.objectStore(BIBLE_IDB_CHAPTERS_STORE);
+      for (const item of validItems) {
+        const code = String(item.versionCode || '').trim().toUpperCase();
+        const ch = Number(item.chapter);
+        const bo = Number(item.bookOrder);
+        if (!code || !Number.isFinite(bo) || bo < 1 || !Number.isFinite(ch) || ch < 1) continue;
+        touchedCodes.add(code);
+        store.put(
+          item.verses.map((v) => ({ verse: Number(v.verse), text: String(v.text || '') })),
+          makeBibleChapterCacheKey(code, bo, ch)
+        );
+      }
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    });
+    for (const code of touchedCodes) {
+      memorySearchIndex.delete(code);
+    }
+    notifySubscribers();
+    return validItems.length;
+  } catch {
+    return 0;
+  }
+}
+
+export async function getCachedChapterKeysForVersion(versionCode: string): Promise<string[]> {
   const code = String(versionCode || '').trim().toUpperCase();
   try {
     const db = await openBibleCacheDb();
@@ -319,6 +360,22 @@ async function fetchBookFromEndpoint(
   bookOrder: number,
   signal?: AbortSignal
 ): Promise<Record<number, CachedVerseEntry[]> | null> {
+  const bookSpec = CANONICAL_BIBLE_BOOKS.find((b) => b.order === bookOrder);
+  const expectedChapters = bookSpec?.chapters || 0;
+  let cloudChapters: Record<number, CachedVerseEntry[]> = {};
+
+  if (isCloudModeEnabled()) {
+    try {
+      const { fetchCloudBibleBookForCache } = await import('./firebaseCloud');
+      cloudChapters = await fetchCloudBibleBookForCache(versionCode, bookOrder);
+      if (expectedChapters > 0 && Object.keys(cloudChapters).length >= expectedChapters) {
+        return cloudChapters;
+      }
+    } catch {
+      // Fallback cleanly to serverless endpoint
+    }
+  }
+
   const headers: Record<string, string> = {};
   const token = getAuthToken();
   if (token) headers.Authorization = `Bearer ${token}`;
@@ -329,13 +386,15 @@ async function fetchBookFromEndpoint(
     if (res.ok) {
       const data = await res.json();
       if (data?.chapters && typeof data.chapters === 'object' && Object.keys(data.chapters).length > 0) {
-        return data.chapters as Record<number, CachedVerseEntry[]>;
+        const merged = { ...(data.chapters as Record<number, CachedVerseEntry[]>), ...cloudChapters };
+        return merged;
       }
     }
   } catch (err: any) {
     if (err?.name === 'AbortError') throw err;
   }
-  return null;
+
+  return Object.keys(cloudChapters).length > 0 ? cloudChapters : null;
 }
 
 export async function downloadFullBibleVersion(options: {
@@ -557,6 +616,19 @@ export async function searchBiblePhrasesOffline(options: {
 
   const upperCode = String(options.versionCode || '').trim().toUpperCase();
   const maxResults = options.maxResults ?? 40;
+
+  if (isCloudModeEnabled()) {
+    try {
+      const currentStats = await getCachedVersionStats(upperCode);
+      if (!currentStats.isComplete) {
+        const { hydrateBibleVersionFromCloudOnce } = await import('./firebaseCloud');
+        await hydrateBibleVersionFromCloudOnce(upperCode);
+      }
+    } catch {
+      // Keep search resilient if cloud hydration fails or is offline
+    }
+  }
+
   const bookByOrder = new Map<number, { id: string; name: string }>();
   const bookOrderById = new Map<string, number>();
 

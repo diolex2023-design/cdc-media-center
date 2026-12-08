@@ -4,6 +4,7 @@ import {
   Check,
   CheckCircle2,
   CheckSquare,
+  CloudUpload,
   Download,
   HardDrive,
   Loader2,
@@ -14,7 +15,13 @@ import {
   Square,
   X,
 } from 'lucide-react';
-import { apiFetch } from '../services/api';
+import { apiFetch, isCloudModeEnabled } from '../services/api';
+import {
+  getCloudBibleVersionsStatus,
+  syncAllBiblesToCloud,
+  type CloudBibleSyncProgress,
+  type CloudBibleVersionStatus,
+} from '../services/firebaseCloud';
 import {
   BibleDownloadProgress,
   BiblePhraseSearchResult,
@@ -71,13 +78,16 @@ export const BibleResourcePicker: React.FC<BibleResourcePickerProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [actionBusyKey, setActionBusyKey] = useState('');
 
-  // Version history + offline cache stats + download state
+  // Version history + offline cache stats + Firebase cloud status + download state
   const [statsByCode, setStatsByCode] = useState<Record<string, BibleVersionCacheStats>>({});
+  const [cloudStatsByCode, setCloudStatsByCode] = useState<Record<string, CloudBibleVersionStatus>>({});
   const [versionHistory, setVersionHistory] = useState<BibleVersionUsageRecord[]>(() =>
     getBibleVersionHistory()
   );
   const [downloadProgress, setDownloadProgress] = useState<BibleDownloadProgress | null>(null);
   const downloadAbortRef = useRef<AbortController | null>(null);
+  const [cloudSyncProgress, setCloudSyncProgress] = useState<CloudBibleSyncProgress | null>(null);
+  const cloudSyncAbortRef = useRef<AbortController | null>(null);
 
   // Phrase search state
   const [phraseResults, setPhraseResults] = useState<BiblePhraseSearchResult[]>([]);
@@ -102,6 +112,16 @@ export const BibleResourcePicker: React.FC<BibleResourcePickerProps> = ({
   const [newVerseText, setNewVerseText] = useState('');
   const [savingVerse, setSavingVerse] = useState(false);
 
+  const refreshCloudStats = useCallback(async () => {
+    if (!isCloudModeEnabled()) return;
+    try {
+      const next = await getCloudBibleVersionsStatus();
+      setCloudStatsByCode(next);
+    } catch {
+      // ignore offline error
+    }
+  }, []);
+
   const refreshCacheMeta = useCallback(async () => {
     const codes = bibles.versions.map((v) => v.code).filter(Boolean);
     if (codes.length > 0) {
@@ -110,6 +130,10 @@ export const BibleResourcePicker: React.FC<BibleResourcePickerProps> = ({
     }
     setVersionHistory(getBibleVersionHistory());
   }, [bibles.versions]);
+
+  useEffect(() => {
+    refreshCloudStats();
+  }, [refreshCloudStats]);
 
   useEffect(() => {
     refreshCacheMeta();
@@ -121,6 +145,7 @@ export const BibleResourcePicker: React.FC<BibleResourcePickerProps> = ({
   useEffect(() => {
     return () => {
       downloadAbortRef.current?.abort();
+      cloudSyncAbortRef.current?.abort();
     };
   }, []);
 
@@ -195,6 +220,16 @@ export const BibleResourcePicker: React.FC<BibleResourcePickerProps> = ({
     const code = String(activeVersion?.code || '').toUpperCase();
     return code ? statsByCode[code] : undefined;
   }, [activeVersion, statsByCode]);
+
+  const activeCloudStats = useMemo(() => {
+    const code = String(activeVersion?.code || '').toUpperCase();
+    return code ? cloudStatsByCode[code] : undefined;
+  }, [activeVersion, cloudStatsByCode]);
+
+  const allCloudComplete = useMemo(() => {
+    if (bibles.versions.length === 0) return false;
+    return bibles.versions.every((v) => cloudStatsByCode[String(v.code || '').toUpperCase()]?.isComplete);
+  }, [bibles.versions, cloudStatsByCode]);
 
   const historyCodesSet = useMemo(
     () => new Set(versionHistory.map((h) => h.code.toUpperCase())),
@@ -438,6 +473,23 @@ export const BibleResourcePicker: React.FC<BibleResourcePickerProps> = ({
   const handleCancelDownload = () => {
     downloadAbortRef.current?.abort();
     setDownloadProgress((prev) => (prev ? { ...prev, status: 'cancelled' } : null));
+  };
+
+  const handleSyncAllBiblesToCloud = async () => {
+    if (!isCloudModeEnabled()) return;
+    cloudSyncAbortRef.current?.abort();
+    const ctrl = new AbortController();
+    cloudSyncAbortRef.current = ctrl;
+    try {
+      const next = await syncAllBiblesToCloud({
+        signal: ctrl.signal,
+        onProgress: (prog) => setCloudSyncProgress(prog),
+      });
+      setCloudStatsByCode(next);
+      await refreshCacheMeta();
+    } catch {
+      await refreshCloudStats();
+    }
   };
 
   const handleOpenReferenceOption = (opt: BibleReferenceOption) => {
@@ -706,6 +758,20 @@ export const BibleResourcePicker: React.FC<BibleResourcePickerProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
+            {isCloudModeEnabled() && (
+              <button
+                type="button"
+                disabled={cloudSyncProgress?.status === 'syncing' || allCloudComplete}
+                onClick={handleSyncAllBiblesToCloud}
+                className="inline-flex items-center gap-1 rounded-md border border-indigo-500/40 bg-indigo-500/15 px-2.5 py-1 text-[11px] font-semibold text-indigo-200 hover:bg-indigo-500/25 disabled:opacity-50"
+                title="Sube las 4 versiones completas a Firebase Firestore"
+              >
+                <CloudUpload className="w-3 h-3" />
+                {allCloudComplete
+                  ? '4 Biblias en Firebase'
+                  : `Subir 4 a Firebase${activeCloudStats ? ` (${activeCloudStats.cloudChapters}/${TOTAL_BIBLE_CHAPTERS})` : ''}`}
+              </button>
+            )}
             {activeVersion && !activeStats?.isComplete && (
               <button
                 type="button"
@@ -714,7 +780,7 @@ export const BibleResourcePicker: React.FC<BibleResourcePickerProps> = ({
                 className="inline-flex items-center gap-1.5 rounded-md border border-cyan-500/40 bg-cyan-500/15 px-2.5 py-1 text-[11px] font-semibold text-cyan-200 hover:bg-cyan-500/25 disabled:opacity-50"
               >
                 <Download className="w-3 h-3" />
-                Descargar {activeVersion.code} completa ({activeStats?.cachedChapters || 0}/{TOTAL_BIBLE_CHAPTERS})
+                Descargar {activeVersion.code} offline ({activeStats?.cachedChapters || 0}/{TOTAL_BIBLE_CHAPTERS})
               </button>
             )}
             {activeStats?.isComplete && (
@@ -734,6 +800,68 @@ export const BibleResourcePicker: React.FC<BibleResourcePickerProps> = ({
             )}
           </div>
         </div>
+
+        {cloudSyncProgress && (
+          <div className="rounded-md border border-indigo-500/35 bg-[#0E1420] px-2.5 py-2 space-y-1.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+              <span className="text-slate-200 font-medium">
+                {cloudSyncProgress.status === 'syncing' ? (
+                  <>
+                    Subiendo a Firebase ({cloudSyncProgress.versionIndex}/{cloudSyncProgress.totalVersions}){' '}
+                    <strong className="text-indigo-300">{cloudSyncProgress.activeVersionCode}</strong> ·{' '}
+                    {cloudSyncProgress.currentBookName} ({cloudSyncProgress.completedChaptersInVersion}/
+                    {cloudSyncProgress.totalChaptersInVersion} cap.)
+                  </>
+                ) : cloudSyncProgress.status === 'completed' ? (
+                  <span className="text-emerald-300">
+                    4 Biblias guardadas en Firebase ({cloudSyncProgress.completedTotalChapters}/
+                    {cloudSyncProgress.totalAllChapters} cap.).
+                  </span>
+                ) : cloudSyncProgress.status === 'cancelled' ? (
+                  <span className="text-amber-300">
+                    Carga pausada ({cloudSyncProgress.completedTotalChapters}/{cloudSyncProgress.totalAllChapters} cap.).
+                  </span>
+                ) : (
+                  <span className="text-rose-300">{cloudSyncProgress.error}</span>
+                )}
+              </span>
+              {cloudSyncProgress.status === 'syncing' ? (
+                <button
+                  type="button"
+                  onClick={() => cloudSyncAbortRef.current?.abort()}
+                  className="rounded px-2 py-0.5 border border-rose-500/40 text-rose-300 hover:bg-rose-500/15"
+                >
+                  Cancelar
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setCloudSyncProgress(null)}
+                  className="rounded px-2 py-0.5 text-slate-400 hover:text-white"
+                >
+                  Ocultar
+                </button>
+              )}
+            </div>
+            <div className="h-1.5 w-full rounded-full bg-[#070B12] overflow-hidden">
+              <div
+                className={`h-full transition-all ${
+                  cloudSyncProgress.status === 'completed'
+                    ? 'bg-emerald-400'
+                    : cloudSyncProgress.status === 'error'
+                    ? 'bg-rose-400'
+                    : 'bg-indigo-400'
+                }`}
+                style={{
+                  width: `${Math.min(
+                    100,
+                    Math.round((cloudSyncProgress.completedTotalChapters / Math.max(1, cloudSyncProgress.totalAllChapters)) * 100)
+                  )}%`,
+                }}
+              />
+            </div>
+          </div>
+        )}
 
         {downloadProgress && (
           <div className="rounded-md border border-[#1E2942] bg-[#0E1420] px-2.5 py-2 space-y-1.5">

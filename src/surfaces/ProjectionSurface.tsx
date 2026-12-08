@@ -1137,6 +1137,9 @@ export const ProjectionSurface: React.FC = () => {
   const { liveState, authError, backendError, sendVideoTelemetry } = useMediaSocket('projection', screenKey);
   const containerRef = useRef<HTMLDivElement>(null);
   const [frozenSnapshot, setFrozenSnapshot] = useState<typeof liveState>(null);
+  const [stoppedOverlay, setStoppedOverlay] = useState(false);
+  const mountedAtRef = useRef<number>(Date.now());
+  const lastHandledCloseRef = useRef<string>('');
 
   useEffect(() => {
     if (liveState && liveState.projection.mode !== 'freeze') {
@@ -1147,6 +1150,56 @@ export const ProjectionSurface: React.FC = () => {
   const activeState =
     liveState?.projection.mode === 'freeze' && frozenSnapshot ? frozenSnapshot : liveState;
   const proj = activeState?.projection;
+
+  const triggerStopAndClose = useCallback((requestedAt: string) => {
+    const key = requestedAt || String(Date.now());
+    if (lastHandledCloseRef.current === key) return;
+    lastHandledCloseRef.current = key;
+    setStoppedOverlay(true);
+    try {
+      if (document.fullscreenElement) {
+        document.exitFullscreen?.().catch(() => {});
+      }
+      window.close();
+    } catch {
+      // ignore browser tab close restriction; standby overlay stays visible
+    }
+  }, []);
+
+  useEffect(() => {
+    if (typeof BroadcastChannel === 'undefined') return;
+    const ch = new BroadcastChannel('cdc_projection_window_ctrl');
+    const onMsg = (ev: MessageEvent) => {
+      if (ev.data?.type === 'close-projection') {
+        triggerStopAndClose(String(ev.data?.requestedAt || Date.now()));
+      }
+    };
+    ch.addEventListener('message', onMsg);
+    return () => {
+      ch.removeEventListener('message', onMsg);
+      ch.close();
+    };
+  }, [triggerStopAndClose]);
+
+  useEffect(() => {
+    const closeAt = proj?.closeRequestedAt;
+    if (!closeAt) return;
+    const closeMs = Date.parse(closeAt);
+    if (Number.isFinite(closeMs) && closeMs > mountedAtRef.current) {
+      triggerStopAndClose(closeAt);
+    }
+  }, [proj?.closeRequestedAt, triggerStopAndClose]);
+
+  useEffect(() => {
+    if (!stoppedOverlay || !proj) return;
+    if (proj.mode === 'live' || proj.mode === 'logo' || proj.mode === 'clear_text') {
+      const updatedMs = Date.parse(proj.updatedAt || '');
+      const closeMs = Date.parse(lastHandledCloseRef.current || '');
+      if (!Number.isFinite(closeMs) || (Number.isFinite(updatedMs) && updatedMs > closeMs)) {
+        setStoppedOverlay(false);
+      }
+    }
+  }, [stoppedOverlay, proj]);
 
   const toggleFullscreen = () => {
     if (!document.fullscreenElement) {
@@ -1442,7 +1495,12 @@ export const ProjectionSurface: React.FC = () => {
             ) : null}
 
             {proj.reference && (
-              <p className="font-sans text-xl md:text-2xl font-semibold text-amber-300 tracking-wide drop-shadow">
+              <p
+                className="font-sans font-semibold text-amber-300 tracking-wide drop-shadow"
+                style={{
+                  fontSize: `clamp(0.95rem, 2.2vw, ${Math.min(84, Math.max(14, proj.referenceFontSize ?? 26))}px)`,
+                }}
+              >
                 {proj.reference}
               </p>
             )}
@@ -1460,11 +1518,47 @@ export const ProjectionSurface: React.FC = () => {
       </button>
 
       {/* Blackout Curtain Overlay (keeps projected song/bible/presentation/image/video/YouTube mounted underneath) */}
-      {isBlackout && (
+      {isBlackout && !stoppedOverlay && (
         <div
           className="fixed inset-0 z-50 bg-black cursor-none select-none"
           aria-hidden="true"
         />
+      )}
+
+      {/* Stopped Live Fallback Overlay (shown if browser blocks automatic window.close) */}
+      {stoppedOverlay && (
+        <div className="fixed inset-0 z-[60] bg-black flex flex-col items-center justify-center p-6 text-center space-y-4">
+          <div className="space-y-1.5">
+            <p className="font-display text-lg font-semibold text-slate-200">
+              Transmisión en vivo detenida
+            </p>
+            <p className="text-xs text-slate-400">
+              La pantalla se puso en negro. Puedes cerrar esta ventana manualmente si el navegador no la cerró automáticamente.
+            </p>
+          </div>
+          <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => {
+                try {
+                  window.close();
+                } catch {
+                  // ignore
+                }
+              }}
+              className="rounded-lg bg-rose-600 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-500 transition-colors"
+            >
+              Cerrar pantalla
+            </button>
+            <button
+              type="button"
+              onClick={() => setStoppedOverlay(false)}
+              className="rounded-lg border border-white/15 bg-white/5 px-3.5 py-2 text-xs font-medium text-slate-300 hover:bg-white/10 transition-colors"
+            >
+              Mantener en espera
+            </button>
+          </div>
+        </div>
       )}
     </div>
   );

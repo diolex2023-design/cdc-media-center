@@ -37,6 +37,7 @@ import {
   PERMISSION_ACTION_LABELS_ES,
   SYNC_OP_LABELS_ES,
 } from '../../../shared/types';
+import { formatDateTime12h, formatTime12h } from '../../../shared/timeFormat';
 
 // ---------------- EVENTS & SERVICES MODULE ----------------
 export const EventsModule: React.FC<{ onOperateEvent: (eventId?: string) => void }> = ({ onOperateEvent }) => {
@@ -390,7 +391,7 @@ export const EventsModule: React.FC<{ onOperateEvent: (eventId?: string) => void
               >
                 <div className="text-sm font-semibold truncate">{ev.name}</div>
                 <div className="text-xs text-slate-400 font-mono-tabular">
-                  {ev.event_date} · {ev.event_time} · {EVENT_STATUS_LABELS_ES[ev.status] || ev.status}
+                  {ev.event_date} · {formatTime12h(ev.event_time)} · {EVENT_STATUS_LABELS_ES[ev.status] || ev.status}
                 </div>
               </button>
               <button
@@ -414,7 +415,7 @@ export const EventsModule: React.FC<{ onOperateEvent: (eventId?: string) => void
               <div>
                 <h3 className="font-display text-lg font-bold text-white">{selected.name}</h3>
                 <p className="text-xs text-slate-400 font-mono-tabular">
-                  {selected.event_date} · {selected.event_time} · Estado:{' '}
+                  {selected.event_date} · {formatTime12h(selected.event_time)} · Estado:{' '}
                   <strong className="text-cyan-300">
                     {EVENT_STATUS_LABELS_ES[selected.status] || selected.status}
                   </strong>
@@ -1185,7 +1186,7 @@ export const SyncModule: React.FC = () => {
                   </span>
                 </td>
                 <td className="py-2.5 px-4 text-right font-mono-tabular text-slate-400">
-                  {new Date(q.created_at).toLocaleString('es-ES')}
+                  {formatDateTime12h(q.created_at)}
                 </td>
               </tr>
             ))}
@@ -1531,7 +1532,7 @@ export const SettingsAuditModule: React.FC = () => {
                   <div className="text-[11px] text-slate-400">{a.user_email || 'Sistema'}</div>
                 </div>
                 <span className="font-mono-tabular text-slate-500 shrink-0">
-                  {new Date(a.created_at).toLocaleString('es-ES')}
+                  {formatDateTime12h(a.created_at)}
                 </span>
               </div>
             ))}

@@ -3,6 +3,7 @@ import {
   collection,
   deleteDoc,
   doc,
+  getCountFromServer,
   getDoc,
   getDocs,
   limit,
@@ -21,6 +22,7 @@ import type { User } from 'firebase/auth';
 import {
   BIBLE_VERSIONS_CATALOG,
   CANONICAL_BIBLE_BOOKS,
+  TOTAL_BIBLE_CHAPTERS,
 } from '../../shared/bibleCatalog';
 import {
   DEFAULT_STAGE_MARQUEE_SPEED_SEC,
@@ -39,7 +41,13 @@ import {
   type UserSessionInfo,
 } from '../../shared/types';
 import { ApiError } from './api';
-import { getCachedBibleChapter, saveCachedBibleChapter } from './bibleCache';
+import {
+  getCachedBibleChapter,
+  saveCachedBibleBook,
+  saveCachedBibleChapter,
+  saveCachedBibleChaptersBulk,
+  type CachedVerseEntry,
+} from './bibleCache';
 import {
   getFirebaseAuth,
   getFirestoreDb,
@@ -369,6 +377,7 @@ function createDefaultLiveState(): LiveBroadcastState {
     bgBrightness: 100,
     fontFamily: 'Outfit',
     fontSize: 64,
+    referenceFontSize: 26,
     textColor: '#FFFFFF',
     textAlign: 'center',
     textPosition: 'center',
@@ -1264,6 +1273,10 @@ function sanitizeCloudProjectionPatch(raw: Record<string, any>): Partial<Project
   if (typeof raw.bgBrightness === 'number' && Number.isFinite(raw.bgBrightness)) patch.bgBrightness = Math.max(20, Math.min(200, Math.round(raw.bgBrightness)));
   if (typeof raw.fontFamily === 'string') patch.fontFamily = raw.fontFamily.slice(0, 80) as ProjectionState['fontFamily'];
   if (typeof raw.fontSize === 'number' && Number.isFinite(raw.fontSize)) patch.fontSize = Math.max(12, Math.min(200, Math.round(raw.fontSize)));
+  if (typeof raw.referenceFontSize === 'number' && Number.isFinite(raw.referenceFontSize)) {
+    patch.referenceFontSize = Math.max(12, Math.min(96, Math.round(raw.referenceFontSize)));
+  }
+  if (typeof raw.closeRequestedAt === 'string') patch.closeRequestedAt = raw.closeRequestedAt.slice(0, 64);
   if (typeof raw.textColor === 'string') patch.textColor = raw.textColor.slice(0, 32);
   if (raw.textAlign === 'left' || raw.textAlign === 'center' || raw.textAlign === 'right') patch.textAlign = raw.textAlign;
   if (raw.textPosition === 'center' || raw.textPosition === 'lower-third' || raw.textPosition === 'top') patch.textPosition = raw.textPosition;
@@ -1735,6 +1748,505 @@ function buildBibleCatalogLists() {
     text: cv.text,
   }));
   return { versions, books, verses };
+}
+
+// ============================================================================
+// FIREBASE COMPLETE BIBLE SYNC & CLOUD-FIRST SEARCH HELPERS
+// ============================================================================
+
+export interface CloudBibleVersionStatus {
+  versionCode: string;
+  cloudChapters: number;
+  totalChapters: number;
+  isComplete: boolean;
+  percent: number;
+}
+
+export interface CloudBibleSyncProgress {
+  activeVersionCode: string;
+  versionIndex: number;
+  totalVersions: number;
+  completedChaptersInVersion: number;
+  totalChaptersInVersion: number;
+  completedTotalChapters: number;
+  totalAllChapters: number;
+  currentBookName: string;
+  status: 'syncing' | 'completed' | 'cancelled' | 'error';
+  error?: string;
+}
+
+const cloudBibleHydratedAt = new Map<string, number>();
+const inFlightCloudHydration = new Map<string, Promise<number>>();
+
+export async function getCloudBibleVersionsStatus(): Promise<Record<string, CloudBibleVersionStatus>> {
+  const result: Record<string, CloudBibleVersionStatus> = {};
+  for (const v of BIBLE_VERSIONS_CATALOG) {
+    result[v.code] = {
+      versionCode: v.code,
+      cloudChapters: 0,
+      totalChapters: TOTAL_BIBLE_CHAPTERS,
+      isComplete: false,
+      percent: 0,
+    };
+  }
+
+  const db = getFirestoreDb();
+  const auth = getFirebaseAuth();
+  const fbUser = auth?.currentUser;
+  if (!db || !fbUser?.emailVerified) return result;
+
+  await Promise.all(
+    BIBLE_VERSIONS_CATALOG.map(async (v) => {
+      try {
+        const q = query(
+          collection(db, 'bibleChapters'),
+          where('versionCode', '==', v.code),
+          where('isActive', '==', true)
+        );
+        const agg = await getCountFromServer(q);
+        const count = Math.min(TOTAL_BIBLE_CHAPTERS, Math.max(0, Number(agg.data().count || 0)));
+        result[v.code] = {
+          versionCode: v.code,
+          cloudChapters: count,
+          totalChapters: TOTAL_BIBLE_CHAPTERS,
+          isComplete: count >= TOTAL_BIBLE_CHAPTERS,
+          percent: Math.min(100, Math.round((count / TOTAL_BIBLE_CHAPTERS) * 100)),
+        };
+      } catch {
+        // Keep baseline 0 if permission or network is pending
+      }
+    })
+  );
+
+  return result;
+}
+
+export async function fetchCloudBibleBookForCache(
+  versionCode: string,
+  bookOrder: number
+): Promise<Record<number, CachedVerseEntry[]>> {
+  const upperCode = String(versionCode || '').trim().toUpperCase();
+  const db = getFirestoreDb();
+  const fbUser = getFirebaseAuth()?.currentUser;
+  if (!db || !fbUser?.emailVerified) return {};
+
+  try {
+    const snap = await getDocs(
+      query(
+        collection(db, 'bibleChapters'),
+        where('versionCode', '==', upperCode),
+        where('bookOrder', '==', Number(bookOrder)),
+        where('isActive', '==', true)
+      )
+    );
+    const out: Record<number, CachedVerseEntry[]> = {};
+    snap.docs.forEach((d) => {
+      const data = d.data() as any;
+      const ch = Number(data.chapter);
+      const vList = Array.isArray(data.verses) ? data.verses : [];
+      if (Number.isFinite(ch) && ch >= 1 && vList.length > 0) {
+        out[ch] = vList.map((rv: any) => ({
+          verse: Number(rv.verse),
+          text: String(rv.text || ''),
+        }));
+      }
+    });
+    if (Object.keys(out).length > 0) {
+      await saveCachedBibleBook(upperCode, Number(bookOrder), out);
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+export async function hydrateBibleVersionFromCloudOnce(versionCode: string): Promise<number> {
+  const upperCode = String(versionCode || '').trim().toUpperCase();
+  if (!upperCode) return 0;
+
+  const lastAt = cloudBibleHydratedAt.get(upperCode) || 0;
+  if (Date.now() - lastAt < 5 * 60 * 1000) {
+    return 0;
+  }
+
+  const existingTask = inFlightCloudHydration.get(upperCode);
+  if (existingTask) return existingTask;
+
+  const task = (async () => {
+    const db = getFirestoreDb();
+    const fbUser = getFirebaseAuth()?.currentUser;
+    if (!db || !fbUser?.emailVerified) return 0;
+
+    try {
+      const snap = await getDocs(
+        query(
+          collection(db, 'bibleChapters'),
+          where('versionCode', '==', upperCode),
+          where('isActive', '==', true)
+        )
+      );
+      const batchItems: Array<{
+        versionCode: string;
+        bookOrder: number;
+        chapter: number;
+        verses: CachedVerseEntry[];
+      }> = [];
+
+      snap.docs.forEach((d) => {
+        const data = d.data() as any;
+        const bookOrder = Number(data.bookOrder);
+        const chapter = Number(data.chapter);
+        const vArr = Array.isArray(data.verses) ? data.verses : [];
+        if (Number.isFinite(bookOrder) && Number.isFinite(chapter) && vArr.length > 0) {
+          batchItems.push({
+            versionCode: upperCode,
+            bookOrder,
+            chapter,
+            verses: vArr.map((rv: any) => ({ verse: Number(rv.verse), text: String(rv.text || '') })),
+          });
+        }
+      });
+
+      cloudBibleHydratedAt.set(upperCode, Date.now());
+      if (batchItems.length > 0) {
+        await saveCachedBibleChaptersBulk(batchItems);
+      }
+      return batchItems.length;
+    } catch {
+      return 0;
+    } finally {
+      inFlightCloudHydration.delete(upperCode);
+    }
+  })();
+
+  inFlightCloudHydration.set(upperCode, task);
+  return task;
+}
+
+async function fetchBookSourceForCloudUpload(
+  versionCode: string,
+  bookOrder: number,
+  chaptersCount: number,
+  signal?: AbortSignal
+): Promise<Record<number, CachedVerseEntry[]>> {
+  const result: Record<number, CachedVerseEntry[]> = {};
+
+  // 1. Reuse any already-cached chapters from local IndexedDB before making network requests
+  for (let ch = 1; ch <= chaptersCount; ch++) {
+    if (signal?.aborted) break;
+    const localCh = await getCachedBibleChapter(versionCode, bookOrder, ch);
+    if (localCh && localCh.length > 0) {
+      result[ch] = localCh;
+    }
+  }
+  if (Object.keys(result).length >= chaptersCount || signal?.aborted) {
+    return result;
+  }
+
+  // 2. Fetch whole book from serverless /api/bibles/chapter endpoint
+  try {
+    const res = await fetch(
+      `/api/bibles/chapter?versionCode=${encodeURIComponent(versionCode)}&bookOrder=${bookOrder}&scope=book`,
+      { signal }
+    );
+    if (res.ok) {
+      const data = await res.json();
+      if (data?.chapters && typeof data.chapters === 'object') {
+        for (const [chStr, rawVerses] of Object.entries(data.chapters)) {
+          const chNum = Number(chStr);
+          if (Number.isFinite(chNum) && Array.isArray(rawVerses) && rawVerses.length > 0) {
+            result[chNum] = rawVerses.map((rv: any) => ({
+              verse: Number(rv.verse),
+              text: String(rv.text || ''),
+            }));
+          }
+        }
+      }
+    }
+  } catch (err: any) {
+    if (err?.name === 'AbortError') throw err;
+  }
+
+  // 3. Fallback chapter-by-chapter only for any missing chapters
+  for (let ch = 1; ch <= chaptersCount; ch++) {
+    if (signal?.aborted) break;
+    if (result[ch] && result[ch].length > 0) continue;
+    try {
+      const res = await fetch(
+        `/api/bibles/chapter?versionCode=${encodeURIComponent(versionCode)}&bookOrder=${bookOrder}&chapter=${ch}`,
+        { signal }
+      );
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data?.verses) && data.verses.length > 0) {
+          result[ch] = data.verses.map((rv: any) => ({
+            verse: Number(rv.verse),
+            text: String(rv.text || ''),
+          }));
+        }
+      }
+    } catch (err: any) {
+      if (err?.name === 'AbortError') throw err;
+    }
+  }
+
+  if (Object.keys(result).length > 0) {
+    await saveCachedBibleBook(versionCode, bookOrder, result);
+  }
+  return result;
+}
+
+export async function syncFullBibleVersionToCloud(options: {
+  versionCode: string;
+  signal?: AbortSignal;
+  onChapterProgress?: (info: {
+    completedChapters: number;
+    totalChapters: number;
+    currentBookName: string;
+  }) => void;
+}): Promise<{ versionCode: string; cloudChapters: number; totalChapters: number }> {
+  const db = getDbOrThrow();
+  const fbUser = await requireVerifiedUserAsync();
+  await assertCloudPermission(
+    fbUser,
+    'bibles',
+    'edit',
+    'No tienes permiso para sincronizar Biblias en Firebase.'
+  );
+
+  const upperCode = String(options.versionCode || '').trim().toUpperCase();
+  const verId = `ver_${upperCode}`;
+
+  const populatedChapters = new Set<string>();
+  const emptyDocIds = new Set<string>();
+
+  try {
+    const existingSnap = await getDocs(
+      query(
+        collection(db, 'bibleChapters'),
+        where('versionCode', '==', upperCode),
+        where('isActive', '==', true)
+      )
+    );
+    existingSnap.docs.forEach((d) => {
+      const data = d.data() as any;
+      const key = `${Number(data.bookOrder)}:${Number(data.chapter)}`;
+      if (Array.isArray(data.verses) && data.verses.length > 0) {
+        populatedChapters.add(key);
+      } else {
+        emptyDocIds.add(d.id);
+      }
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, 'bibleChapters');
+  }
+
+  let completedChapters = Math.min(TOTAL_BIBLE_CHAPTERS, populatedChapters.size);
+  options.onChapterProgress?.({
+    completedChapters,
+    totalChapters: TOTAL_BIBLE_CHAPTERS,
+    currentBookName: completedChapters >= TOTAL_BIBLE_CHAPTERS ? 'Completa' : 'Verificando...',
+  });
+
+  if (completedChapters >= TOTAL_BIBLE_CHAPTERS) {
+    cloudBibleHydratedAt.delete(upperCode);
+    return { versionCode: upperCode, cloudChapters: TOTAL_BIBLE_CHAPTERS, totalChapters: TOTAL_BIBLE_CHAPTERS };
+  }
+
+  for (const book of CANONICAL_BIBLE_BOOKS) {
+    if (options.signal?.aborted) break;
+
+    const missingChs: number[] = [];
+    for (let ch = 1; ch <= book.chapters; ch++) {
+      if (!populatedChapters.has(`${book.order}:${ch}`)) {
+        missingChs.push(ch);
+      }
+    }
+    if (missingChs.length === 0) continue;
+
+    options.onChapterProgress?.({
+      completedChapters,
+      totalChapters: TOTAL_BIBLE_CHAPTERS,
+      currentBookName: book.name,
+    });
+
+    const bookChapters = await fetchBookSourceForCloudUpload(
+      upperCode,
+      book.order,
+      book.chapters,
+      options.signal
+    );
+
+    const readyToWrite: Array<{ ch: number; verses: CachedVerseEntry[] }> = [];
+    for (const ch of missingChs) {
+      const vList = bookChapters[ch];
+      if (Array.isArray(vList) && vList.length > 0) {
+        readyToWrite.push({ ch, verses: vList });
+      }
+    }
+
+    const CHUNK_SIZE = 25;
+    for (let i = 0; i < readyToWrite.length; i += CHUNK_SIZE) {
+      if (options.signal?.aborted) break;
+      const chunk = readyToWrite.slice(i, i + CHUNK_SIZE);
+      const batch = writeBatch(db);
+      for (const entry of chunk) {
+        const cloudDocId = safeId(`${upperCode}_${book.order}_${entry.ch}`);
+        const cloudRef = doc(db, 'bibleChapters', cloudDocId);
+        const formatted = entry.verses.slice(0, 200).map((nv) => ({
+          id: `vs_${upperCode}_${book.order}_${entry.ch}_${nv.verse}`,
+          verse: Number(nv.verse),
+          text: String(nv.text || ''),
+        }));
+        if (emptyDocIds.has(cloudDocId)) {
+          batch.update(cloudRef, {
+            verses: formatted,
+            isActive: true,
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          batch.set(cloudRef, {
+            chapterKey: cloudDocId,
+            versionId: verId,
+            versionCode: upperCode,
+            bookId: `book_${upperCode}_${book.order}`,
+            bookOrder: book.order,
+            chapter: entry.ch,
+            verses: formatted,
+            isActive: true,
+            ownerId: fbUser.uid,
+            updatedAt: serverTimestamp(),
+          });
+        }
+      }
+      try {
+        await batch.commit();
+      } catch (err) {
+        handleFirestoreError(err, OperationType.WRITE, 'bibleChapters');
+      }
+      completedChapters = Math.min(TOTAL_BIBLE_CHAPTERS, completedChapters + chunk.length);
+      options.onChapterProgress?.({
+        completedChapters,
+        totalChapters: TOTAL_BIBLE_CHAPTERS,
+        currentBookName: book.name,
+      });
+    }
+  }
+
+  cloudBibleHydratedAt.delete(upperCode);
+  return {
+    versionCode: upperCode,
+    cloudChapters: completedChapters,
+    totalChapters: TOTAL_BIBLE_CHAPTERS,
+  };
+}
+
+export async function syncAllBiblesToCloud(options?: {
+  codes?: string[];
+  signal?: AbortSignal;
+  onProgress?: (progress: CloudBibleSyncProgress) => void;
+}): Promise<Record<string, CloudBibleVersionStatus>> {
+  const targetCodes = (
+    options?.codes && options.codes.length > 0
+      ? options.codes
+      : BIBLE_VERSIONS_CATALOG.map((v) => v.code)
+  ).map((c) => String(c).trim().toUpperCase());
+
+  const totalAllChapters = targetCodes.length * TOTAL_BIBLE_CHAPTERS;
+  const completedPerCode = new Map<string, number>();
+
+  const initialStatus = await getCloudBibleVersionsStatus();
+  for (const code of targetCodes) {
+    completedPerCode.set(code, initialStatus[code]?.cloudChapters || 0);
+  }
+
+  const getAggregateDone = () => {
+    let sum = 0;
+    for (const c of targetCodes) sum += completedPerCode.get(c) || 0;
+    return Math.min(totalAllChapters, sum);
+  };
+
+  for (let i = 0; i < targetCodes.length; i++) {
+    const code = targetCodes[i];
+    if (options?.signal?.aborted) {
+      options.onProgress?.({
+        activeVersionCode: code,
+        versionIndex: i + 1,
+        totalVersions: targetCodes.length,
+        completedChaptersInVersion: completedPerCode.get(code) || 0,
+        totalChaptersInVersion: TOTAL_BIBLE_CHAPTERS,
+        completedTotalChapters: getAggregateDone(),
+        totalAllChapters,
+        currentBookName: 'Sincronización pausada',
+        status: 'cancelled',
+      });
+      return getCloudBibleVersionsStatus();
+    }
+
+    try {
+      const res = await syncFullBibleVersionToCloud({
+        versionCode: code,
+        signal: options?.signal,
+        onChapterProgress: (chProg) => {
+          completedPerCode.set(code, chProg.completedChapters);
+          options?.onProgress?.({
+            activeVersionCode: code,
+            versionIndex: i + 1,
+            totalVersions: targetCodes.length,
+            completedChaptersInVersion: chProg.completedChapters,
+            totalChaptersInVersion: chProg.totalChapters,
+            completedTotalChapters: getAggregateDone(),
+            totalAllChapters,
+            currentBookName: chProg.currentBookName,
+            status: 'syncing',
+          });
+        },
+      });
+      completedPerCode.set(code, res.cloudChapters);
+    } catch (err: any) {
+      if (err?.name === 'AbortError' || options?.signal?.aborted) {
+        options?.onProgress?.({
+          activeVersionCode: code,
+          versionIndex: i + 1,
+          totalVersions: targetCodes.length,
+          completedChaptersInVersion: completedPerCode.get(code) || 0,
+          totalChaptersInVersion: TOTAL_BIBLE_CHAPTERS,
+          completedTotalChapters: getAggregateDone(),
+          totalAllChapters,
+          currentBookName: 'Sincronización pausada',
+          status: 'cancelled',
+        });
+        return getCloudBibleVersionsStatus();
+      }
+      options?.onProgress?.({
+        activeVersionCode: code,
+        versionIndex: i + 1,
+        totalVersions: targetCodes.length,
+        completedChaptersInVersion: completedPerCode.get(code) || 0,
+        totalChaptersInVersion: TOTAL_BIBLE_CHAPTERS,
+        completedTotalChapters: getAggregateDone(),
+        totalAllChapters,
+        currentBookName: 'Error',
+        status: 'error',
+        error: err instanceof Error ? err.message : 'No se pudo subir esta versión a Firebase.',
+      });
+      throw err;
+    }
+  }
+
+  options?.onProgress?.({
+    activeVersionCode: targetCodes[targetCodes.length - 1] || 'RVR1960',
+    versionIndex: targetCodes.length,
+    totalVersions: targetCodes.length,
+    completedChaptersInVersion: TOTAL_BIBLE_CHAPTERS,
+    totalChaptersInVersion: TOTAL_BIBLE_CHAPTERS,
+    completedTotalChapters: getAggregateDone(),
+    totalAllChapters,
+    currentBookName: '4 versiones sincronizadas',
+    status: options?.signal?.aborted ? 'cancelled' : 'completed',
+  });
+
+  return getCloudBibleVersionsStatus();
 }
 
 // ============================================================================
