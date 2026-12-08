@@ -342,7 +342,8 @@ export const DashboardModule: React.FC<{
           totalSlides: Math.max(1, chunks.length),
           nextLabel: nxt?.label || 'Fin de canción',
           nextContent: nxt?.lyrics || '',
-          mediaType: 'none',
+          backgroundUrl: song.background_url || proj.backgroundUrl,
+          mediaType: 'image',
           mediaUrl: '',
           youtubeId: '',
         });
@@ -962,6 +963,17 @@ export const ProjectionControlModule: React.FC<{
     }
   };
 
+  const DEFAULT_BIBLE_BG_URL = '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku__2__c2145bbb.jfif';
+  const [quickBibleBgUrl, setQuickBibleBgUrl] = useState<string>(() => {
+    try {
+      const saved = localStorage.getItem('cdc_live_bible_background');
+      if (saved) return saved;
+    } catch {
+      // ignore storage errors
+    }
+    return DEFAULT_BIBLE_BG_URL;
+  });
+
   // Modular right panel & mobile view state
   const [rightTab, setRightTab] = useState<'style' | 'bible' | 'broadcast'>('style');
   const [showTransitionSettings, setShowTransitionSettings] = useState(false);
@@ -1553,7 +1565,7 @@ export const ProjectionControlModule: React.FC<{
       nextLabel: '',
       nextContent: '',
       nextItemTitle: currentEvent?.items?.[selectedItemIdx + 1]?.title || 'Fin del servicio',
-      backgroundUrl: '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku__2__c2145bbb.jfif',
+      backgroundUrl: quickBibleBgUrl,
       mediaType: 'image',
       mediaUrl: '',
       youtubeId: '',
@@ -1604,7 +1616,7 @@ export const ProjectionControlModule: React.FC<{
             nextLabel: nextV ? `Versículo ${nextV.verse}` : '',
             nextContent: nextV ? nextV.text : '',
             nextItemTitle: nextItem ? nextItem.title : 'Fin del servicio',
-            backgroundUrl: '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku__2__c2145bbb.jfif',
+            backgroundUrl: (typeof payload.backgroundUrl === 'string' && payload.backgroundUrl) || quickBibleBgUrl,
             mediaType: 'image',
             activeEventId: currentEvent?.id || null,
             activeEventName: currentEvent?.name || 'Casa de Campeones',
@@ -1977,7 +1989,12 @@ export const ProjectionControlModule: React.FC<{
             media={media}
             bibles={bibles}
             onAddResource={addResourceToEvent}
-            onProjectBibleItem={onSendProjection}
+            onProjectBibleItem={(patch) =>
+              onSendProjection({
+                ...patch,
+                backgroundUrl: quickBibleBgUrl,
+              })
+            }
             onRefreshLibrary={() => loadData(currentEvent.id)}
             accent="cyan"
           />
@@ -2438,7 +2455,7 @@ export const ProjectionControlModule: React.FC<{
                             nextLabel: '',
                             nextContent: '',
                             nextItemTitle: nextItem ? nextItem.title : 'Fin del servicio',
-                            backgroundUrl: '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku__2__c2145bbb.jfif',
+                            backgroundUrl: (typeof payload.backgroundUrl === 'string' && payload.backgroundUrl) || quickBibleBgUrl,
                             mediaType: 'image',
                             activeEventId: currentEvent?.id || null,
                             activeEventName: currentEvent?.name || 'Casa de Campeones',
@@ -2476,7 +2493,7 @@ export const ProjectionControlModule: React.FC<{
                                 nextLabel: nextV ? `Versículo ${nextV.verse}` : '',
                                 nextContent: nextV ? nextV.text : '',
                                 nextItemTitle: nextItem ? nextItem.title : 'Fin del servicio',
-                                backgroundUrl: '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku__2__c2145bbb.jfif',
+                                backgroundUrl: (typeof payload.backgroundUrl === 'string' && payload.backgroundUrl) || quickBibleBgUrl,
                                 mediaType: 'image',
                                 activeEventId: currentEvent?.id || null,
                                 activeEventName: currentEvent?.name || 'Casa de Campeones',
@@ -2587,7 +2604,7 @@ export const ProjectionControlModule: React.FC<{
                           nextLabel: '',
                           nextContent: '',
                           nextItemTitle: nextItem ? nextItem.title : 'Fin del servicio',
-                          backgroundUrl: '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku__2__c2145bbb.jfif',
+                          backgroundUrl: (typeof payload.backgroundUrl === 'string' && payload.backgroundUrl) || quickBibleBgUrl,
                           mediaType: 'image',
                           activeEventId: currentEvent?.id || null,
                           activeEventName: currentEvent?.name || 'Casa de Campeones',
@@ -3712,16 +3729,106 @@ export const ProjectionControlModule: React.FC<{
                         <button
                           type="button"
                           key={img.id}
-                          onClick={() =>
+                          onClick={() => {
+                            const bgUrl = img.url;
                             onSendProjection({
-                              backgroundUrl: img.url,
+                              backgroundUrl: bgUrl,
                               mediaType: 'image',
                               mediaUrl: '',
                               youtubeId: '',
                               videoPlaying: false,
                               mode: proj?.mode === 'clear_text' ? 'clear_text' : 'live',
-                            })
-                          }
+                            });
+
+                            const liveIsSong =
+                              proj?.itemType === 'song' && Boolean(proj?.itemId) && proj?.mode !== 'blackout';
+                            const liveIsBible =
+                              proj?.itemType === 'bible' && proj?.mode !== 'blackout';
+
+                            const targetSongId = liveIsSong
+                              ? String(proj!.itemId)
+                              : !liveIsBible && selectedItem?.item_type === 'song' && selectedItem?.reference_id
+                              ? String(selectedItem.reference_id)
+                              : '';
+
+                            if (targetSongId) {
+                              const targetSong = songs.find((s) => s.id === targetSongId);
+                              setSongs((prev) =>
+                                prev.map((s) => (s.id === targetSongId ? { ...s, background_url: bgUrl } : s))
+                              );
+                              if (targetSong) {
+                                void apiFetch(`/api/songs/${targetSong.id}`, {
+                                  method: 'PUT',
+                                  body: JSON.stringify({
+                                    title: targetSong.title,
+                                    author: targetSong.author,
+                                    musical_key: targetSong.musical_key,
+                                    bpm: targetSong.bpm,
+                                    category: targetSong.category,
+                                    background_url: bgUrl,
+                                    sections: targetSong.sections,
+                                  }),
+                                }).catch(() => {});
+                              }
+                              return;
+                            }
+
+                            const isBibleContext =
+                              liveIsBible ||
+                              selectedItem?.item_type === 'bible';
+
+                            if (isBibleContext) {
+                              setQuickBibleBgUrl(bgUrl);
+                              try {
+                                localStorage.setItem('cdc_live_bible_background', bgUrl);
+                              } catch {
+                                // ignore storage errors
+                              }
+
+                              if (currentEvent) {
+                                const targetBibleItemId =
+                                  liveIsBible &&
+                                  typeof proj?.activeEventItemIndex === 'number' &&
+                                  proj.activeEventItemIndex >= 0 &&
+                                  currentEvent.items?.[proj.activeEventItemIndex]?.item_type === 'bible'
+                                    ? currentEvent.items[proj.activeEventItemIndex].id
+                                    : selectedItem?.item_type === 'bible'
+                                    ? selectedItem.id
+                                    : '';
+
+                                if (targetBibleItemId) {
+                                  const nextItems = (currentEvent.items || []).map((it: any) => {
+                                    if (it.id !== targetBibleItemId) return it;
+                                    let parsedPayload: Record<string, unknown> = {};
+                                    try {
+                                      parsedPayload = JSON.parse(it.payload_json || '{}');
+                                    } catch {
+                                      parsedPayload = {};
+                                    }
+                                    const nextPayload = { ...parsedPayload, backgroundUrl: bgUrl };
+                                    return {
+                                      ...it,
+                                      payload: nextPayload,
+                                      payload_json: JSON.stringify(nextPayload),
+                                    };
+                                  });
+                                  setEvents((prev) =>
+                                    prev.map((ev) =>
+                                      ev.id === currentEvent.id ? { ...ev, items: nextItems } : ev
+                                    )
+                                  );
+                                  const updatedSelected = nextItems.find((it: any) => it.id === targetBibleItemId);
+                                  if (updatedSelected && selectedItem?.id === targetBibleItemId) {
+                                    setSelectedItem(updatedSelected);
+                                  }
+                                  void apiFetch(`/api/events/${currentEvent.id}`, {
+                                    method: 'PUT',
+                                    body: JSON.stringify({ ...currentEvent, items: nextItems }),
+                                  }).catch(() => {});
+                                }
+                              }
+                            }
+                          }}
                           className={`aspect-video rounded-md overflow-hidden border transition-colors ${
                             proj?.backgroundUrl === img.url
                               ? 'border-cyan-500 ring-1 ring-cyan-500'
