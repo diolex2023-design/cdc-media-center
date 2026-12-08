@@ -2157,35 +2157,30 @@ export const ProjectionControlModule: React.FC<{
               {selectedItem?.title || 'Selecciona un elemento'}
             </h3>
             {itemSlides.length > 0 && (
-              <div className="flex flex-wrap items-center gap-2 shrink-0">
-                {selectedItem?.item_type === 'song' && (
-                  <div
-                    className="inline-flex rounded-md border border-[#1E2942] bg-[#070B12] p-0.5"
-                    title="Cómo aparecen las letras de canción"
-                  >
-                    {(
-                      [
-                        { id: 'full', label: 'Estrofa' },
-                        { id: '1-line', label: '1 lín.' },
-                        { id: '2-lines', label: '2 lín.' },
-                        { id: '4-lines', label: '4 lín.' },
-                      ] as { id: LyricsSplitMode; label: string }[]
-                    ).map((m) => (
-                      <button
-                        key={m.id}
-                        type="button"
-                        onClick={() => handleSplitModeChange(m.id)}
-                        className={`rounded px-2 py-1 text-[11px] font-semibold whitespace-nowrap ${
-                          activeSplitMode === m.id
-                            ? 'bg-cyan-500 text-slate-950'
-                            : 'text-slate-300 hover:text-white'
-                        }`}
-                      >
-                        {m.label}
-                      </button>
-                    ))}
-                  </div>
-                )}
+              <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                {selectedItem?.item_type === 'song' && (() => {
+                  const splitCycle: Array<{ id: LyricsSplitMode; label: string }> = [
+                    { id: 'full', label: 'Estrofa' },
+                    { id: '1-line', label: '1 lín.' },
+                    { id: '2-lines', label: '2 lín.' },
+                    { id: '4-lines', label: '4 lín.' },
+                  ];
+                  const currentIdx = Math.max(0, splitCycle.findIndex((m) => m.id === activeSplitMode));
+                  const currentOpt = splitCycle[currentIdx];
+                  const nextOpt = splitCycle[(currentIdx + 1) % splitCycle.length];
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => handleSplitModeChange(nextOpt.id)}
+                      title={`Líneas por diapositiva: ${currentOpt.label} (clic para cambiar a ${nextOpt.label})`}
+                      aria-label={`Cambiar líneas de letra: ${currentOpt.label}`}
+                      className="inline-flex items-center gap-1.5 rounded-md border border-[#1E2942] bg-[#070B12] hover:border-cyan-500/50 px-2.5 py-1.5 text-[11px] font-semibold text-slate-100 whitespace-nowrap transition-colors"
+                    >
+                      <AlignLeft className="w-3 h-3 text-cyan-400 shrink-0" />
+                      <span>{currentOpt.label}</span>
+                    </button>
+                  );
+                })()}
                 <div className="inline-flex rounded-md border border-[#1E2942] bg-[#070B12] p-0.5">
                   <button
                     type="button"
@@ -2208,30 +2203,21 @@ export const ProjectionControlModule: React.FC<{
                     Texto
                   </button>
                 </div>
-                {lyricsViewMode === 'slides' && (
-                  <div
-                    className="inline-flex items-center rounded-md border border-[#1E2942] bg-[#070B12] p-0.5"
-                    role="group"
-                    aria-label="Columnas de diapositivas"
-                    title="Cantidad de columnas para ver diapositivas"
-                  >
-                    {([2, 3, 4] as const).map((cols) => (
-                      <button
-                        key={cols}
-                        type="button"
-                        onClick={() => handleSlideColumnsChange(cols)}
-                        className={`rounded px-2 py-1 text-[11px] font-semibold font-mono-tabular whitespace-nowrap transition-colors ${
-                          slideColumns === cols
-                            ? 'bg-cyan-500 text-slate-950'
-                            : 'text-slate-300 hover:text-white'
-                        }`}
-                        title={`Ver en ${cols} columnas`}
-                      >
-                        {cols} col
-                      </button>
-                    ))}
-                  </div>
-                )}
+                {lyricsViewMode === 'slides' && (() => {
+                  const nextCols: 2 | 3 | 4 = slideColumns === 2 ? 3 : slideColumns === 3 ? 4 : 2;
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => handleSlideColumnsChange(nextCols)}
+                      title={`Columnas de diapositivas: ${slideColumns} (clic para cambiar a ${nextCols})`}
+                      aria-label={`Cambiar columnas de diapositivas: ${slideColumns}`}
+                      className="inline-flex items-center gap-1.5 rounded-md border border-[#1E2942] bg-[#070B12] hover:border-cyan-500/50 px-2.5 py-1.5 text-[11px] font-semibold font-mono-tabular text-slate-100 whitespace-nowrap transition-colors"
+                    >
+                      <LayoutGrid className="w-3 h-3 text-cyan-400 shrink-0" />
+                      <span>{slideColumns} col</span>
+                    </button>
+                  );
+                })()}
               </div>
             )}
           </div>

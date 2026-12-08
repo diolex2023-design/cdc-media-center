@@ -552,29 +552,29 @@ export const SongsModule: React.FC<{
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
-                <div className="inline-flex rounded-lg border border-[#1E2942] bg-[#070B12] p-0.5">
-                  {(
-                    [
-                      { id: 'full', label: 'Completa' },
-                      { id: '1-line', label: '1 lín.' },
-                      { id: '2-lines', label: '2 lín.' },
-                      { id: '4-lines', label: '4 lín.' },
-                    ] as const
-                  ).map((opt) => (
+                {(() => {
+                  const splitCycle: Array<{ id: LyricsSplitMode; label: string }> = [
+                    { id: 'full', label: 'Completa' },
+                    { id: '1-line', label: '1 lín.' },
+                    { id: '2-lines', label: '2 lín.' },
+                    { id: '4-lines', label: '4 lín.' },
+                  ];
+                  const currentIdx = Math.max(0, splitCycle.findIndex((opt) => opt.id === lyricsSplitMode));
+                  const currentOpt = splitCycle[currentIdx];
+                  const nextOpt = splitCycle[(currentIdx + 1) % splitCycle.length];
+                  return (
                     <button
-                      key={opt.id}
                       type="button"
-                      onClick={() => setLyricsSplitMode(opt.id)}
-                      className={`rounded-md px-2 py-1 text-[11px] font-semibold transition-colors ${
-                        lyricsSplitMode === opt.id
-                          ? 'bg-cyan-500 text-slate-950'
-                          : 'text-slate-300 hover:text-white'
-                      }`}
+                      onClick={() => setLyricsSplitMode(nextOpt.id)}
+                      title={`Líneas por diapositiva: ${currentOpt.label} (clic para cambiar a ${nextOpt.label})`}
+                      aria-label={`Cambiar líneas de letra: ${currentOpt.label}`}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#1E2942] bg-[#070B12] hover:border-cyan-500/50 px-2.5 py-1.5 text-xs font-semibold text-slate-100 whitespace-nowrap transition-colors"
                     >
-                      {opt.label}
+                      <AlignLeft className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+                      <span>{currentOpt.label}</span>
                     </button>
-                  ))}
-                </div>
+                  );
+                })()}
                 <div className="inline-flex rounded-lg border border-[#1E2942] bg-[#070B12] p-0.5">
                   <button
                     type="button"
