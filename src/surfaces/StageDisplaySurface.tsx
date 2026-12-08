@@ -6,6 +6,7 @@ import { getFirebaseAuth } from '../services/firebaseClient';
 import { DEFAULT_STAGE_MARQUEE_SPEED_SEC, type StageProfile } from '../../shared/types';
 import { formatClock12h } from '../../shared/timeFormat';
 import { SlideCanvasRenderer } from '../components/presentations/SlideCanvasRenderer';
+import { ResolvedMediaImg, ResolvedMediaVideo } from '../components/MediaUploadFeedback';
 
 function formatSeconds(totalSec: number): string {
   const s = Math.max(0, Math.floor(totalSec));
@@ -328,10 +329,10 @@ export const StageDisplaySurface: React.FC = () => {
                   ) {
                     return (
                       <div className="relative aspect-video rounded-xl overflow-hidden border border-[#263248] bg-black max-w-2xl mx-auto shadow-xl">
-                        <img
+                        <ResolvedMediaImg
                           src={resolveAssetUrl(proj.slideImageUrl || proj.backgroundUrl)}
+                          assetId={proj.itemId}
                           alt="Diapositiva en proyección"
-                          referrerPolicy="no-referrer"
                           className="w-full h-full object-contain"
                         />
                       </div>
@@ -349,10 +350,10 @@ export const StageDisplaySurface: React.FC = () => {
                   if (proj.itemType === 'image' && (proj.backgroundUrl || proj.mediaUrl)) {
                     return (
                       <div className="relative aspect-video rounded-xl overflow-hidden border border-[#263248] bg-black max-w-2xl mx-auto shadow-xl">
-                        <img
+                        <ResolvedMediaImg
                           src={resolveAssetUrl(proj.backgroundUrl || proj.mediaUrl)}
+                          assetId={proj.itemId}
                           alt={proj.title || 'Imagen en proyección'}
-                          referrerPolicy="no-referrer"
                           className="w-full h-full object-contain"
                         />
                       </div>
@@ -378,8 +379,9 @@ export const StageDisplaySurface: React.FC = () => {
                   if ((proj.itemType === 'video' || proj.mediaType === 'video') && proj.mediaUrl) {
                     return (
                       <div className="relative aspect-video rounded-xl overflow-hidden border border-[#263248] bg-black max-w-2xl mx-auto shadow-xl flex items-center justify-center">
-                        <video
+                        <ResolvedMediaVideo
                           src={resolveAssetUrl(proj.mediaUrl)}
+                          assetId={proj.itemId}
                           className="w-full h-full object-contain"
                           muted
                           playsInline

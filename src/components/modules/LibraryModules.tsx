@@ -40,14 +40,22 @@ import {
   uploadMediaWithProgress,
 } from '../../services/api';
 import {
+  CLOUD_CHUNKED_MEDIA_PREFIX,
   deleteMediaBlobOffline,
   downloadAndCacheMediaOffline,
   formatBytesCompact,
   listOfflineMediaStatus,
+  LOCAL_ONLY_MEDIA_PREFIX,
   useResolvedOfflineMediaUrl,
   type MediaTransferProgress,
 } from '../../services/mediaOfflineCache';
-import { FirebaseStorageGuidePanel, MediaUploadProgressBar } from '../MediaUploadFeedback';
+import {
+  FirebaseStorageGuidePanel,
+  LocalLargeMediaNoticePanel,
+  MediaUploadProgressBar,
+  ResolvedMediaImg,
+  ResolvedMediaVideo,
+} from '../MediaUploadFeedback';
 import { YouTubeSearchPanel } from '../YouTubeSearchPanel';
 import { chunkSongSections, plainTextToSections, sectionsToPlainText } from '../../utils/songLyrics';
 import {
@@ -323,9 +331,9 @@ export const SongsModule: React.FC<{
                 <div className="flex items-center gap-3">
                   <div className="w-24 h-14 rounded-lg overflow-hidden border border-[#1E2942] bg-slate-900 flex-shrink-0 relative">
                     {editing.background_url?.match(/\.(mp4|webm|mov|m4v)$/i) ? (
-                      <video src={resolveAssetUrl(editing.background_url)} muted loop playsInline className="w-full h-full object-cover" />
+                      <ResolvedMediaVideo src={resolveAssetUrl(editing.background_url)} muted loop playsInline className="w-full h-full object-cover" />
                     ) : (
-                      <img src={resolveAssetUrl(editing.background_url || SANCTUARY_PRESETS[0].url)} alt="Fondo" className="w-full h-full object-cover" />
+                      <ResolvedMediaImg src={resolveAssetUrl(editing.background_url || SANCTUARY_PRESETS[0].url)} alt="Fondo" className="w-full h-full object-cover" />
                     )}
                   </div>
                   <div className="flex-1 min-w-0">
@@ -358,9 +366,9 @@ export const SongsModule: React.FC<{
                           title={bg.title}
                         >
                           {bg.type === 'video' || bg.url.match(/\.(mp4|webm|mov|m4v)$/i) ? (
-                            <video src={resolveAssetUrl(bg.url)} muted loop playsInline className="w-full h-full object-cover" />
+                            <ResolvedMediaVideo src={resolveAssetUrl(bg.url)} assetId={bg.id} muted loop playsInline className="w-full h-full object-cover" />
                           ) : (
-                            <img src={resolveAssetUrl(bg.url)} alt={bg.title} className="w-full h-full object-cover" />
+                            <ResolvedMediaImg src={resolveAssetUrl(bg.url)} assetId={bg.id} alt={bg.title} className="w-full h-full object-cover" />
                           )}
                           <div className="absolute inset-x-0 bottom-0 bg-black/70 px-1 py-0.5 text-[9px] text-white truncate">
                             {bg.title}
@@ -2400,10 +2408,9 @@ export const PresentationsModule: React.FC<{
               >
                 <div className="w-20 shrink-0 rounded overflow-hidden border border-[#1E2942] bg-black aspect-video pointer-events-none">
                   {firstSlide?.render_mode === 'image_slide' && firstSlide.slide_image_url ? (
-                    <img
+                    <ResolvedMediaImg
                       src={resolveAssetUrl(firstSlide.slide_image_url)}
                       alt={p.title}
-                      referrerPolicy="no-referrer"
                       className="w-full h-full object-contain"
                     />
                   ) : firstCanvas ? (
@@ -2508,10 +2515,9 @@ export const PresentationsModule: React.FC<{
                       title="Clic para abrir en el Estudio 16:9"
                     >
                       {isImageSlide ? (
-                        <img
+                        <ResolvedMediaImg
                           src={resolveAssetUrl(sl.slide_image_url)}
                           alt={sl.title}
-                          referrerPolicy="no-referrer"
                           className="w-full h-full object-contain bg-black"
                         />
                       ) : canvasData ? (
@@ -2519,10 +2525,9 @@ export const PresentationsModule: React.FC<{
                       ) : (
                         <div className="relative w-full h-full flex items-center justify-center p-4 text-center">
                           {sl.background_url && (
-                            <img
+                            <ResolvedMediaImg
                               src={resolveAssetUrl(sl.background_url)}
                               alt={sl.title}
-                              referrerPolicy="no-referrer"
                               className="absolute inset-0 w-full h-full object-cover opacity-55"
                             />
                           )}
@@ -2609,11 +2614,26 @@ const GalleryMediaPreview: React.FC<{
   item: any;
   mediaType: 'image' | 'video';
 }> = ({ item, mediaType }) => {
-  const playableUrl = useResolvedOfflineMediaUrl(resolveAssetUrl(item.url), item.id);
+  const rawResolved = resolveAssetUrl(item.url);
+  const playableUrl = useResolvedOfflineMediaUrl(rawResolved, item.id);
+  const isLocalOnly = String(item.url || '').startsWith(LOCAL_ONLY_MEDIA_PREFIX);
+
+  if (!playableUrl) {
+    return (
+      <div className="w-full h-full flex items-center justify-center bg-[#070B12] px-3 text-center">
+        <span className="text-[11px] text-slate-400">
+          {isLocalOnly
+            ? 'Guardado solo en el navegador origen'
+            : 'Cargando vista previa...'}
+        </span>
+      </div>
+    );
+  }
+
   if (mediaType === 'image') {
     return (
       <img
-        src={playableUrl || resolveAssetUrl(item.url)}
+        src={playableUrl}
         alt={item.title}
         referrerPolicy="no-referrer"
         className="w-full h-full object-cover"
@@ -2622,7 +2642,7 @@ const GalleryMediaPreview: React.FC<{
   }
   return (
     <video
-      src={playableUrl || resolveAssetUrl(item.url)}
+      src={playableUrl}
       className="w-full h-full object-cover"
       muted
       playsInline
@@ -2640,6 +2660,7 @@ export const MediaGalleryModule: React.FC<{
   const [uploadProgress, setUploadProgress] = useState<MediaTransferProgress | null>(null);
   const [uploadFileName, setUploadFileName] = useState('');
   const [mediaError, setMediaError] = useState('');
+  const [localOnlyNotice, setLocalOnlyNotice] = useState('');
   const [storageGuideRequired, setStorageGuideRequired] = useState(false);
   const [offlineIds, setOfflineIds] = useState<Set<string>>(() => new Set());
   const [offlineUrls, setOfflineUrls] = useState<Set<string>>(() => new Set());
@@ -2679,6 +2700,7 @@ export const MediaGalleryModule: React.FC<{
     if (!file) return;
     setUploading(true);
     setMediaError('');
+    setLocalOnlyNotice('');
     setStorageGuideRequired(false);
     setUploadFileName(file.name);
     setUploadProgress({ percent: 2, loadedBytes: 0, totalBytes: file.size, phase: 'preparing' });
@@ -2687,7 +2709,12 @@ export const MediaGalleryModule: React.FC<{
       fd.append('file', file);
       fd.append('title', file.name.replace(/\.[^.]+$/, ''));
       fd.append('category', mediaType);
-      await uploadMediaWithProgress(fd, (p) => setUploadProgress(p));
+      const created = await uploadMediaWithProgress(fd, (p) => setUploadProgress(p));
+      if (created?.cloud_fallback_mode === 'local_only') {
+        setLocalOnlyNotice(
+          `«${created.title || file.name}» supera 50 MB y se guardó listo para proyectar en este navegador (para sincronizar videos pesados en múltiples equipos, activa Firebase Storage o usa una URL HTTPS).`
+        );
+      }
       await load();
     } catch (err: any) {
       setMediaError(err?.message || 'No se pudo subir el archivo.');
@@ -2775,6 +2802,16 @@ export const MediaGalleryModule: React.FC<{
           </button>
         </div>
       )}
+      {localOnlyNotice && (
+        <LocalLargeMediaNoticePanel
+          message={localOnlyNotice}
+          onClose={() => setLocalOnlyNotice('')}
+          onOpenUrlForm={() => {
+            setLocalOnlyNotice('');
+            setShowUrlForm(true);
+          }}
+        />
+      )}
       <div className="rounded-xl border border-[#1E2942] bg-[#0E1420] p-3.5 space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
@@ -2789,7 +2826,7 @@ export const MediaGalleryModule: React.FC<{
               </h2>
               <p className="text-xs text-slate-400">
                 {cloudMode
-                  ? 'Firebase Storage + copia local offline · Disponible en cualquier equipo y sin internet.'
+                  ? 'Nube Firebase + copia local offline · Listo en cualquier equipo y sin internet.'
                   : 'Almacenamiento local seguro · Disponible sin conexión para proyección inmediata.'}
               </p>
             </div>
@@ -2876,15 +2913,19 @@ export const MediaGalleryModule: React.FC<{
             const isOfflineReady =
               offlineIds.has(item.id) || (item.url ? offlineUrls.has(item.url) : false);
             const isCachingThis = cachingItemId === item.id;
-            const canToggleOffline = Boolean(item.url && /^https?:\/\//i.test(item.url));
-            const sourceLabel =
-              item.source_type === 'firebase'
-                ? 'Firebase Storage'
-                : item.source_type === 'drive'
-                ? 'Google Drive'
-                : item.source_type === 'url'
-                ? 'URL Externa'
-                : 'Local';
+            const isLocalOnlyItem = Boolean(item.url?.startsWith(LOCAL_ONLY_MEDIA_PREFIX));
+            const canToggleOffline = Boolean(
+              item.url && (/^https?:\/\//i.test(item.url) || item.url.startsWith(CLOUD_CHUNKED_MEDIA_PREFIX))
+            );
+            const sourceLabel = isLocalOnlyItem
+              ? 'Solo este navegador'
+              : item.source_type === 'firebase'
+              ? 'Firebase Nube'
+              : item.source_type === 'drive'
+              ? 'Google Drive'
+              : item.source_type === 'url'
+              ? 'URL Externa'
+              : 'Local';
             return (
               <div key={item.id} className="rounded-xl border border-[#1E2942] bg-[#0E1420] overflow-hidden flex flex-col">
                 <div className="aspect-video bg-black relative">
@@ -2962,7 +3003,7 @@ export const MediaGalleryModule: React.FC<{
                       </button>
                     </div>
                   </div>
-                  {canToggleOffline && (
+                  {canToggleOffline ? (
                     <div className="pt-2 border-t border-[#1E2942] flex items-center justify-between gap-2">
                       <span className="text-[11px] text-slate-400 flex items-center gap-1.5">
                         {isOfflineReady ? (
@@ -2987,7 +3028,20 @@ export const MediaGalleryModule: React.FC<{
                           : 'Guardar offline'}
                       </button>
                     </div>
-                  )}
+                  ) : isLocalOnlyItem ? (
+                    <div className="pt-2 border-t border-[#1E2942] flex items-center justify-between gap-2">
+                      <span className="text-[11px] text-slate-400 flex items-center gap-1.5">
+                        {isOfflineReady ? (
+                          <>
+                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                            <span className="text-emerald-300">Copia local lista en este navegador</span>
+                          </>
+                        ) : (
+                          <span>Disponible en el navegador origen</span>
+                        )}
+                      </span>
+                    </div>
+                  ) : null}
                 </div>
               </div>
             );

@@ -1,5 +1,8 @@
 import { useEffect, useState } from 'react';
 
+export const CLOUD_CHUNKED_MEDIA_PREFIX = '/cdc-cloud-media/';
+export const LOCAL_ONLY_MEDIA_PREFIX = '/cdc-local-media/';
+
 export interface CachedMediaRecord {
   id: string;
   url: string;
@@ -25,6 +28,23 @@ const STORE_NAME = 'blobs';
 const memoryObjectUrlMap = new Map<string, string>();
 const knownOfflineUrls = new Set<string>();
 const knownOfflineIds = new Set<string>();
+const inFlightCloudHydrations = new Map<string, Promise<string | null>>();
+
+export function isVirtualMediaUrl(url?: string | null): boolean {
+  const s = String(url || '').trim();
+  return s.startsWith(CLOUD_CHUNKED_MEDIA_PREFIX) || s.startsWith(LOCAL_ONLY_MEDIA_PREFIX);
+}
+
+export function extractVirtualMediaId(url?: string | null): string | null {
+  const s = String(url || '').trim();
+  if (s.startsWith(CLOUD_CHUNKED_MEDIA_PREFIX)) {
+    return s.slice(CLOUD_CHUNKED_MEDIA_PREFIX.length).split(/[?#]/)[0] || null;
+  }
+  if (s.startsWith(LOCAL_ONLY_MEDIA_PREFIX)) {
+    return s.slice(LOCAL_ONLY_MEDIA_PREFIX.length).split(/[?#]/)[0] || null;
+  }
+  return null;
+}
 
 function openMediaBlobDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -106,7 +126,14 @@ function registerMemoryBlobUrl(id: string, url: string, blob: Blob): string {
 
 export function getCachedOfflineUrlSync(urlOrId?: string | null): string | null {
   if (!urlOrId) return null;
-  return memoryObjectUrlMap.get(String(urlOrId).trim()) || null;
+  const trimmed = String(urlOrId).trim();
+  const direct = memoryObjectUrlMap.get(trimmed);
+  if (direct) return direct;
+  const virtualId = extractVirtualMediaId(trimmed);
+  if (virtualId) {
+    return memoryObjectUrlMap.get(virtualId) || null;
+  }
+  return null;
 }
 
 export async function saveMediaBlobOffline(entry: {
@@ -176,12 +203,57 @@ export async function getOfflineBlobRecord(urlOrId: string): Promise<CachedMedia
 export async function getOfflineBlobUrl(urlOrId?: string | null): Promise<string | null> {
   const key = String(urlOrId || '').trim();
   if (!key) return null;
-  const mem = memoryObjectUrlMap.get(key);
+  const mem = getCachedOfflineUrlSync(key);
   if (mem) return mem;
 
-  const rec = await getOfflineBlobRecord(key);
+  const virtualId = extractVirtualMediaId(key);
+  const rec = (await getOfflineBlobRecord(key)) || (virtualId ? await getOfflineBlobRecord(virtualId) : null);
   if (!rec || !(rec.blob instanceof Blob)) return null;
-  return registerMemoryBlobUrl(rec.id, rec.url, rec.blob);
+  return registerMemoryBlobUrl(rec.id, rec.url || key, rec.blob);
+}
+
+export async function resolveCloudOrOfflineMediaUrl(
+  rawUrl?: string | null,
+  assetId?: string | null
+): Promise<string | null> {
+  const cleanUrl = String(rawUrl || '').trim();
+  const cleanId = String(assetId || '').trim();
+  if (!cleanUrl && !cleanId) return null;
+
+  const syncHit = getCachedOfflineUrlSync(cleanId) || getCachedOfflineUrlSync(cleanUrl);
+  if (syncHit) return syncHit;
+
+  const offlineHit =
+    (cleanId ? await getOfflineBlobUrl(cleanId) : null) ||
+    (cleanUrl ? await getOfflineBlobUrl(cleanUrl) : null);
+  if (offlineHit) return offlineHit;
+
+  if (cleanUrl.startsWith(CLOUD_CHUNKED_MEDIA_PREFIX)) {
+    const targetId = extractVirtualMediaId(cleanUrl) || cleanId;
+    if (!targetId) return null;
+
+    let promise = inFlightCloudHydrations.get(targetId);
+    if (!promise) {
+      promise = (async () => {
+        try {
+          const mod = await import('./firebaseCloud');
+          return await mod.fetchAndCacheCloudChunkedMediaUrl(targetId, cleanUrl);
+        } catch {
+          return null;
+        } finally {
+          inFlightCloudHydrations.delete(targetId);
+        }
+      })();
+      inFlightCloudHydrations.set(targetId, promise);
+    }
+    return promise;
+  }
+
+  if (cleanUrl.startsWith(LOCAL_ONLY_MEDIA_PREFIX)) {
+    return null;
+  }
+
+  return cleanUrl || null;
 }
 
 export async function listOfflineMediaStatus(): Promise<{ ids: Set<string>; urls: Set<string> }> {
@@ -227,6 +299,16 @@ export async function downloadAndCacheMediaOffline(
 
   const existing = await getOfflineBlobUrl(cleanUrl);
   if (existing) return existing;
+
+  if (cleanUrl.startsWith(CLOUD_CHUNKED_MEDIA_PREFIX)) {
+    onProgress?.({ percent: 35, loadedBytes: 0, totalBytes: 0, phase: 'downloading' });
+    const hydrated = await resolveCloudOrOfflineMediaUrl(cleanUrl, id);
+    if (!hydrated) {
+      throw new Error('No se pudieron descargar los fragmentos multimedia desde Firestore.');
+    }
+    onProgress?.({ percent: 100, loadedBytes: 0, totalBytes: 0, phase: 'saving' });
+    return hydrated;
+  }
 
   const res = await fetch(cleanUrl);
   if (!res.ok) {
@@ -321,7 +403,10 @@ export function useResolvedOfflineMediaUrl(rawUrl?: string | null, assetId?: str
   const cleanId = String(assetId || '').trim();
   const [resolved, setResolved] = useState<string>(() => {
     if (!cleanUrl && !cleanId) return '';
-    return getCachedOfflineUrlSync(cleanId) || getCachedOfflineUrlSync(cleanUrl) || cleanUrl;
+    const syncHit = getCachedOfflineUrlSync(cleanId) || getCachedOfflineUrlSync(cleanUrl);
+    if (syncHit) return syncHit;
+    if (isVirtualMediaUrl(cleanUrl)) return '';
+    return cleanUrl;
   });
 
   useEffect(() => {
@@ -334,11 +419,11 @@ export function useResolvedOfflineMediaUrl(rawUrl?: string | null, assetId?: str
       setResolved(syncHit);
       return;
     }
-    setResolved(cleanUrl);
+    setResolved(isVirtualMediaUrl(cleanUrl) ? '' : cleanUrl);
 
     let cancelled = false;
     (async () => {
-      const hit = (cleanId ? await getOfflineBlobUrl(cleanId) : null) || (cleanUrl ? await getOfflineBlobUrl(cleanUrl) : null);
+      const hit = await resolveCloudOrOfflineMediaUrl(cleanUrl, cleanId);
       if (!cancelled && hit) {
         setResolved(hit);
       }

@@ -47,7 +47,12 @@ import {
 } from '../../../shared/types';
 import { apiFetch, resolveAssetUrl, uploadMediaWithProgress } from '../../services/api';
 import type { MediaTransferProgress } from '../../services/mediaOfflineCache';
-import { FirebaseStorageGuidePanel, MediaUploadProgressBar } from '../MediaUploadFeedback';
+import {
+  FirebaseStorageGuidePanel,
+  LocalLargeMediaNoticePanel,
+  MediaUploadProgressBar,
+  ResolvedMediaImg,
+} from '../MediaUploadFeedback';
 import { SlideCanvasRenderer } from './SlideCanvasRenderer';
 import {
   SANCTUARY_BACKDROPS,
@@ -162,6 +167,7 @@ export const SlideStudio: React.FC<SlideStudioProps> = ({
   const [uploadProgress, setUploadProgress] = useState<MediaTransferProgress | null>(null);
   const [uploadFileName, setUploadFileName] = useState('');
   const [storageGuideRequired, setStorageGuideRequired] = useState(false);
+  const [localOnlyNotice, setLocalOnlyNotice] = useState('');
   const [saveState, setSaveState] = useState<'saved' | 'saving' | 'dirty'>('saved');
   const [saveError, setSaveError] = useState('');
 
@@ -469,6 +475,7 @@ export const SlideStudio: React.FC<SlideStudioProps> = ({
     if (!file) return;
     setUploadingImg(true);
     setSaveError('');
+    setLocalOnlyNotice('');
     setStorageGuideRequired(false);
     setUploadFileName(file.name);
     setUploadProgress({ percent: 2, loadedBytes: 0, totalBytes: file.size, phase: 'preparing' });
@@ -478,6 +485,11 @@ export const SlideStudio: React.FC<SlideStudioProps> = ({
       fd.append('title', file.name.replace(/\.[^.]+$/, ''));
       fd.append('category', 'presentations');
       const uploaded = await uploadMediaWithProgress(fd, (p) => setUploadProgress(p));
+      if (uploaded?.cloud_fallback_mode === 'local_only') {
+        setLocalOnlyNotice(
+          `«${uploaded.title || file.name}» se guardó en este navegador (sin límite de 50 MB).`
+        );
+      }
       await loadMediaImages();
       if (uploaded?.url) applyImageChoice(uploaded.url);
     } catch (err: any) {
@@ -862,10 +874,9 @@ export const SlideStudio: React.FC<SlideStudioProps> = ({
                   <div className="rounded overflow-hidden border border-[#1E2942] bg-black pointer-events-none">
                     {isImportedImage ? (
                       <div className="aspect-video w-full bg-black flex items-center justify-center">
-                        <img
+                        <ResolvedMediaImg
                           src={resolveAssetUrl(sl.slide_image_url)}
                           alt={sl.title}
-                          referrerPolicy="no-referrer"
                           className="w-full h-full object-contain"
                         />
                       </div>
@@ -935,10 +946,9 @@ export const SlideStudio: React.FC<SlideStudioProps> = ({
             {activeSlide?.render_mode === 'image_slide' && activeSlide.slide_image_url ? (
               <div className={`${canvasMaxWidthClass} space-y-3`}>
                 <div className="rounded-xl overflow-hidden border border-[#1E2942] bg-black aspect-video flex items-center justify-center">
-                  <img
+                  <ResolvedMediaImg
                     src={resolveAssetUrl(activeSlide.slide_image_url)}
                     alt={activeSlide.title}
-                    referrerPolicy="no-referrer"
                     className="w-full h-full object-contain"
                   />
                 </div>
@@ -1699,6 +1709,13 @@ export const SlideStudio: React.FC<SlideStudioProps> = ({
               {uploadingImg && uploadProgress && (
                 <MediaUploadProgressBar progress={uploadProgress} fileName={uploadFileName} compact />
               )}
+              {localOnlyNotice && (
+                <LocalLargeMediaNoticePanel
+                  message={localOnlyNotice}
+                  compact
+                  onClose={() => setLocalOnlyNotice('')}
+                />
+              )}
               {saveError && storageGuideRequired && (
                 <FirebaseStorageGuidePanel
                   message={saveError}
@@ -1749,10 +1766,10 @@ export const SlideStudio: React.FC<SlideStudioProps> = ({
                         onClick={() => applyImageChoice(img.url)}
                         className="group rounded-lg border border-[#1E2942] bg-[#070B12] overflow-hidden text-left hover:border-cyan-500"
                       >
-                        <img
+                        <ResolvedMediaImg
                           src={resolveAssetUrl(img.url)}
+                          assetId={img.id}
                           alt={img.title}
-                          referrerPolicy="no-referrer"
                           className="w-full aspect-video object-cover"
                         />
                         <div className="px-2 py-1.5 text-[11px] font-medium text-slate-200 truncate">

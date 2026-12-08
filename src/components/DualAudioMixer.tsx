@@ -17,8 +17,16 @@ import {
   X,
 } from 'lucide-react';
 import { useConsoleAudio, type ConsoleAudioController } from '../hooks/useConsoleAudio';
-import { formatBytesCompact } from '../services/mediaOfflineCache';
-import { FirebaseStorageGuidePanel, MediaUploadProgressBar } from './MediaUploadFeedback';
+import {
+  CLOUD_CHUNKED_MEDIA_PREFIX,
+  formatBytesCompact,
+  LOCAL_ONLY_MEDIA_PREFIX,
+} from '../services/mediaOfflineCache';
+import {
+  FirebaseStorageGuidePanel,
+  LocalLargeMediaNoticePanel,
+  MediaUploadProgressBar,
+} from './MediaUploadFeedback';
 import type { AudioDeckState, LiveBroadcastState } from '../../shared/types';
 
 interface GlobalAudioBottomBarProps {
@@ -99,6 +107,18 @@ export const DualAudioMixer: React.FC<GlobalAudioBottomBarProps> = ({
                 setUploadError('');
                 setStorageGuideRequired(false);
               }}
+            />
+          </div>
+        </div>
+      )}
+
+      {ctrl.uploadNotice && (
+        <div className="border-b border-[#1E2942] bg-[#0B0F17] px-4 md:px-6 py-2.5">
+          <div className="max-w-[1600px] mx-auto">
+            <LocalLargeMediaNoticePanel
+              message={ctrl.uploadNotice}
+              compact
+              onClose={() => ctrl.clearUploadNotice()}
             />
           </div>
         </div>
@@ -320,6 +340,16 @@ export const DualAudioMixer: React.FC<GlobalAudioBottomBarProps> = ({
                     const isOfflineReady =
                       ctrl.offlineAssetIds.has(a.id) || (a.url ? ctrl.offlineAssetUrls.has(a.url) : false);
                     const isCaching = ctrl.cachingAssetId === a.id;
+                    const isLocalOnlyTrack = Boolean(a.url?.startsWith(LOCAL_ONLY_MEDIA_PREFIX));
+                    const canCacheAudio = Boolean(
+                      a.url &&
+                        (/^https?:\/\//i.test(a.url) || a.url.startsWith(CLOUD_CHUNKED_MEDIA_PREFIX))
+                    );
+                    const audioSourceLabel = isLocalOnlyTrack
+                      ? 'Solo este navegador'
+                      : a.source_type === 'firebase'
+                      ? 'Firebase Nube'
+                      : 'Local';
                     return (
                       <div
                         key={a.id}
@@ -328,13 +358,13 @@ export const DualAudioMixer: React.FC<GlobalAudioBottomBarProps> = ({
                         <div className="min-w-0">
                           <div className="text-xs font-medium text-slate-100 truncate">{a.title}</div>
                           <div className="text-[11px] text-slate-400 font-mono-tabular truncate">
-                            {a.source_type === 'firebase' ? 'Firebase Storage' : 'Local'}
+                            {audioSourceLabel}
                             {a.file_size > 0 ? ` · ${formatBytesCompact(a.file_size)}` : ''}
                             {isOfflineReady ? ' · Offline listo' : ''}
                           </div>
                         </div>
                         <div className="flex items-center gap-1.5 shrink-0">
-                          {a.url && /^https?:\/\//i.test(a.url) && (
+                          {canCacheAudio && (
                             <button
                               type="button"
                               disabled={isCaching}
@@ -362,7 +392,7 @@ export const DualAudioMixer: React.FC<GlobalAudioBottomBarProps> = ({
                                 currentTrack: {
                                   id: a.id,
                                   title: a.title,
-                                  artist: a.source_type === 'firebase' ? 'Firebase Storage' : 'Biblioteca Local',
+                                  artist: audioSourceLabel,
                                   category: 'general',
                                   url: a.url,
                                   durationSec: a.duration_sec || 180,

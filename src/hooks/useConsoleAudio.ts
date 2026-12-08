@@ -20,6 +20,8 @@ export interface ConsoleAudioController {
   uploading: boolean;
   uploadProgress: MediaTransferProgress | null;
   uploadFileName: string;
+  uploadNotice: string;
+  clearUploadNotice: () => void;
   offlineAssetIds: Set<string>;
   offlineAssetUrls: Set<string>;
   cachingAssetId: string | null;
@@ -50,6 +52,7 @@ export function useConsoleAudio(
   const [uploading, setUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState<MediaTransferProgress | null>(null);
   const [uploadFileName, setUploadFileName] = useState('');
+  const [uploadNotice, setUploadNotice] = useState('');
   const [offlineAssetIds, setOfflineAssetIds] = useState<Set<string>>(() => new Set());
   const [offlineAssetUrls, setOfflineAssetUrls] = useState<Set<string>>(() => new Set());
   const [cachingAssetId, setCachingAssetId] = useState<string | null>(null);
@@ -153,9 +156,14 @@ export function useConsoleAudio(
     setPositionSec(Math.max(0, sec));
   }, []);
 
+  const clearUploadNotice = useCallback(() => {
+    setUploadNotice('');
+  }, []);
+
   const uploadAudio = useCallback(
     async (file: File) => {
       setUploading(true);
+      setUploadNotice('');
       setUploadFileName(file.name);
       setUploadProgress({ percent: 2, loadedBytes: 0, totalBytes: file.size, phase: 'preparing' });
       try {
@@ -164,10 +172,20 @@ export function useConsoleAudio(
         fd.append('title', file.name.replace(/\.[^.]+$/, ''));
         fd.append('category', 'principal');
         const created = await uploadMediaWithProgress(fd, (p) => setUploadProgress(p));
+        if (created?.cloud_fallback_mode === 'local_only') {
+          setUploadNotice(
+            `«${created.title}» se guardó listo para reproducir en este equipo (los archivos mayores a 50 MB no se replican en Firestore sin activar Firebase Storage).`
+          );
+        }
         const newTrack: AudioTrackItem = {
           id: created.id,
           title: created.title,
-          artist: created.source_type === 'firebase' ? 'Firebase Storage' : 'Archivo Local',
+          artist:
+            created.cloud_fallback_mode === 'local_only'
+              ? 'Solo este navegador'
+              : created.source_type === 'firebase'
+              ? 'Firebase Nube'
+              : 'Archivo Local',
           category: 'general',
           url: created.url,
           durationSec: Math.max(1, Number(created.duration_sec || 180)),
@@ -228,6 +246,8 @@ export function useConsoleAudio(
     uploading,
     uploadProgress,
     uploadFileName,
+    uploadNotice,
+    clearUploadNotice,
     offlineAssetIds,
     offlineAssetUrls,
     cachingAssetId,

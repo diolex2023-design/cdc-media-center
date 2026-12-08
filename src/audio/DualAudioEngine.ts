@@ -1,6 +1,6 @@
 import type { AudioDeckState, AudioTrackItem } from '../../shared/types';
 import { resolveAssetUrl } from '../services/api';
-import { getOfflineBlobUrl } from '../services/mediaOfflineCache';
+import { resolveCloudOrOfflineMediaUrl } from '../services/mediaOfflineCache';
 
 export interface AudioOutputDeviceInfo {
   deviceId: string;
@@ -176,8 +176,13 @@ class SingleDeckController {
     if (state.status === 'playing' && track) {
       if (track.url) {
         this.stopSynth();
-        const offlineBlobUrl = (await getOfflineBlobUrl(track.id)) || (await getOfflineBlobUrl(track.url));
-        const assetUrl = offlineBlobUrl || resolveAssetUrl(track.url);
+        const resolvedUrl = await resolveCloudOrOfflineMediaUrl(resolveAssetUrl(track.url), track.id);
+        if (!resolvedUrl) {
+          this.audioEl.pause();
+          this.currentTrackId = null;
+          return;
+        }
+        const assetUrl = resolvedUrl;
         let resolvedHref = assetUrl;
         try {
           resolvedHref = new URL(assetUrl, window.location.origin).href;

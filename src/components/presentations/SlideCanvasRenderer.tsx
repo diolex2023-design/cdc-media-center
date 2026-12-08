@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Lock } from 'lucide-react';
 import { resolveAssetUrl } from '../../services/api';
+import { ResolvedMediaImg } from '../MediaUploadFeedback';
 import type {
   SlideCanvasData,
   SlideElement,
@@ -219,10 +220,9 @@ export const SlideCanvasRenderer: React.FC<SlideCanvasRendererProps> = ({
       >
         {/* Background Image Layer */}
         {bg.type === 'image' && bg.imageUrl && (
-          <img
+          <ResolvedMediaImg
             src={resolveAssetUrl(bg.imageUrl)}
             alt="Fondo de diapositiva"
-            referrerPolicy="no-referrer"
             style={{
               position: 'absolute',
               inset: 0,
@@ -339,10 +339,9 @@ export const SlideCanvasRenderer: React.FC<SlideCanvasRendererProps> = ({
                   overflow: 'hidden',
                 }}
               >
-                <img
+                <ResolvedMediaImg
                   src={resolveAssetUrl(imgEl.src)}
                   alt={imgEl.name || 'Imagen'}
-                  referrerPolicy="no-referrer"
                   draggable={false}
                   style={{
                     width: '100%',

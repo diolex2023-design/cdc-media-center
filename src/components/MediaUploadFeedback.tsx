@@ -1,7 +1,12 @@
 import React, { useState } from 'react';
-import { Check, Copy, ExternalLink, HardDriveUpload, Link2, ShieldAlert, X } from 'lucide-react';
+import { Check, Copy, ExternalLink, HardDriveUpload, Info, Link2, ShieldAlert, X } from 'lucide-react';
 import { FIREBASE_STORAGE_RULES_TEMPLATE, firebaseRuntimeConfig } from '../services/firebaseClient';
-import { formatBytesCompact, type MediaTransferProgress } from '../services/mediaOfflineCache';
+import {
+  formatBytesCompact,
+  LOCAL_ONLY_MEDIA_PREFIX,
+  useResolvedOfflineMediaUrl,
+  type MediaTransferProgress,
+} from '../services/mediaOfflineCache';
 
 export const MediaUploadProgressBar: React.FC<{
   progress: MediaTransferProgress;
@@ -15,7 +20,7 @@ export const MediaUploadProgressBar: React.FC<{
       ? 'Descargando copia local...'
       : progress.phase === 'saving'
       ? 'Guardando en biblioteca y copia offline...'
-      : 'Subiendo a Firebase Storage...';
+      : 'Subiendo a la nube Firebase...';
 
   return (
     <div
@@ -81,7 +86,7 @@ export const FirebaseStorageGuidePanel: React.FC<{
           <ShieldAlert className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
           <div className="space-y-1 min-w-0">
             <div className="text-xs font-bold text-amber-200">
-              Activación o reglas requeridas en Firebase Storage
+              Activación o reglas recomendadas para Firebase Storage
             </div>
             <p className="text-xs text-slate-300 leading-relaxed">{message}</p>
             <div className="text-[11px] text-slate-400 font-mono-tabular truncate">
@@ -104,7 +109,7 @@ export const FirebaseStorageGuidePanel: React.FC<{
       <ol className="space-y-1 text-xs text-slate-300 pl-4 list-decimal">
         <li>Abre Firebase Storage en la consola y pulsa «Comenzar» (Get started) si el bucket aún no está iniciado.</li>
         <li>Entra a la pestaña «Reglas» (Rules), pega las reglas seguras recomendadas y pulsa «Publicar».</li>
-        <li>Vuelve aquí para subir tus videos, audios e imágenes directamente con copia offline automática.</li>
+        <li>Vuelve aquí para subir archivos mayores a 50 MB con sincronización completa entre dispositivos.</li>
       </ol>
 
       <div className="flex flex-wrap items-center gap-2 pt-0.5">
@@ -139,3 +144,116 @@ export const FirebaseStorageGuidePanel: React.FC<{
     </div>
   );
 };
+
+export const LocalLargeMediaNoticePanel: React.FC<{
+  message: string;
+  onClose: () => void;
+  onOpenUrlForm?: () => void;
+  compact?: boolean;
+}> = ({ message, onClose, onOpenUrlForm, compact = false }) => {
+  const [showGuide, setShowGuide] = useState(false);
+
+  return (
+    <div className="space-y-2">
+      <div
+        className={`rounded-xl border border-amber-500/35 bg-[#0E1420] flex flex-wrap items-start justify-between gap-2.5 ${
+          compact ? 'px-3 py-2.5' : 'px-4 py-3'
+        }`}
+      >
+        <div className="flex items-start gap-2.5 min-w-0 flex-1">
+          <Info className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" />
+          <div className="space-y-1 min-w-0">
+            <div className="text-xs font-semibold text-amber-200">
+              Guardado localmente en este navegador (sin límite de 50 MB)
+            </div>
+            <p className="text-xs text-slate-300 leading-relaxed">{message}</p>
+            <div className="flex flex-wrap items-center gap-2 pt-0.5">
+              <button
+                type="button"
+                onClick={() => setShowGuide((v) => !v)}
+                className="text-[11px] font-medium text-amber-300 hover:text-amber-200 underline underline-offset-2"
+              >
+                {showGuide ? 'Ocultar guía opcional de Storage' : 'Ver guía opcional de Firebase Storage'}
+              </button>
+              {onOpenUrlForm && (
+                <button
+                  type="button"
+                  onClick={onOpenUrlForm}
+                  className="text-[11px] font-medium text-cyan-300 hover:text-cyan-200 underline underline-offset-2"
+                >
+                  Agregar enlace HTTPS externo
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={onClose}
+          className="p-1 rounded text-slate-400 hover:text-white shrink-0"
+          aria-label="Cerrar aviso"
+        >
+          <X className="w-4 h-4" />
+        </button>
+      </div>
+
+      {showGuide && (
+        <FirebaseStorageGuidePanel
+          message="Para sincronizar videos o audios mayores a 50 MB entre distintas computadoras, activa Firebase Storage en tu consola."
+          compact={compact}
+          onClose={() => setShowGuide(false)}
+          onOpenUrlForm={onOpenUrlForm}
+        />
+      )}
+    </div>
+  );
+};
+
+export const ResolvedMediaImg: React.FC<{
+  src?: string | null;
+  assetId?: string | null;
+  alt: string;
+  className?: string;
+  style?: React.CSSProperties;
+  draggable?: boolean;
+  fallbackLabel?: string;
+}> = ({ src, assetId, alt, className = '', style, draggable, fallbackLabel }) => {
+  const resolvedSrc = useResolvedOfflineMediaUrl(src, assetId);
+  const raw = String(src || '').trim();
+  const isLocalOnly = raw.startsWith(LOCAL_ONLY_MEDIA_PREFIX);
+
+  if (!resolvedSrc) {
+    return (
+      <div
+        className={`flex items-center justify-center bg-[#070B12] text-[10px] text-slate-400 px-2 text-center ${className}`}
+        style={style}
+      >
+        {isLocalOnly ? fallbackLabel || 'Disponible en el navegador origen' : null}
+      </div>
+    );
+  }
+
+  return (
+    <img
+      src={resolvedSrc}
+      alt={alt}
+      referrerPolicy="no-referrer"
+      draggable={draggable}
+      className={className}
+      style={style}
+    />
+  );
+};
+
+export interface ResolvedMediaVideoProps extends Omit<React.VideoHTMLAttributes<HTMLVideoElement>, 'src'> {
+  src?: string | null;
+  assetId?: string | null;
+}
+
+export const ResolvedMediaVideo = React.forwardRef<HTMLVideoElement, ResolvedMediaVideoProps>(
+  ({ src, assetId, ...rest }, ref) => {
+    const resolvedSrc = useResolvedOfflineMediaUrl(src, assetId);
+    return <video ref={ref} src={resolvedSrc || undefined} {...rest} />;
+  }
+);
+ResolvedMediaVideo.displayName = 'ResolvedMediaVideo';

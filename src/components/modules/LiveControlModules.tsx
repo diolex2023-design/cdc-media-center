@@ -46,6 +46,7 @@ import {
 import { formatClock12h, formatTime12h } from '../../../shared/timeFormat';
 import { apiFetch, loadOfflineSnapshot, resolveAssetUrl, saveOfflineSnapshot } from '../../services/api';
 import { useResolvedOfflineMediaUrl } from '../../services/mediaOfflineCache';
+import { ResolvedMediaImg } from '../MediaUploadFeedback';
 import { getSurfaceAbsoluteUrl, getSurfaceHref } from '../../utils/surfaceRoute';
 import { chunkSongSections } from '../../utils/songLyrics';
 import {
@@ -125,13 +126,13 @@ const PreviewVideoMonitor: React.FC<{
 
   useEffect(() => {
     const v = ref.current;
-    if (!v) return;
+    if (!v || !playableSrc) return;
     if (playing) {
       v.play().catch(() => {});
     } else {
       v.pause();
     }
-  }, [playing, src]);
+  }, [playing, src, playableSrc]);
 
   useEffect(() => {
     const v = ref.current;
@@ -148,7 +149,7 @@ const PreviewVideoMonitor: React.FC<{
   return (
     <video
       ref={ref}
-      src={playableSrc || src}
+      src={playableSrc || undefined}
       autoPlay={playing}
       muted
       loop={loop}
@@ -595,10 +596,10 @@ export const DashboardModule: React.FC<{
             proj?.itemType === 'slide' &&
             proj?.slideRenderMode === 'image_slide' &&
             (proj?.slideImageUrl || proj?.backgroundUrl) ? (
-              <img
+              <ResolvedMediaImg
                 src={resolveAssetUrl(proj.slideImageUrl || proj.backgroundUrl)}
+                assetId={proj.itemId}
                 alt={proj.title || 'Diapositiva'}
-                referrerPolicy="no-referrer"
                 style={{ filter: `brightness(${(proj?.bgBrightness ?? 100) / 100})` }}
                 className="absolute inset-0 w-full h-full object-contain bg-black"
               />
@@ -629,10 +630,9 @@ export const DashboardModule: React.FC<{
                     positionSec={proj.videoPositionSec}
                   />
                 ) : (
-                  <img
+                  <ResolvedMediaImg
                     src={resolveAssetUrl(proj?.backgroundUrl || BUNDLED_SANCTUARY_BACKDROPS[0].url)}
                     alt="Monitor de proyección"
-                    referrerPolicy="no-referrer"
                     style={{ filter: `brightness(${(proj?.bgBrightness ?? 100) / 100})` }}
                     className="absolute inset-0 w-full h-full object-cover"
                   />
@@ -2355,10 +2355,9 @@ export const ProjectionControlModule: React.FC<{
                         }`}
                       >
                         {sl.kind === 'slide' && sl.slide?.render_mode === 'image_slide' && sl.slide?.slide_image_url ? (
-                          <img
+                          <ResolvedMediaImg
                             src={resolveAssetUrl(sl.slide.slide_image_url)}
                             alt={sl.label}
-                            referrerPolicy="no-referrer"
                             className="absolute inset-0 w-full h-full object-contain bg-black"
                           />
                         ) : sl.kind === 'slide' && parseSlideCanvasJson(sl.slide?.canvas_json) ? (
@@ -2370,10 +2369,9 @@ export const ProjectionControlModule: React.FC<{
                           </div>
                         ) : (
                           <>
-                            <img
+                            <ResolvedMediaImg
                               src={resolveAssetUrl(bgThumb)}
                               alt={sl.label}
-                              referrerPolicy="no-referrer"
                               className={`absolute inset-0 w-full h-full object-cover ${
                                 sl.text?.trim() ? 'opacity-45' : 'opacity-100'
                               }`}
@@ -2791,10 +2789,10 @@ export const ProjectionControlModule: React.FC<{
               proj?.itemType === 'slide' &&
               proj?.slideRenderMode === 'image_slide' &&
               (proj?.slideImageUrl || proj?.backgroundUrl) ? (
-                <img
+                <ResolvedMediaImg
                   src={resolveAssetUrl(proj.slideImageUrl || proj.backgroundUrl)}
+                  assetId={proj.itemId}
                   alt={proj.title || 'Diapositiva'}
-                  referrerPolicy="no-referrer"
                   style={{ filter: `brightness(${(proj?.bgBrightness ?? 100) / 100})` }}
                   className="absolute inset-0 w-full h-full object-contain bg-black"
                 />
@@ -2825,10 +2823,9 @@ export const ProjectionControlModule: React.FC<{
                       positionSec={proj.videoPositionSec}
                     />
                   ) : proj?.backgroundUrl ? (
-                    <img
+                    <ResolvedMediaImg
                       src={resolveAssetUrl(proj.backgroundUrl)}
                       alt="Salida actual"
-                      referrerPolicy="no-referrer"
                       style={{ filter: `brightness(${(proj?.bgBrightness ?? 100) / 100})` }}
                       className="absolute inset-0 w-full h-full object-cover transition-[filter] duration-200"
                     />
@@ -3746,10 +3743,10 @@ export const ProjectionControlModule: React.FC<{
                           }`}
                           title={img.title}
                         >
-                          <img
+                          <ResolvedMediaImg
                             src={resolveAssetUrl(img.url)}
+                            assetId={img.id}
                             alt={img.title}
-                            referrerPolicy="no-referrer"
                             className="w-full h-full object-cover"
                           />
                         </button>

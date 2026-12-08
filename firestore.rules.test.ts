@@ -227,4 +227,18 @@ export const DIRTY_DOZEN_CASES = [
     },
     expected: 'PERMISSION_DENIED',
   },
+  {
+    id: 20,
+    name: 'Orphaned or parent-mismatched media chunk injection on /mediaAssets/{id}/chunks/{chunkId}',
+    path: 'mediaAssets/asset_a/chunks/chunk_0000',
+    operation: 'create',
+    auth: { uid: 'op_uid', email: 'op@example.com', email_verified: true },
+    payload: {
+      assetId: 'asset_other',
+      chunkIndex: 0,
+      data: 'AAAA',
+      ownerId: 'op_uid',
+    },
+    expected: 'PERMISSION_DENIED',
+  },
 ] as const;

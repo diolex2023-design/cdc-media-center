@@ -179,6 +179,7 @@
         "sourceType": { "type": "string", "enum": ["local", "youtube", "drive", "url", "firebase"] },
         "url": { "type": "string", "maxLength": 750000 },
         "storagePath": { "type": "string", "maxLength": 500 },
+        "chunkCount": { "type": "number" },
         "mimeType": { "type": "string", "maxLength": 120 },
         "fileSize": { "type": "number" },
         "durationSec": { "type": "number" },
@@ -192,6 +193,19 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["title", "mediaType", "sourceType", "url", "mimeType", "fileSize", "durationSec", "category", "tags", "driveFileId", "youtubeId", "ownerId", "isActive", "createdAt", "updatedAt"]
+    },
+    "MediaChunk": {
+      "title": "MediaChunk",
+      "description": "Immutable base64-encoded binary media chunk stored in Firestore subcollection.",
+      "type": "object",
+      "properties": {
+        "assetId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "chunkIndex": { "type": "number" },
+        "data": { "type": "string", "minLength": 1, "maxLength": 900000 },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["assetId", "chunkIndex", "data", "ownerId", "createdAt"]
     },
     "ObsTemplate": {
       "title": "ObsTemplate",
@@ -324,6 +338,10 @@
     "/mediaAssets/{assetId}": {
       "schema": { "$ref": "#/entities/MediaAsset" },
       "description": "Shared media assets library."
+    },
+    "/mediaAssets/{assetId}/chunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/MediaChunk" },
+      "description": "Ordered media file binary chunks when synced via Firestore."
     },
     "/obsTemplates/{templateId}": {
       "schema": { "$ref": "#/entities/ObsTemplate" },

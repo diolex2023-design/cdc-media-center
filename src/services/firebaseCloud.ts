@@ -56,6 +56,7 @@ import {
   type CachedVerseEntry,
 } from './bibleCache';
 import {
+  firebaseRuntimeConfig,
   getFirebaseAuth,
   getFirebaseStorage,
   getFirestoreDb,
@@ -66,8 +67,10 @@ import {
   testFirestoreConnection,
 } from './firebaseClient';
 import {
+  CLOUD_CHUNKED_MEDIA_PREFIX,
   deleteMediaBlobOffline,
   extractMediaDurationSec,
+  LOCAL_ONLY_MEDIA_PREFIX,
   saveMediaBlobOffline,
   type MediaTransferProgress,
 } from './mediaOfflineCache';
@@ -2395,42 +2398,465 @@ function fileBytesMatchCloudMedia(bytes: Uint8Array, mime: string): boolean {
   return false;
 }
 
-function buildFriendlyStorageError(err: any): ApiError {
-  const code = String(err?.code || '').trim();
+const FIRESTORE_MAX_DIRECT_MEDIA_BYTES = 50 * 1024 * 1024; // 50 MB
+const FIRESTORE_CHUNK_RAW_BYTES = 630 * 1024; // 630 KB -> ~840 KB base64 (under 900k rule & 1MB doc cap)
+const FIRESTORE_CHUNK_BATCH_SIZE = 5; // 5 * ~840 KB = ~4.2 MB per batch commit (safely under 10 MB writeBatch limit)
+let cachedStorageBucketAvailable: boolean | null = null;
+
+export function isCloudStorageBucketUnavailable(): boolean {
+  return cachedStorageBucketAvailable === false;
+}
+
+async function isFirebaseStorageBucketReachable(
+  storage: ReturnType<typeof getFirebaseStorage>
+): Promise<boolean> {
+  const bucket = firebaseRuntimeConfig.storageBucket;
+  if (!storage || !bucket) {
+    cachedStorageBucketAvailable = false;
+    return false;
+  }
+  if (cachedStorageBucketAvailable !== null) {
+    return cachedStorageBucketAvailable;
+  }
+
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer =
+    controller && typeof window !== 'undefined'
+      ? window.setTimeout(() => controller.abort(), 1800)
+      : null;
+
+  try {
+    const res = await fetch(
+      `https://firebasestorage.googleapis.com/v0/b/${encodeURIComponent(bucket)}/o?maxResults=1`,
+      { method: 'GET', signal: controller?.signal }
+    );
+    if (res.status === 404) {
+      cachedStorageBucketAvailable = false;
+      return false;
+    }
+    if (res.ok || res.status === 401 || res.status === 403) {
+      cachedStorageBucketAvailable = true;
+      return true;
+    }
+    return true;
+  } catch {
+    return true;
+  } finally {
+    if (timer !== null) window.clearTimeout(timer);
+  }
+}
+
+function shouldFallbackFromStorageError(err: any): boolean {
+  const code = String(err?.code || '').toLowerCase();
   const msg = String(err?.message || '').toLowerCase();
-  if (code === 'storage/unauthorized' || code === 'storage/unauthenticated') {
-    return new ApiError(
-      'Firebase Storage bloqueó la subida por permisos o falta publicar sus reglas de seguridad.',
-      403,
-      { code, storageSetupRequired: true }
-    );
-  }
-  if (code === 'storage/bucket-not-found' || code === 'storage/project-not-found' || msg.includes('bucket')) {
-    return new ApiError(
-      'El bucket de Firebase Storage aún no está activado en tu proyecto de Firebase.',
-      400,
-      { code: code || 'storage/bucket-not-found', storageSetupRequired: true }
-    );
-  }
-  if (code === 'storage/quota-exceeded') {
-    return new ApiError(
-      'Se alcanzó la cuota disponible de Firebase Storage en este proyecto.',
-      402,
-      { code, storageSetupRequired: true }
-    );
-  }
-  if (code === 'storage/retry-limit-exceeded' || msg.includes('cors') || msg.includes('network')) {
-    return new ApiError(
-      'No se pudo completar la conexión con Firebase Storage. Verifica tu conexión o que Storage esté activado en la consola.',
-      503,
-      { code: code || 'storage/network-error', storageSetupRequired: true }
-    );
-  }
-  return new ApiError(
-    err?.message || 'No se pudo subir el archivo a Firebase Storage.',
-    500,
-    { code: code || 'storage/unknown', storageSetupRequired: true }
+  return (
+    code === 'storage/unknown' ||
+    code === 'storage/bucket-not-found' ||
+    code === 'storage/project-not-found' ||
+    code === 'storage/unauthorized' ||
+    code === 'storage/unauthenticated' ||
+    code === 'storage/retry-limit-exceeded' ||
+    code === 'storage/not-configured' ||
+    msg.includes('storage/unknown') ||
+    msg.includes('not found') ||
+    msg.includes('bucket') ||
+    msg.includes('cors') ||
+    msg.includes('404')
   );
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  const CHUNK = 0x8000;
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += CHUNK) {
+    const sub = bytes.subarray(i, i + CHUNK);
+    binary += String.fromCharCode(...Array.from(sub));
+  }
+  return btoa(binary);
+}
+
+function base64ToBytes(b64: string): Uint8Array {
+  const binary = atob(b64);
+  const len = binary.length;
+  const out = new Uint8Array(len);
+  for (let i = 0; i < len; i++) {
+    out[i] = binary.charCodeAt(i);
+  }
+  return out;
+}
+
+async function compressImageForFirestoreFallback(
+  file: File
+): Promise<{ bytes: Uint8Array; mimeType: string; compressed: boolean }> {
+  const origMime = CLOUD_ALLOWED_MEDIA_MIME.has(file.type.toLowerCase())
+    ? file.type.toLowerCase()
+    : inferMimeFromFileName(file.name) || 'image/jpeg';
+
+  if (file.size <= 1_800_000) {
+    return {
+      bytes: new Uint8Array(await file.arrayBuffer()),
+      mimeType: origMime,
+      compressed: false,
+    };
+  }
+
+  if (typeof document === 'undefined') {
+    return {
+      bytes: new Uint8Array(await file.arrayBuffer()),
+      mimeType: origMime,
+      compressed: false,
+    };
+  }
+
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('No se pudo decodificar la imagen'));
+      el.src = objectUrl;
+    });
+
+    const maxWidths = [1920, 1440, 1280];
+    const qualities = [0.86, 0.74, 0.6];
+    const targetFormat = origMime === 'image/png' ? 'image/webp' : 'image/jpeg';
+
+    for (const maxW of maxWidths) {
+      const ratio = img.naturalWidth > maxW ? maxW / img.naturalWidth : 1;
+      const w = Math.max(1, Math.round(img.naturalWidth * ratio));
+      const h = Math.max(1, Math.round(img.naturalHeight * ratio));
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) break;
+      ctx.drawImage(img, 0, 0, w, h);
+
+      for (const q of qualities) {
+        const blob = await new Promise<Blob | null>((resolve) =>
+          canvas.toBlob((b) => resolve(b), targetFormat, q)
+        );
+        if (blob && blob.size <= 1_800_000) {
+          return {
+            bytes: new Uint8Array(await blob.arrayBuffer()),
+            mimeType: blob.type || targetFormat,
+            compressed: true,
+          };
+        }
+      }
+    }
+
+    // Final guaranteed compact JPEG fallback
+    const canvas = document.createElement('canvas');
+    const ratio = img.naturalWidth > 1280 ? 1280 / img.naturalWidth : 1;
+    canvas.width = Math.max(1, Math.round(img.naturalWidth * ratio));
+    canvas.height = Math.max(1, Math.round(img.naturalHeight * ratio));
+    const ctx = canvas.getContext('2d');
+    ctx?.drawImage(img, 0, 0, canvas.width, canvas.height);
+    const fallbackBlob = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob((b) => resolve(b), 'image/jpeg', 0.55)
+    );
+    if (fallbackBlob) {
+      return {
+        bytes: new Uint8Array(await fallbackBlob.arrayBuffer()),
+        mimeType: 'image/jpeg',
+        compressed: true,
+      };
+    }
+  } catch {
+    // Fallback to raw bytes below if <= 50 MB
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+
+  return {
+    bytes: new Uint8Array(await file.arrayBuffer()),
+    mimeType: origMime,
+    compressed: false,
+  };
+}
+
+async function uploadMediaViaFirestoreChunks(params: {
+  db: ReturnType<typeof getDbOrThrow>;
+  currentUser: User;
+  id: string;
+  file: File;
+  mediaType: 'image' | 'video' | 'audio';
+  mime: string;
+  durationSec: number;
+  title: string;
+  category: string;
+  onProgress?: (progress: MediaTransferProgress) => void;
+}) {
+  const { db, currentUser, id, file, mediaType, mime, durationSec, title, category, onProgress } = params;
+
+  onProgress?.({
+    percent: 6,
+    loadedBytes: 0,
+    totalBytes: file.size,
+    phase: 'preparing',
+  });
+
+  let cloudBytes: Uint8Array;
+  let cloudMime = mime;
+  if (mediaType === 'image') {
+    const prepared = await compressImageForFirestoreFallback(file);
+    cloudBytes = prepared.bytes;
+    cloudMime = prepared.mimeType;
+  } else {
+    cloudBytes = new Uint8Array(await file.arrayBuffer());
+  }
+
+  if (cloudBytes.length > FIRESTORE_MAX_DIRECT_MEDIA_BYTES) {
+    return saveLargeMediaLocalFallback({
+      db,
+      currentUser,
+      id,
+      file,
+      mediaType,
+      mime,
+      durationSec,
+      title,
+      category,
+      onProgress,
+    });
+  }
+
+  const totalChunks = Math.max(1, Math.ceil(cloudBytes.length / FIRESTORE_CHUNK_RAW_BYTES));
+  const virtualUrl = `${CLOUD_CHUNKED_MEDIA_PREFIX}${id}`;
+
+  // Cache original File locally right away for zero-latency offline playback
+  await saveMediaBlobOffline({
+    id,
+    url: virtualUrl,
+    blob: file,
+    mimeType: mime,
+    durationSec,
+  });
+
+  try {
+    await setDoc(doc(db, 'mediaAssets', id), {
+      title,
+      mediaType,
+      sourceType: 'firebase',
+      url: virtualUrl,
+      storagePath: '',
+      chunkCount: totalChunks,
+      mimeType: cloudMime.slice(0, 120),
+      fileSize: cloudBytes.length,
+      durationSec,
+      category,
+      tags: 'firestore-sync',
+      driveFileId: '',
+      youtubeId: '',
+      ownerId: currentUser.uid,
+      isActive: false,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    for (let batchStart = 0; batchStart < totalChunks; batchStart += FIRESTORE_CHUNK_BATCH_SIZE) {
+      const batch = writeBatch(db);
+      const batchEnd = Math.min(totalChunks, batchStart + FIRESTORE_CHUNK_BATCH_SIZE);
+      for (let i = batchStart; i < batchEnd; i++) {
+        const start = i * FIRESTORE_CHUNK_RAW_BYTES;
+        const end = Math.min(cloudBytes.length, start + FIRESTORE_CHUNK_RAW_BYTES);
+        const chunkB64 = bytesToBase64(cloudBytes.subarray(start, end));
+        const chunkId = `chunk_${String(i).padStart(4, '0')}`;
+        batch.set(doc(db, 'mediaAssets', id, 'chunks', chunkId), {
+          assetId: id,
+          chunkIndex: i,
+          data: chunkB64,
+          ownerId: currentUser.uid,
+          createdAt: serverTimestamp(),
+        });
+      }
+      await batch.commit();
+      const pct = Math.max(10, Math.min(94, Math.round((batchEnd / totalChunks) * 84) + 10));
+      onProgress?.({
+        percent: pct,
+        loadedBytes: Math.min(file.size, Math.round((batchEnd / totalChunks) * file.size)),
+        totalBytes: file.size,
+        phase: 'uploading',
+      });
+    }
+
+    onProgress?.({
+      percent: 98,
+      loadedBytes: file.size,
+      totalBytes: file.size,
+      phase: 'saving',
+    });
+
+    await updateDoc(doc(db, 'mediaAssets', id), {
+      isActive: true,
+      updatedAt: serverTimestamp(),
+    });
+
+    await appendAuditLog(currentUser, 'UPLOAD_MEDIA', 'MediaAssets', id, {
+      title,
+      source: 'firestore_chunks',
+      chunks: totalChunks,
+    });
+
+    onProgress?.({
+      percent: 100,
+      loadedBytes: file.size,
+      totalBytes: file.size,
+      phase: 'saving',
+    });
+
+    return {
+      id,
+      title,
+      media_type: mediaType,
+      source_type: 'firebase',
+      url: virtualUrl,
+      storage_path: '',
+      chunk_count: totalChunks,
+      mime_type: cloudMime,
+      file_size: cloudBytes.length,
+      duration_sec: durationSec,
+      offline_cached: 1,
+      cloud_fallback_mode: 'firestore' as const,
+    };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `mediaAssets/${id}`);
+  }
+}
+
+async function saveLargeMediaLocalFallback(params: {
+  db: ReturnType<typeof getDbOrThrow>;
+  currentUser: User;
+  id: string;
+  file: File;
+  mediaType: 'image' | 'video' | 'audio';
+  mime: string;
+  durationSec: number;
+  title: string;
+  category: string;
+  onProgress?: (progress: MediaTransferProgress) => void;
+}) {
+  const { db, currentUser, id, file, mediaType, mime, durationSec, title, category, onProgress } = params;
+  const virtualUrl = `${LOCAL_ONLY_MEDIA_PREFIX}${id}`;
+
+  onProgress?.({
+    percent: 55,
+    loadedBytes: Math.round(file.size * 0.55),
+    totalBytes: file.size,
+    phase: 'saving',
+  });
+
+  await saveMediaBlobOffline({
+    id,
+    url: virtualUrl,
+    blob: file,
+    mimeType: mime,
+    durationSec,
+  });
+
+  try {
+    await setDoc(doc(db, 'mediaAssets', id), {
+      title,
+      mediaType,
+      sourceType: 'local',
+      url: virtualUrl,
+      storagePath: '',
+      chunkCount: 0,
+      mimeType: mime.slice(0, 120),
+      fileSize: file.size,
+      durationSec,
+      category,
+      tags: 'local-browser-only',
+      driveFileId: '',
+      youtubeId: '',
+      ownerId: currentUser.uid,
+      isActive: true,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    await appendAuditLog(currentUser, 'UPLOAD_MEDIA', 'MediaAssets', id, {
+      title,
+      source: 'local_offline_large',
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `mediaAssets/${id}`);
+  }
+
+  onProgress?.({
+    percent: 100,
+    loadedBytes: file.size,
+    totalBytes: file.size,
+    phase: 'saving',
+  });
+
+  return {
+    id,
+    title,
+    media_type: mediaType,
+    source_type: 'local',
+    url: virtualUrl,
+    storage_path: '',
+    chunk_count: 0,
+    mime_type: mime,
+    file_size: file.size,
+    duration_sec: durationSec,
+    offline_cached: 1,
+    cloud_fallback_mode: 'local_only' as const,
+  };
+}
+
+export async function fetchAndCacheCloudChunkedMediaUrl(
+  assetId: string,
+  canonicalUrl?: string
+): Promise<string | null> {
+  const db = getFirestoreDb();
+  const auth = getFirebaseAuth();
+  if (!db || !auth?.currentUser) return null;
+
+  const cleanId = safeId(assetId);
+  const virtualUrl = canonicalUrl || `${CLOUD_CHUNKED_MEDIA_PREFIX}${cleanId}`;
+
+  try {
+    const [assetSnap, chunksSnap] = await Promise.all([
+      getDoc(doc(db, 'mediaAssets', cleanId)),
+      getDocs(query(collection(db, 'mediaAssets', cleanId, 'chunks'), limit(100))),
+    ]);
+
+    if (chunksSnap.empty) return null;
+
+    const sortedDocs = [...chunksSnap.docs].sort(
+      (a, b) => Number(a.data()?.chunkIndex ?? 0) - Number(b.data()?.chunkIndex ?? 0)
+    );
+    const expectedChunks = assetSnap.exists() ? Number(assetSnap.data()?.chunkCount || 0) : 0;
+    if (expectedChunks > 0 && sortedDocs.length < expectedChunks) {
+      return null;
+    }
+    const parts: BlobPart[] = [];
+    for (const d of sortedDocs) {
+      const b64 = d.data()?.data;
+      if (typeof b64 === 'string' && b64.length > 0) {
+        parts.push(base64ToBytes(b64) as unknown as BlobPart);
+      }
+    }
+    if (parts.length === 0) return null;
+
+    const meta = assetSnap.exists() ? (assetSnap.data() as any) : null;
+    const mimeType = String(meta?.mimeType || 'application/octet-stream');
+    const durationSec = Number(meta?.durationSec || 0);
+    const blob = new Blob(parts, { type: mimeType });
+
+    return await saveMediaBlobOffline({
+      id: cleanId,
+      url: virtualUrl,
+      blob,
+      mimeType,
+      durationSec,
+    });
+  } catch (err) {
+    console.warn('[CDC Cloud] fetchAndCacheCloudChunkedMediaUrl warning:', err);
+    return null;
+  }
 }
 
 export async function uploadCloudMediaWithProgress(
@@ -2485,14 +2911,6 @@ export async function uploadCloudMediaWithProgress(
     throw new ApiError('El contenido del archivo no coincide con su formato multimedia.', 400);
   }
 
-  if (!storage) {
-    throw new ApiError(
-      'Firebase Storage no está configurado en este proyecto.',
-      400,
-      { code: 'storage/not-configured', storageSetupRequired: true }
-    );
-  }
-
   onProgress?.({
     percent: 4,
     loadedBytes: 0,
@@ -2503,100 +2921,142 @@ export async function uploadCloudMediaWithProgress(
   const durationSec = await extractMediaDurationSec(file, mediaType);
   const id = `media_${uuid().replace(/-/g, '').slice(0, 16)}`;
   const ext = fileExtensionForMime(file.name, mime);
-  const storagePath = `media/${currentUser.uid}/${mediaType}/${id}.${ext}`;
-  const fileRef = storageRef(storage, storagePath);
-
-  const downloadUrl = await new Promise<string>((resolve, reject) => {
-    const task = uploadBytesResumable(fileRef, file, {
-      contentType: mime,
-      cacheControl: 'public, max-age=31536000',
-    });
-    task.on(
-      'state_changed',
-      (snap) => {
-        const total = Math.max(1, snap.totalBytes || file.size);
-        const pct = Math.max(5, Math.min(96, Math.round((snap.bytesTransferred / total) * 96)));
-        onProgress?.({
-          percent: pct,
-          loadedBytes: snap.bytesTransferred,
-          totalBytes: total,
-          phase: 'uploading',
-        });
-      },
-      (err) => {
-        reject(buildFriendlyStorageError(err));
-      },
-      async () => {
-        try {
-          const url = await getDownloadURL(task.snapshot.ref);
-          resolve(url);
-        } catch (err) {
-          reject(buildFriendlyStorageError(err));
-        }
-      }
-    );
-  });
-
-  onProgress?.({
-    percent: 98,
-    loadedBytes: file.size,
-    totalBytes: file.size,
-    phase: 'saving',
-  });
-
-  // Store immediate local offline copy so uploader device plays offline without re-downloading
-  await saveMediaBlobOffline({
-    id,
-    url: downloadUrl,
-    blob: file,
-    mimeType: mime,
-    durationSec,
-  });
-
   const title = String(fd.get('title') || file.name.replace(/\.[^.]+$/, '')).slice(0, 180) || 'Archivo multimedia';
   const category = String(fd.get('category') || mediaType).slice(0, 60);
 
-  try {
-    await setDoc(doc(db, 'mediaAssets', id), {
-      title,
-      mediaType,
-      sourceType: 'firebase',
-      url: downloadUrl,
-      storagePath,
-      mimeType: mime.slice(0, 120),
-      fileSize: file.size,
-      durationSec,
-      category,
-      tags: '',
-      driveFileId: '',
-      youtubeId: '',
-      ownerId: currentUser.uid,
-      isActive: true,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-    await appendAuditLog(currentUser, 'UPLOAD_MEDIA', 'MediaAssets', id, { title, source: 'firebase_storage' });
-    onProgress?.({
-      percent: 100,
-      loadedBytes: file.size,
-      totalBytes: file.size,
-      phase: 'saving',
-    });
-    return {
-      id,
-      title,
-      media_type: mediaType,
-      source_type: 'firebase',
-      url: downloadUrl,
-      storage_path: storagePath,
-      mime_type: mime,
-      file_size: file.size,
-      duration_sec: durationSec,
-      offline_cached: 1,
-    };
-  } catch (err) {
-    handleFirestoreError(err, OperationType.CREATE, `mediaAssets/${id}`);
+  // Try Firebase Storage first ONLY if the bucket is reachable (returns 200/401/403 instead of 404)
+  const bucketReachable = await isFirebaseStorageBucketReachable(storage);
+  if (storage && bucketReachable) {
+    try {
+      storage.maxUploadRetryTime = 5000;
+      const storagePath = `media/${currentUser.uid}/${mediaType}/${id}.${ext}`;
+      const fileRef = storageRef(storage, storagePath);
+
+      const downloadUrl = await new Promise<string>((resolve, reject) => {
+        const task = uploadBytesResumable(fileRef, file, {
+          contentType: mime,
+          cacheControl: 'public, max-age=31536000',
+        });
+        task.on(
+          'state_changed',
+          (snap) => {
+            const total = Math.max(1, snap.totalBytes || file.size);
+            const pct = Math.max(5, Math.min(96, Math.round((snap.bytesTransferred / total) * 96)));
+            onProgress?.({
+              percent: pct,
+              loadedBytes: snap.bytesTransferred,
+              totalBytes: total,
+              phase: 'uploading',
+            });
+          },
+          (err) => reject(err),
+          async () => {
+            try {
+              const url = await getDownloadURL(task.snapshot.ref);
+              resolve(url);
+            } catch (err) {
+              reject(err);
+            }
+          }
+        );
+      });
+
+      onProgress?.({
+        percent: 98,
+        loadedBytes: file.size,
+        totalBytes: file.size,
+        phase: 'saving',
+      });
+
+      await saveMediaBlobOffline({
+        id,
+        url: downloadUrl,
+        blob: file,
+        mimeType: mime,
+        durationSec,
+      });
+
+      await setDoc(doc(db, 'mediaAssets', id), {
+        title,
+        mediaType,
+        sourceType: 'firebase',
+        url: downloadUrl,
+        storagePath,
+        chunkCount: 0,
+        mimeType: mime.slice(0, 120),
+        fileSize: file.size,
+        durationSec,
+        category,
+        tags: '',
+        driveFileId: '',
+        youtubeId: '',
+        ownerId: currentUser.uid,
+        isActive: true,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      await appendAuditLog(currentUser, 'UPLOAD_MEDIA', 'MediaAssets', id, { title, source: 'firebase_storage' });
+      onProgress?.({
+        percent: 100,
+        loadedBytes: file.size,
+        totalBytes: file.size,
+        phase: 'saving',
+      });
+      return {
+        id,
+        title,
+        media_type: mediaType,
+        source_type: 'firebase',
+        url: downloadUrl,
+        storage_path: storagePath,
+        chunk_count: 0,
+        mime_type: mime,
+        file_size: file.size,
+        duration_sec: durationSec,
+        offline_cached: 1,
+      };
+    } catch (storageErr: any) {
+      if (!shouldFallbackFromStorageError(storageErr)) {
+        throw new ApiError(
+          storageErr?.message || 'No se pudo subir el archivo a Firebase Storage.',
+          500,
+          { code: storageErr?.code || 'storage/unknown' }
+        );
+      }
+      cachedStorageBucketAvailable = false;
+    }
   }
+
+  // Seamless fallback when Firebase Storage bucket is not activated (Starter Tier):
+  // 1) All images + audio/video <= 50 MB sync across devices via Firestore subcollection chunks + local offline copy
+  if (mediaType === 'image' || file.size <= FIRESTORE_MAX_DIRECT_MEDIA_BYTES) {
+    return uploadMediaViaFirestoreChunks({
+      db,
+      currentUser,
+      id,
+      file,
+      mediaType,
+      mime,
+      durationSec,
+      title,
+      category,
+      onProgress,
+    });
+  }
+
+  // 2) Audio/video > 50 MB save immediately into IndexedDB so this browser can project/play them without error
+  return saveLargeMediaLocalFallback({
+    db,
+    currentUser,
+    id,
+    file,
+    mediaType,
+    mime,
+    durationSec,
+    title,
+    category,
+    onProgress,
+  });
 }
 
 async function appendAuditLog(
@@ -3366,6 +3826,7 @@ export async function handleCloudApiRequest<T = any>(url: string, options: Reque
             source_type: data.sourceType,
             url: data.url,
             storage_path: data.storagePath || '',
+            chunk_count: data.chunkCount || 0,
             mime_type: data.mimeType,
             file_size: data.fileSize || 0,
             duration_sec: data.durationSec || 0,
@@ -3404,6 +3865,14 @@ export async function handleCloudApiRequest<T = any>(url: string, options: Reque
         const storage = getFirebaseStorage();
         if (storage) {
           await deleteObject(storageRef(storage, existingData.storagePath)).catch(() => {});
+        }
+      }
+      if ((existingData?.chunkCount || 0) > 0 || String(existingData?.url || '').startsWith(CLOUD_CHUNKED_MEDIA_PREFIX)) {
+        const chunksSnap = await getDocs(query(collection(db, 'mediaAssets', id, 'chunks'), limit(100))).catch(() => null);
+        if (chunksSnap && !chunksSnap.empty) {
+          const batch = writeBatch(db);
+          chunksSnap.docs.forEach((cDoc) => batch.delete(cDoc.ref));
+          await batch.commit().catch(() => {});
         }
       }
       await deleteMediaBlobOffline(id).catch(() => {});

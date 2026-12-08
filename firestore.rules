@@ -230,12 +230,13 @@ service cloud.firestore {
 
     function isValidMediaAsset(data) {
       return data.keys().hasAll(['title', 'mediaType', 'sourceType', 'url', 'mimeType', 'fileSize', 'durationSec', 'category', 'tags', 'driveFileId', 'youtubeId', 'ownerId', 'isActive', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['title', 'mediaType', 'sourceType', 'url', 'storagePath', 'mimeType', 'fileSize', 'durationSec', 'category', 'tags', 'driveFileId', 'youtubeId', 'ownerId', 'isActive', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['title', 'mediaType', 'sourceType', 'url', 'storagePath', 'chunkCount', 'mimeType', 'fileSize', 'durationSec', 'category', 'tags', 'driveFileId', 'youtubeId', 'ownerId', 'isActive', 'createdAt', 'updatedAt']) &&
         data.title is string && data.title.size() >= 1 && data.title.size() <= 180 &&
         data.mediaType in ['image', 'video', 'audio', 'youtube'] &&
         data.sourceType in ['local', 'youtube', 'drive', 'url', 'firebase'] &&
         data.url is string && data.url.size() <= 750000 && isSafeMediaUrl(data.url, true) &&
         (!('storagePath' in data) || (data.storagePath is string && data.storagePath.size() <= 500 && (data.storagePath == '' || data.storagePath.matches('^media/[a-zA-Z0-9_\\-]+/(image|video|audio)/[a-zA-Z0-9_\\-.]+$')))) &&
+        (!('chunkCount' in data) || (data.chunkCount is number && data.chunkCount >= 0 && data.chunkCount <= 100)) &&
         data.mimeType is string && data.mimeType.size() <= 120 &&
         data.fileSize is number && data.fileSize >= 0 &&
         data.durationSec is number && data.durationSec >= 0 &&
@@ -247,6 +248,16 @@ service cloud.firestore {
         data.isActive is bool &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
+    }
+
+    function isValidMediaChunk(data, parentAssetId) {
+      return data.keys().hasAll(['assetId', 'chunkIndex', 'data', 'ownerId', 'createdAt']) &&
+        data.keys().hasOnly(['assetId', 'chunkIndex', 'data', 'ownerId', 'createdAt']) &&
+        data.assetId is string && data.assetId == parentAssetId &&
+        data.chunkIndex is number && data.chunkIndex >= 0 && data.chunkIndex <= 99 &&
+        data.data is string && data.data.size() >= 1 && data.data.size() <= 900000 &&
+        data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+        data.createdAt is timestamp;
     }
 
     function isValidObsTemplate(data) {
@@ -499,6 +510,22 @@ service cloud.firestore {
         incoming().updatedAt == request.time &&
         (isAdmin() || incoming().diff(existing()).affectedKeys().hasOnly(['title', 'category', 'tags', 'isActive', 'updatedAt']));
       allow delete: if isValidId(assetId) && (isAdmin() || (canOperateMedia() && existing().ownerId == request.auth.uid));
+
+      match /chunks/{chunkId} {
+        allow get: if isValidId(assetId) && isValidId(chunkId) && isActiveMember() &&
+          exists(/databases/$(database)/documents/mediaAssets/$(assetId));
+        allow list: if isValidId(assetId) && isActiveMember() &&
+          get(/databases/$(database)/documents/mediaAssets/$(assetId)).data.isActive == true &&
+          resource.data.assetId == assetId;
+        allow create: if isValidId(assetId) && isValidId(chunkId) && canOperateMedia() &&
+          existsAfter(/databases/$(database)/documents/mediaAssets/$(assetId)) &&
+          isValidMediaChunk(incoming(), assetId) &&
+          incoming().ownerId == request.auth.uid &&
+          incoming().createdAt == request.time;
+        allow update: if false;
+        allow delete: if isValidId(assetId) && isValidId(chunkId) &&
+          (isAdmin() || (canOperateMedia() && get(/databases/$(database)/documents/mediaAssets/$(assetId)).data.ownerId == request.auth.uid));
+      }
     }
 
     match /obsTemplates/{templateId} {

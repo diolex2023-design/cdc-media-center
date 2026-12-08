@@ -4,7 +4,13 @@ import { apiFetch, resolveAssetUrl, uploadMediaWithProgress } from '../services/
 import type { MediaTransferProgress } from '../services/mediaOfflineCache';
 import { EditableSongSection, plainTextToSections, sectionsToPlainText } from '../utils/songLyrics';
 import { BibleData, BibleResourcePicker } from './BibleResourcePicker';
-import { FirebaseStorageGuidePanel, MediaUploadProgressBar } from './MediaUploadFeedback';
+import {
+  FirebaseStorageGuidePanel,
+  LocalLargeMediaNoticePanel,
+  MediaUploadProgressBar,
+  ResolvedMediaImg,
+  ResolvedMediaVideo,
+} from './MediaUploadFeedback';
 import { YouTubeSearchPanel } from './YouTubeSearchPanel';
 import type { YouTubeSearchResult } from '../../shared/types';
 
@@ -51,6 +57,7 @@ export const EventResourcePicker: React.FC<EventResourcePickerProps> = ({
   const [uploadProgress, setUploadProgress] = useState<MediaTransferProgress | null>(null);
   const [uploadFileName, setUploadFileName] = useState('');
   const [storageGuideRequired, setStorageGuideRequired] = useState(false);
+  const [localOnlyNotice, setLocalOnlyNotice] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
   const [createdBanner, setCreatedBanner] = useState('');
 
@@ -187,6 +194,7 @@ export const EventResourcePicker: React.FC<EventResourcePickerProps> = ({
     if (!file) return;
     setBusy(true);
     setErrorMsg('');
+    setLocalOnlyNotice('');
     setStorageGuideRequired(false);
     setUploadFileName(file.name);
     setUploadProgress({ percent: 2, loadedBytes: 0, totalBytes: file.size, phase: 'preparing' });
@@ -197,6 +205,11 @@ export const EventResourcePicker: React.FC<EventResourcePickerProps> = ({
       fd.append('title', cleanTitle);
       fd.append('category', mediaType);
       const res = await uploadMediaWithProgress(fd, (p) => setUploadProgress(p));
+      if (res?.cloud_fallback_mode === 'local_only') {
+        setLocalOnlyNotice(
+          `«${res.title || cleanTitle}» supera 50 MB y se guardó en este navegador (listo para proyectar aquí sin activar Firebase Storage).`
+        );
+      }
       await onRefreshLibrary();
       await onAddResource(
         mediaType,
@@ -380,6 +393,13 @@ export const EventResourcePicker: React.FC<EventResourcePickerProps> = ({
         <div className="rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-300">
           {errorMsg}
         </div>
+      )}
+      {localOnlyNotice && (
+        <LocalLargeMediaNoticePanel
+          message={localOnlyNotice}
+          compact
+          onClose={() => setLocalOnlyNotice('')}
+        />
       )}
       {createdBanner && (
         <div className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-300 inline-flex items-center gap-1.5 w-full">
@@ -748,10 +768,10 @@ export const EventResourcePicker: React.FC<EventResourcePickerProps> = ({
                   className="group text-left rounded-xl border border-[#1E2942] bg-[#070B12] overflow-hidden flex flex-col hover:border-cyan-500/60 transition-all shadow-lg"
                 >
                   <div className="aspect-video w-full bg-slate-950 overflow-hidden relative">
-                    <img
+                    <ResolvedMediaImg
                       src={resolveAssetUrl(m.url)}
+                      assetId={m.id}
                       alt={m.title}
-                      referrerPolicy="no-referrer"
                       className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                     />
                     <div className="absolute top-1 right-1 rounded bg-black/60 px-1.5 py-0.5 text-[9px] font-semibold text-cyan-300">
@@ -779,8 +799,9 @@ export const EventResourcePicker: React.FC<EventResourcePickerProps> = ({
                   className="group text-left rounded-xl border border-[#1E2942] bg-[#070B12] overflow-hidden flex flex-col hover:border-cyan-500/60 transition-all shadow-lg"
                 >
                   <div className="aspect-video w-full bg-slate-950 overflow-hidden relative">
-                    <video
+                    <ResolvedMediaVideo
                       src={resolveAssetUrl(m.url)}
+                      assetId={m.id}
                       muted
                       loop
                       playsInline
@@ -793,7 +814,13 @@ export const EventResourcePicker: React.FC<EventResourcePickerProps> = ({
                   <div className="p-2.5 flex items-center justify-between bg-[#0E1420] border-t border-[#1E2942]">
                     <div className="min-w-0">
                       <div className="text-xs font-semibold text-white truncate">{m.title}</div>
-                      <div className="text-[10px] text-slate-400 truncate">Video Local</div>
+                      <div className="text-[10px] text-slate-400 truncate">
+                        {m.url?.startsWith('/cdc-local-media/')
+                          ? 'Solo este navegador'
+                          : m.source_type === 'firebase'
+                          ? 'Firebase Nube'
+                          : 'Video Local'}
+                      </div>
                     </div>
                     <Plus className="w-4 h-4 text-cyan-400 shrink-0" />
                   </div>

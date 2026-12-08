@@ -5,7 +5,39 @@ import { SlideCanvasRenderer } from '../components/presentations/SlideCanvasRend
 import { useMediaSocket } from '../hooks/useMediaSocket';
 import { resolveAssetUrl } from '../services/api';
 import { useResolvedOfflineMediaUrl } from '../services/mediaOfflineCache';
+import { ResolvedMediaImg } from '../components/MediaUploadFeedback';
 import type { ProjectionTransition, VideoTransportCommand } from '../../shared/types';
+
+const ResolvedMotionBackdrop: React.FC<{
+  rawUrl: string;
+  alt: string;
+  durationSec: number;
+  brightness: number;
+}> = ({ rawUrl, alt, durationSec, brightness }) => {
+  const resolvedUrl = useResolvedOfflineMediaUrl(rawUrl);
+  if (!resolvedUrl) {
+    return (
+      <div
+        style={{ filter: `brightness(${brightness / 100})` }}
+        className="absolute inset-0 bg-gradient-to-br from-[#0B0F17] via-[#121826] to-[#0B0F17]"
+      />
+    );
+  }
+  return (
+    <motion.img
+      key={rawUrl}
+      src={resolvedUrl}
+      alt={alt}
+      referrerPolicy="no-referrer"
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      transition={{ duration: Math.max(0.25, durationSec) }}
+      style={{ filter: `brightness(${brightness / 100})` }}
+      className="absolute inset-0 w-full h-full object-cover transition-[filter] duration-300"
+    />
+  );
+};
 
 let projectionHasUserGesture = false;
 
@@ -151,6 +183,14 @@ const VideoProjectionPlayer: React.FC<{
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mediaUrl]);
 
+  useEffect(() => {
+    const v = videoRef.current;
+    if (!v || !playableUrl) return;
+    if (videoPlayingRef.current !== false && v.paused) {
+      void attemptPlay();
+    }
+  }, [playableUrl, attemptPlay]);
+
   // Sync volume, mute & loop properties live without cancelling muted autoplay
   useEffect(() => {
     const v = videoRef.current;
@@ -226,7 +266,7 @@ const VideoProjectionPlayer: React.FC<{
     <div className="absolute inset-0 w-full h-full bg-black">
       <video
         ref={videoRef}
-        src={playableUrl || mediaUrl}
+        src={playableUrl || undefined}
         autoPlay={videoPlaying !== false}
         playsInline
         preload="auto"
@@ -1340,10 +1380,10 @@ export const ProjectionSurface: React.FC = () => {
             style={{ filter: `brightness(${bgBrightness / 100})` }}
             className="absolute inset-0 w-full h-full bg-black flex items-center justify-center"
           >
-            <img
+            <ResolvedMediaImg
               src={resolveAssetUrl(proj.slideImageUrl || proj.backgroundUrl)}
+              assetId={proj.itemId}
               alt={proj.title || 'Diapositiva'}
-              referrerPolicy="no-referrer"
               className="w-full h-full object-contain"
             />
           </motion.div>
@@ -1393,17 +1433,12 @@ export const ProjectionSurface: React.FC = () => {
         />
       ) : proj.backgroundUrl ? (
         <AnimatePresence mode="sync">
-          <motion.img
+          <ResolvedMotionBackdrop
             key={proj.backgroundUrl}
-            src={resolveAssetUrl(proj.backgroundUrl)}
+            rawUrl={resolveAssetUrl(proj.backgroundUrl)}
             alt={proj.title || 'Fondo de proyección'}
-            referrerPolicy="no-referrer"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: Math.max(0.25, durationSec) }}
-            style={{ filter: `brightness(${bgBrightness / 100})` }}
-            className="absolute inset-0 w-full h-full object-cover transition-[filter] duration-300"
+            durationSec={durationSec}
+            brightness={bgBrightness}
           />
         </AnimatePresence>
       ) : (
