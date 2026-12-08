@@ -51,8 +51,22 @@ export default defineConfig(() => {
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,jpg,jpeg,jfif,woff,woff2}'],
           navigateFallback: '/index.html',
-          navigateFallbackDenylist: [/^\/api\//, /^\/uploads\//, /^\/ws/],
+          navigateFallbackDenylist: [/^\/api\//, /^\/uploads\//, /^\/bibles\//, /^\/ws/],
           runtimeCaching: [
+            {
+              urlPattern: /^\/bibles\/.*\.json$/i,
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'cdc-bundled-bibles-cache',
+                expiration: {
+                  maxEntries: 10,
+                  maxAgeSeconds: 60 * 60 * 24 * 365,
+                },
+                cacheableResponse: {
+                  statuses: [200],
+                },
+              },
+            },
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
               handler: 'CacheFirst',

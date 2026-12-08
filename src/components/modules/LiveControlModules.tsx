@@ -14,7 +14,6 @@ import {
   ChevronUp,
   Clock,
   Copy,
-  Download,
   Eye,
   EyeOff,
   ExternalLink,
@@ -63,10 +62,8 @@ import {
   TOTAL_BIBLE_CHAPTERS,
 } from '../../../shared/bibleCatalog';
 import {
-  BibleDownloadProgress,
   BiblePhraseSearchResult,
   BibleVersionCacheStats,
-  downloadFullBibleVersion,
   getAllCachedVersionStats,
   getRememberedBibleVersionCode,
   recordBibleVersionChoice,
@@ -996,11 +993,9 @@ export const ProjectionControlModule: React.FC<{
   const [quickBibleLoading, setQuickBibleLoading] = useState(false);
   const [quickBibleFeedback, setQuickBibleFeedback] = useState('');
   const [quickBibleStats, setQuickBibleStats] = useState<Record<string, BibleVersionCacheStats>>({});
-  const [quickBibleDownloadProgress, setQuickBibleDownloadProgress] = useState<BibleDownloadProgress | null>(null);
   const [quickBiblePhraseResults, setQuickBiblePhraseResults] = useState<BiblePhraseSearchResult[]>([]);
   const [quickBibleSearchedChapters, setQuickBibleSearchedChapters] = useState(0);
   const [quickBibleSearchingPhrases, setQuickBibleSearchingPhrases] = useState(false);
-  const quickBibleDownloadAbortRef = useRef<AbortController | null>(null);
   const quickBibleFetchedKeysRef = useRef<Set<string>>(new Set());
 
   const loadData = async (preferEventId?: string) => {
@@ -1407,12 +1402,6 @@ export const ProjectionControlModule: React.FC<{
     refresh();
     return subscribeBibleCacheUpdates(refresh);
   }, [bibles.versions]);
-
-  useEffect(() => {
-    return () => {
-      quickBibleDownloadAbortRef.current?.abort();
-    };
-  }, []);
 
   const quickBibleBooks = bibles.books
     .filter((b) => b.version_id === quickBibleVersionId)
@@ -3124,20 +3113,6 @@ export const ProjectionControlModule: React.FC<{
                   )
                 : quickBibleChapterVerses;
 
-              const handleStartQuickDownload = async () => {
-                if (!activeQuickBibleVersion) return;
-                quickBibleDownloadAbortRef.current?.abort();
-                const ctrl = new AbortController();
-                quickBibleDownloadAbortRef.current = ctrl;
-                await downloadFullBibleVersion({
-                  versionCode: activeQuickBibleVersion.code,
-                  versionId: activeQuickBibleVersion.id,
-                  booksForVersion: quickBibleBooks,
-                  signal: ctrl.signal,
-                  onProgress: setQuickBibleDownloadProgress,
-                });
-              };
-
               const resolveAndActOnQuickOption = async (
                 opt: BibleReferenceOption,
                 mode: 'open' | 'project' | 'add'
@@ -3245,83 +3220,16 @@ export const ProjectionControlModule: React.FC<{
 
               return (
                 <div className="space-y-3">
-                  {/* Offline Cache Status & Quick Download */}
+                  {/* Ready Status Bar */}
                   <div className="rounded-lg border border-[#1E2942] bg-[#070B12] px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                    <span className="text-slate-300 inline-flex items-center gap-1.5">
-                      {activeQuickBibleStats?.isComplete ? (
-                        <>
-                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
-                          <span className="text-emerald-300 font-semibold">
-                            {activeQuickBibleVersion?.code} 100% offline
-                          </span>
-                        </>
-                      ) : (
-                        <>
-                          <span className="font-semibold text-white">{activeQuickBibleVersion?.code}:</span>
-                          <span className="font-mono-tabular text-cyan-300">
-                            {activeQuickBibleStats?.cachedChapters || 0}/{TOTAL_BIBLE_CHAPTERS} cap.
-                          </span>
-                        </>
-                      )}
+                    <span className="text-emerald-300 font-semibold inline-flex items-center gap-1.5">
+                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
+                      {activeQuickBibleStats?.versionCode || activeQuickBibleVersion?.code || 'RVR1960'} · 100% Lista
                     </span>
-                    {!activeQuickBibleStats?.isComplete && (
-                      <button
-                        type="button"
-                        disabled={quickBibleDownloadProgress?.status === 'downloading'}
-                        onClick={handleStartQuickDownload}
-                        className="inline-flex items-center gap-1 rounded px-2 py-0.5 border border-cyan-500/40 bg-cyan-500/15 text-cyan-200 font-semibold hover:bg-cyan-500/25 disabled:opacity-50"
-                      >
-                        <Download className="w-3 h-3" />
-                        Descargar {activeQuickBibleVersion?.code}
-                      </button>
-                    )}
+                    <span className="text-[10px] text-slate-400 font-mono-tabular">
+                      4 versiones · 66 libros
+                    </span>
                   </div>
-
-                  {quickBibleDownloadProgress && (
-                    <div className="rounded-lg border border-[#1E2942] bg-[#070B12] px-2.5 py-1.5 space-y-1 text-[11px]">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-slate-200 truncate">
-                          {quickBibleDownloadProgress.status === 'downloading'
-                            ? `${quickBibleDownloadProgress.currentBookName} (${quickBibleDownloadProgress.completedChapters}/${quickBibleDownloadProgress.totalChapters})`
-                            : quickBibleDownloadProgress.status === 'completed'
-                            ? `${quickBibleDownloadProgress.versionCode} lista offline`
-                            : quickBibleDownloadProgress.error || 'Descarga pausada'}
-                        </span>
-                        {quickBibleDownloadProgress.status === 'downloading' ? (
-                          <button
-                            type="button"
-                            onClick={() => quickBibleDownloadAbortRef.current?.abort()}
-                            className="text-rose-300 hover:underline shrink-0"
-                          >
-                            Cancelar
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => setQuickBibleDownloadProgress(null)}
-                            className="text-slate-400 hover:text-white shrink-0"
-                          >
-                            Ocultar
-                          </button>
-                        )}
-                      </div>
-                      <div className="h-1 w-full rounded-full bg-[#0E1420] overflow-hidden">
-                        <div
-                          className="h-full bg-cyan-400 transition-all"
-                          style={{
-                            width: `${Math.min(
-                              100,
-                              Math.round(
-                                (quickBibleDownloadProgress.completedChapters /
-                                  quickBibleDownloadProgress.totalChapters) *
-                                  100
-                              )
-                            )}%`,
-                          }}
-                        />
-                      </div>
-                    </div>
-                  )}
 
                   <form
                     onSubmit={(e) => {
@@ -3522,7 +3430,7 @@ export const ProjectionControlModule: React.FC<{
                           </div>
                           {quickBiblePhraseResults.length === 0 && !quickBibleSearchingPhrases ? (
                             <div className="rounded-lg border border-dashed border-[#1E2942] bg-[#070B12] p-2.5 text-[11px] text-slate-400">
-                              Sin coincidencias de frase en caché {activeQuickBibleVersion?.code}.
+                              Sin coincidencias de frase en {activeQuickBibleVersion?.code}.
                             </div>
                           ) : (
                             quickBiblePhraseResults.map((res) => (

@@ -19,7 +19,11 @@ import {
   type UserSessionInfo,
 } from '../../shared/types';
 import { ApiError } from './api';
-import { getCachedBibleChapter, saveCachedBibleChapter } from './bibleCache';
+import {
+  getBundledBibleChapter,
+  getCachedBibleChapter,
+  saveCachedBibleChapter,
+} from './bibleCache';
 
 const IDB_NAME = 'cdc_vercel_standalone_db_v1';
 const IDB_STORE = 'state';
@@ -1554,26 +1558,55 @@ export async function handleStandaloneApiRequest<T = any>(url: string, options: 
     const book = db.bibleBooks.find((b) => b.id === bookId && b.version_id === versionId);
     if (!ver || !book) throw new ApiError('Versión o libro bíblico no encontrado.', 404);
 
-    if (!refresh) {
-      const idbCached = await getCachedBibleChapter(ver.code, book.book_order, chapter);
-      if (idbCached && idbCached.length > 0) {
-        const verses = idbCached.map((v) => ({
-          id: `vs_${ver.code}_${book.book_order}_${chapter}_${v.verse}`,
+    let baseVerses = refresh
+      ? await getBundledBibleChapter(ver.code, book.book_order, chapter)
+      : await getCachedBibleChapter(ver.code, book.book_order, chapter);
+
+    if (!baseVerses || baseVerses.length === 0) {
+      baseVerses = await getBundledBibleChapter(ver.code, book.book_order, chapter);
+    }
+
+    const customRows = db.bibleVerses.filter(
+      (v) => v.version_id === ver.id && v.book_id === book.id && Number(v.chapter) === chapter
+    );
+
+    if (baseVerses && baseVerses.length > 0) {
+      const mergedMap = new Map<number, { id: string; verse: number; text: string }>();
+      for (const bv of baseVerses) {
+        mergedMap.set(Number(bv.verse), {
+          id: `vs_${ver.code}_${book.book_order}_${chapter}_${bv.verse}`,
+          verse: Number(bv.verse),
+          text: String(bv.text || ''),
+        });
+      }
+      for (const cv of customRows) {
+        const vNum = Number(cv.verse);
+        if ((cv.version || 1) > 1 || !mergedMap.has(vNum)) {
+          mergedMap.set(vNum, {
+            id: cv.id,
+            verse: vNum,
+            text: String(cv.text || ''),
+          });
+        }
+      }
+      const verses = Array.from(mergedMap.values())
+        .sort((a, b) => a.verse - b.verse)
+        .map((item) => ({
+          id: item.id,
           version_id: ver.id,
           book_id: book.id,
           chapter,
-          verse: v.verse,
-          text: v.text,
+          verse: item.verse,
+          text: item.text,
         }));
-        return {
-          verses,
-          chapter,
-          versionCode: ver.code,
-          bookName: book.name,
-          fetched: false,
-          offlineFallback: false,
-        } as unknown as T;
-      }
+      return {
+        verses,
+        chapter,
+        versionCode: ver.code,
+        bookName: book.name,
+        fetched: false,
+        offlineFallback: false,
+      } as unknown as T;
     }
 
     const chKey = `${ver.code}:${book.book_order}:${chapter}`;
@@ -1639,35 +1672,105 @@ export async function handleStandaloneApiRequest<T = any>(url: string, options: 
 
   if (pathname === '/api/bibles/verses' && method === 'POST') {
     const ts = nowIso();
-    const id = uuid();
-    db.bibleVerses.push({
-      id,
-      version_id: String(jsonBody.version_id),
-      book_id: String(jsonBody.book_id),
-      chapter: Number(jsonBody.chapter) || 1,
-      verse: Number(jsonBody.verse) || 1,
-      text: String(jsonBody.text || ''),
-      version: 1,
-      created_at: ts,
-      updated_at: ts,
-    });
+    const versionId = String(jsonBody.version_id);
+    const bookId = String(jsonBody.book_id);
+    const chapter = Number(jsonBody.chapter) || 1;
+    const verseNum = Number(jsonBody.verse) || 1;
+    const text = String(jsonBody.text || '');
+
+    const ver = db.bibleVersions.find((v) => v.id === versionId);
+    const book = db.bibleBooks.find((b) => b.id === bookId && b.version_id === versionId);
+    let existing = db.bibleVerses.find(
+      (v) => v.version_id === versionId && v.book_id === bookId && v.chapter === chapter && v.verse === verseNum
+    );
+    let id = existing?.id || (ver && book ? `vs_${ver.code}_${book.book_order}_${chapter}_${verseNum}` : uuid());
+
+    if (existing) {
+      existing.text = text;
+      existing.version += 1;
+      existing.updated_at = ts;
+    } else {
+      existing = {
+        id,
+        version_id: versionId,
+        book_id: bookId,
+        chapter,
+        verse: verseNum,
+        text,
+        version: 2,
+        created_at: ts,
+        updated_at: ts,
+      };
+      db.bibleVerses.push(existing);
+    }
+    if (ver && book) {
+      const base = (await getCachedBibleChapter(ver.code, book.book_order, chapter)) || [];
+      const merged = new Map<number, { verse: number; text: string }>();
+      for (const b of base) merged.set(Number(b.verse), { verse: Number(b.verse), text: String(b.text) });
+      merged.set(verseNum, { verse: verseNum, text });
+      await saveCachedBibleChapter(
+        ver.code,
+        book.book_order,
+        chapter,
+        Array.from(merged.values()).sort((a, b) => a.verse - b.verse)
+      );
+    }
     await saveDb(db);
-    return { id } as unknown as T;
+    return { id, verse: existing } as unknown as T;
   }
 
   if (pathname.startsWith('/api/bibles/verses/') && method === 'PUT') {
-    const id = pathname.split('/')[4];
-    const vs = db.bibleVerses.find((v) => v.id === id);
+    const id = decodeURIComponent(pathname.split('/')[4] || '');
+    const ts = nowIso();
+    let vs = db.bibleVerses.find((v) => v.id === id);
+    if (!vs) {
+      const m = id.match(/^vs_([A-Z0-9]+)_(\d+)_(\d+)_(\d+)$/i);
+      if (m) {
+        const [, code, bOrderStr, chStr, vStr] = m;
+        const ver = db.bibleVersions.find((v) => v.code.toUpperCase() === code.toUpperCase());
+        const book = ver
+          ? db.bibleBooks.find((b) => b.version_id === ver.id && b.book_order === Number(bOrderStr))
+          : undefined;
+        if (ver && book) {
+          vs = {
+            id,
+            version_id: ver.id,
+            book_id: book.id,
+            chapter: Number(chStr),
+            verse: Number(vStr),
+            text: String(jsonBody.text || ''),
+            version: 1,
+            created_at: ts,
+            updated_at: ts,
+          };
+          db.bibleVerses.push(vs);
+        }
+      }
+    }
     if (!vs) throw new ApiError('Versículo no encontrado.', 404);
     vs.text = String(jsonBody.text ?? vs.text);
     vs.version += 1;
-    vs.updated_at = nowIso();
+    vs.updated_at = ts;
+    const ver = db.bibleVersions.find((v) => v.id === vs!.version_id);
+    const book = db.bibleBooks.find((b) => b.id === vs!.book_id);
+    if (ver && book) {
+      const base = (await getCachedBibleChapter(ver.code, book.book_order, vs.chapter)) || [];
+      const merged = new Map<number, { verse: number; text: string }>();
+      for (const b of base) merged.set(Number(b.verse), { verse: Number(b.verse), text: String(b.text) });
+      merged.set(Number(vs.verse), { verse: Number(vs.verse), text: vs.text });
+      await saveCachedBibleChapter(
+        ver.code,
+        book.book_order,
+        vs.chapter,
+        Array.from(merged.values()).sort((a, b) => a.verse - b.verse)
+      );
+    }
     await saveDb(db);
-    return { ok: true } as unknown as T;
+    return { ok: true, verse: vs } as unknown as T;
   }
 
   if (pathname.startsWith('/api/bibles/verses/') && method === 'DELETE') {
-    const id = pathname.split('/')[4];
+    const id = decodeURIComponent(pathname.split('/')[4] || '');
     db.bibleVerses = db.bibleVerses.filter((v) => v.id !== id);
     await saveDb(db);
     return { ok: true } as unknown as T;

@@ -11,6 +11,11 @@ export interface CachedVerseEntry {
   text: string;
 }
 
+export interface BundledBiblePackage {
+  version: string;
+  books: Record<string, Record<string, Array<[number, string]>>>;
+}
+
 export interface BibleVersionUsageRecord {
   code: string;
   lastUsedAt: string;
@@ -56,6 +61,7 @@ const BIBLE_IDB_NAME = 'cdc_cloud_bible_cache_v1';
 const BIBLE_IDB_CHAPTERS_STORE = 'chapters';
 const BIBLE_IDB_META_STORE = 'meta';
 const VERSION_HISTORY_LS_KEY = 'cdc_bible_version_history_v1';
+const BUNDLED_CODES = new Set(['RVR1960', 'NVI', 'DHH', 'NTV']);
 
 interface StoredVersionHistory {
   lastSelectedCode: string;
@@ -71,8 +77,22 @@ interface IndexedVerseRow {
 }
 
 const memorySearchIndex = new Map<string, IndexedVerseRow[]>();
+const bundledPackageMemory = new Map<string, BundledBiblePackage>();
+const inFlightBundleLoads = new Map<string, Promise<BundledBiblePackage | null>>();
+const inFlightIdbHydrations = new Map<string, Promise<void>>();
 const subscribers = new Set<() => void>();
 const activeDownloads = new Map<string, Promise<BibleVersionCacheStats>>();
+let preloadStarted = false;
+
+export function normalizeCanonicalBibleCode(versionCode: string): string {
+  const upper = String(versionCode || '').trim().toUpperCase();
+  if (upper === 'RV1960') return 'RVR1960';
+  return upper;
+}
+
+export function isBundledBibleVersion(versionCode: string): boolean {
+  return BUNDLED_CODES.has(normalizeCanonicalBibleCode(versionCode));
+}
 
 function notifySubscribers() {
   for (const cb of subscribers) {
@@ -123,7 +143,7 @@ function writeHistoryState(next: StoredVersionHistory): void {
 }
 
 export function recordBibleVersionChoice(versionCode: string): void {
-  const code = String(versionCode || '').trim().toUpperCase();
+  const code = normalizeCanonicalBibleCode(versionCode);
   if (!code) return;
   const cur = readHistoryState();
   const prev = cur.entries[code];
@@ -152,7 +172,7 @@ export function getBibleVersionHistory(): BibleVersionUsageRecord[] {
 }
 
 // ----------------------------------------------------------------------------
-// 2. INDEXEDDB CHAPTER & BOOK STORE
+// 2. INDEXEDDB CHAPTER, BOOK & META STORE
 // ----------------------------------------------------------------------------
 
 export function openBibleCacheDb(): Promise<IDBDatabase> {
@@ -176,11 +196,243 @@ export function openBibleCacheDb(): Promise<IDBDatabase> {
   });
 }
 
-export function makeBibleChapterCacheKey(versionCode: string, bookOrder: number, chapter: number): string {
-  return `${String(versionCode || '').trim().toUpperCase()}:${Number(bookOrder)}:${Number(chapter)}`;
+async function getIdbMeta<T = unknown>(key: string): Promise<T | null> {
+  try {
+    const db = await openBibleCacheDb();
+    return await new Promise((resolve) => {
+      const tx = db.transaction(BIBLE_IDB_META_STORE, 'readonly');
+      const req = tx.objectStore(BIBLE_IDB_META_STORE).get(key);
+      req.onsuccess = () => resolve((req.result as T) ?? null);
+      req.onerror = () => resolve(null);
+    });
+  } catch {
+    return null;
+  }
 }
 
-export async function getCachedBibleChapter(
+async function setIdbMeta(key: string, value: unknown): Promise<void> {
+  try {
+    const db = await openBibleCacheDb();
+    await new Promise<void>((resolve) => {
+      const tx = db.transaction(BIBLE_IDB_META_STORE, 'readwrite');
+      tx.objectStore(BIBLE_IDB_META_STORE).put(value, key);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    });
+  } catch {
+    // ignore meta storage failure
+  }
+}
+
+export function makeBibleChapterCacheKey(versionCode: string, bookOrder: number, chapter: number): string {
+  return `${normalizeCanonicalBibleCode(versionCode)}:${Number(bookOrder)}:${Number(chapter)}`;
+}
+
+// ----------------------------------------------------------------------------
+// 3. BUNDLED COMPLETE BIBLES (RVR1960, NVI, DHH, NTV)
+// ----------------------------------------------------------------------------
+
+function buildSearchRowsFromPackage(pkg: BundledBiblePackage): IndexedVerseRow[] {
+  const rows: IndexedVerseRow[] = [];
+  const books = pkg.books || {};
+  const bookOrders = Object.keys(books)
+    .map(Number)
+    .filter((n) => Number.isFinite(n))
+    .sort((a, b) => a - b);
+
+  for (const bookOrder of bookOrders) {
+    const chaptersMap = books[String(bookOrder)] || {};
+    const chNums = Object.keys(chaptersMap)
+      .map(Number)
+      .filter((n) => Number.isFinite(n))
+      .sort((a, b) => a - b);
+    for (const ch of chNums) {
+      const pairs = chaptersMap[String(ch)] || [];
+      for (const pair of pairs) {
+        if (!Array.isArray(pair) || pair.length < 2) continue;
+        const verse = Number(pair[0]);
+        const text = String(pair[1] || '');
+        if (!Number.isFinite(verse) || !text) continue;
+        rows.push({
+          bookOrder,
+          chapter: ch,
+          verse,
+          text,
+          norm: normalizeBibleText(text),
+        });
+      }
+    }
+  }
+  return rows;
+}
+
+export async function ensureBundledBiblePackage(versionCode: string): Promise<BundledBiblePackage | null> {
+  const code = normalizeCanonicalBibleCode(versionCode);
+  if (!BUNDLED_CODES.has(code)) return null;
+
+  const mem = bundledPackageMemory.get(code);
+  if (mem) return mem;
+
+  const pending = inFlightBundleLoads.get(code);
+  if (pending) return pending;
+
+  const task = (async () => {
+    try {
+      const res = await fetch(`/bibles/${encodeURIComponent(code)}.json`, {
+        cache: 'force-cache',
+      });
+      if (!res.ok) return null;
+      const pkg = (await res.json()) as BundledBiblePackage;
+      if (!pkg?.books || typeof pkg.books !== 'object') return null;
+
+      bundledPackageMemory.set(code, pkg);
+      if (!memorySearchIndex.has(code)) {
+        memorySearchIndex.set(code, buildSearchRowsFromPackage(pkg));
+      }
+
+      // Persist all 1,189 chapters in background into IndexedDB without blocking caller
+      void hydrateBundledBibleToIdb(code, pkg);
+      return pkg;
+    } catch {
+      return null;
+    } finally {
+      inFlightBundleLoads.delete(code);
+    }
+  })();
+
+  inFlightBundleLoads.set(code, task);
+  return task;
+}
+
+export async function hydrateBundledBibleToIdb(
+  versionCode: string,
+  preloadedPkg?: BundledBiblePackage
+): Promise<void> {
+  const code = normalizeCanonicalBibleCode(versionCode);
+  if (!BUNDLED_CODES.has(code)) return;
+  if (inFlightIdbHydrations.has(code)) {
+    return inFlightIdbHydrations.get(code)!;
+  }
+
+  const task = (async () => {
+    try {
+      const alreadyIndexed = await getIdbMeta<boolean>(`bundle_indexed_v1:${code}`);
+      const existingKeys = await getCachedChapterKeysForVersion(code);
+      if (alreadyIndexed && existingKeys.length >= TOTAL_BIBLE_CHAPTERS) {
+        return;
+      }
+
+      const pkg = preloadedPkg || (await ensureBundledBiblePackage(code));
+      if (!pkg?.books) return;
+
+      const existingSet = new Set(existingKeys);
+      const pendingEntries: Array<{ key: string; verses: CachedVerseEntry[] }> = [];
+
+      for (const [bStr, chaptersObj] of Object.entries(pkg.books)) {
+        const bOrder = Number(bStr);
+        if (!Number.isFinite(bOrder) || !chaptersObj) continue;
+        for (const [chStr, tuples] of Object.entries(chaptersObj)) {
+          const ch = Number(chStr);
+          if (!Number.isFinite(ch) || !Array.isArray(tuples) || tuples.length === 0) continue;
+          const key = makeBibleChapterCacheKey(code, bOrder, ch);
+          if (existingSet.has(key)) continue; // Preserve user-edited chapters already in IDB
+          pendingEntries.push({
+            key,
+            verses: tuples.map((t) => ({ verse: Number(t[0]), text: String(t[1] || '') })),
+          });
+        }
+      }
+
+      if (pendingEntries.length > 0) {
+        const db = await openBibleCacheDb();
+        const BATCH_SIZE = 320;
+        for (let i = 0; i < pendingEntries.length; i += BATCH_SIZE) {
+          const slice = pendingEntries.slice(i, i + BATCH_SIZE);
+          await new Promise<void>((resolve) => {
+            const tx = db.transaction(BIBLE_IDB_CHAPTERS_STORE, 'readwrite');
+            const store = tx.objectStore(BIBLE_IDB_CHAPTERS_STORE);
+            for (const item of slice) {
+              store.put(item.verses, item.key);
+            }
+            tx.oncomplete = () => resolve();
+            tx.onerror = () => resolve();
+          });
+          await new Promise((r) => window.setTimeout(r, 15));
+        }
+      }
+
+      await setIdbMeta(`bundle_indexed_v1:${code}`, true);
+      notifySubscribers();
+    } catch {
+      // Non-fatal; bundled JSON in memory & runtime SW cache still serves everything
+    } finally {
+      inFlightIdbHydrations.delete(code);
+    }
+  })();
+
+  inFlightIdbHydrations.set(code, task);
+  return task;
+}
+
+export function preloadAllBundledBibles(): void {
+  if (preloadStarted || typeof window === 'undefined') return;
+  preloadStarted = true;
+
+  const run = async () => {
+    const remembered = getRememberedBibleVersionCode();
+    const order = Array.from(
+      new Set(
+        [remembered, 'RVR1960', 'NVI', 'DHH', 'NTV'].filter((c) => BUNDLED_CODES.has(c))
+      )
+    );
+    for (const code of order) {
+      await hydrateBundledBibleToIdb(code);
+      await new Promise((r) => window.setTimeout(r, 80));
+    }
+  };
+
+  window.setTimeout(() => {
+    void run();
+  }, 600);
+}
+
+export async function getBundledBibleChapter(
+  versionCode: string,
+  bookOrder: number,
+  chapter: number
+): Promise<CachedVerseEntry[] | null> {
+  const code = normalizeCanonicalBibleCode(versionCode);
+  if (!BUNDLED_CODES.has(code)) return null;
+  const pkg = await ensureBundledBiblePackage(code);
+  const rawTuples = pkg?.books?.[String(Number(bookOrder))]?.[String(Number(chapter))];
+  if (!Array.isArray(rawTuples) || rawTuples.length === 0) return null;
+  return rawTuples
+    .map((pair) => ({ verse: Number(pair[0]), text: String(pair[1] || '') }))
+    .filter((v) => Number.isFinite(v.verse) && v.text.length > 0)
+    .sort((a, b) => a.verse - b.verse);
+}
+
+export async function getBundledBibleBook(
+  versionCode: string,
+  bookOrder: number
+): Promise<Record<number, CachedVerseEntry[]> | null> {
+  const code = normalizeCanonicalBibleCode(versionCode);
+  if (!BUNDLED_CODES.has(code)) return null;
+  const pkg = await ensureBundledBiblePackage(code);
+  const bookObj = pkg?.books?.[String(Number(bookOrder))];
+  if (!bookObj || typeof bookObj !== 'object') return null;
+  const out: Record<number, CachedVerseEntry[]> = {};
+  for (const [chStr, tuples] of Object.entries(bookObj)) {
+    const ch = Number(chStr);
+    if (!Number.isFinite(ch) || !Array.isArray(tuples) || tuples.length === 0) continue;
+    out[ch] = tuples
+      .map((pair) => ({ verse: Number(pair[0]), text: String(pair[1] || '') }))
+      .sort((a, b) => a.verse - b.verse);
+  }
+  return Object.keys(out).length > 0 ? out : null;
+}
+
+export async function getCachedBibleChapterFromIdbOnly(
   versionCode: string,
   bookOrder: number,
   chapter: number
@@ -199,6 +451,19 @@ export async function getCachedBibleChapter(
   }
 }
 
+export async function getCachedBibleChapter(
+  versionCode: string,
+  bookOrder: number,
+  chapter: number
+): Promise<CachedVerseEntry[] | null> {
+  const fromIdb = await getCachedBibleChapterFromIdbOnly(versionCode, bookOrder, chapter);
+  if (fromIdb && fromIdb.length > 0) return fromIdb;
+  if (isBundledBibleVersion(versionCode)) {
+    return getBundledBibleChapter(versionCode, bookOrder, chapter);
+  }
+  return null;
+}
+
 export async function saveCachedBibleChapter(
   versionCode: string,
   bookOrder: number,
@@ -206,7 +471,7 @@ export async function saveCachedBibleChapter(
   verses: CachedVerseEntry[]
 ): Promise<void> {
   if (!Array.isArray(verses) || verses.length === 0) return;
-  const code = String(versionCode || '').trim().toUpperCase();
+  const code = normalizeCanonicalBibleCode(versionCode);
   const key = makeBibleChapterCacheKey(code, bookOrder, chapter);
   try {
     const db = await openBibleCacheDb();
@@ -231,7 +496,7 @@ export async function saveCachedBibleBook(
   bookOrder: number,
   chaptersMap: Record<string | number, CachedVerseEntry[]>
 ): Promise<number> {
-  const code = String(versionCode || '').trim().toUpperCase();
+  const code = normalizeCanonicalBibleCode(versionCode);
   const entries = Object.entries(chaptersMap).filter(([, vs]) => Array.isArray(vs) && vs.length > 0);
   if (entries.length === 0) return 0;
 
@@ -277,7 +542,7 @@ export async function saveCachedBibleChaptersBulk(
       const tx = db.transaction(BIBLE_IDB_CHAPTERS_STORE, 'readwrite');
       const store = tx.objectStore(BIBLE_IDB_CHAPTERS_STORE);
       for (const item of validItems) {
-        const code = String(item.versionCode || '').trim().toUpperCase();
+        const code = normalizeCanonicalBibleCode(item.versionCode);
         const ch = Number(item.chapter);
         const bo = Number(item.bookOrder);
         if (!code || !Number.isFinite(bo) || bo < 1 || !Number.isFinite(ch) || ch < 1) continue;
@@ -301,7 +566,7 @@ export async function saveCachedBibleChaptersBulk(
 }
 
 export async function getCachedChapterKeysForVersion(versionCode: string): Promise<string[]> {
-  const code = String(versionCode || '').trim().toUpperCase();
+  const code = normalizeCanonicalBibleCode(versionCode);
   try {
     const db = await openBibleCacheDb();
     return await new Promise((resolve) => {
@@ -317,7 +582,19 @@ export async function getCachedChapterKeysForVersion(versionCode: string): Promi
 }
 
 export async function getCachedVersionStats(versionCode: string): Promise<BibleVersionCacheStats> {
-  const code = String(versionCode || '').trim().toUpperCase();
+  const code = normalizeCanonicalBibleCode(versionCode);
+  if (BUNDLED_CODES.has(code)) {
+    return {
+      versionCode: code,
+      cachedChapters: TOTAL_BIBLE_CHAPTERS,
+      totalChapters: TOTAL_BIBLE_CHAPTERS,
+      cachedBooks: CANONICAL_BIBLE_BOOKS.length,
+      totalBooks: CANONICAL_BIBLE_BOOKS.length,
+      isComplete: true,
+      percent: 100,
+    };
+  }
+
   const keys = await getCachedChapterKeysForVersion(code);
   const bookSet = new Set<number>();
   for (const k of keys) {
@@ -344,7 +621,7 @@ export async function getAllCachedVersionStats(
   const result: Record<string, BibleVersionCacheStats> = {};
   await Promise.all(
     codes.map(async (c) => {
-      const upper = c.toUpperCase();
+      const upper = normalizeCanonicalBibleCode(c);
       result[upper] = await getCachedVersionStats(upper);
     })
   );
@@ -352,7 +629,7 @@ export async function getAllCachedVersionStats(
 }
 
 // ----------------------------------------------------------------------------
-// 3. FULL-BIBLE DOWNLOADER / PRELOADER
+// 4. FULL-BIBLE DOWNLOADER / HYDRATOR (KEPT FOR BACKWARD COMPATIBILITY)
 // ----------------------------------------------------------------------------
 
 async function fetchBookFromEndpoint(
@@ -360,6 +637,11 @@ async function fetchBookFromEndpoint(
   bookOrder: number,
   signal?: AbortSignal
 ): Promise<Record<number, CachedVerseEntry[]> | null> {
+  if (isBundledBibleVersion(versionCode)) {
+    const fromBundle = await getBundledBibleBook(versionCode, bookOrder);
+    if (fromBundle) return fromBundle;
+  }
+
   const bookSpec = CANONICAL_BIBLE_BOOKS.find((b) => b.order === bookOrder);
   const expectedChapters = bookSpec?.chapters || 0;
   let cloudChapters: Record<number, CachedVerseEntry[]> = {};
@@ -386,8 +668,7 @@ async function fetchBookFromEndpoint(
     if (res.ok) {
       const data = await res.json();
       if (data?.chapters && typeof data.chapters === 'object' && Object.keys(data.chapters).length > 0) {
-        const merged = { ...(data.chapters as Record<number, CachedVerseEntry[]>), ...cloudChapters };
-        return merged;
+        return { ...(data.chapters as Record<number, CachedVerseEntry[]>), ...cloudChapters };
       }
     }
   } catch (err: any) {
@@ -404,7 +685,21 @@ export async function downloadFullBibleVersion(options: {
   signal?: AbortSignal;
   onProgress?: (progress: BibleDownloadProgress) => void;
 }): Promise<BibleVersionCacheStats> {
-  const code = String(options.versionCode || '').trim().toUpperCase();
+  const code = normalizeCanonicalBibleCode(options.versionCode);
+  if (BUNDLED_CODES.has(code)) {
+    await hydrateBundledBibleToIdb(code);
+    options.onProgress?.({
+      versionCode: code,
+      completedBooks: CANONICAL_BIBLE_BOOKS.length,
+      totalBooks: CANONICAL_BIBLE_BOOKS.length,
+      completedChapters: TOTAL_BIBLE_CHAPTERS,
+      totalChapters: TOTAL_BIBLE_CHAPTERS,
+      currentBookName: 'Completa',
+      status: 'completed',
+    });
+    return getCachedVersionStats(code);
+  }
+
   if (activeDownloads.has(code)) {
     return activeDownloads.get(code)!;
   }
@@ -465,7 +760,7 @@ export async function downloadFullBibleVersion(options: {
 
     let idx = 0;
     let failedBooks = 0;
-    const concurrency = code === 'DHH' ? 2 : 4;
+    const concurrency = 4;
 
     const worker = async () => {
       while (idx < pendingBooks.length) {
@@ -475,7 +770,6 @@ export async function downloadFullBibleVersion(options: {
 
         let chaptersMap = await fetchBookFromEndpoint(code, book.order, options.signal);
 
-        // Fallback to chapter-by-chapter via apiFetch if scope=book returned empty
         if (!chaptersMap && options.versionId) {
           const fallbackMap: Record<number, CachedVerseEntry[]> = {};
           const existingSet = cachedByBook.get(book.order) || new Set<number>();
@@ -526,7 +820,7 @@ export async function downloadFullBibleVersion(options: {
         emit(
           'Parcialmente descargada',
           'error',
-          `No se pudieron descargar ${failedBooks} libro(s) sin conexión estable. Puedes reintentar para completar.`
+          `No se pudieron cargar ${failedBooks} libro(s).`
         );
       } else {
         emit('Completa', 'completed');
@@ -535,7 +829,7 @@ export async function downloadFullBibleVersion(options: {
       if (err?.name === 'AbortError' || options.signal?.aborted) {
         emit('Descarga pausada', 'cancelled');
       } else {
-        emit('Error de red', 'error', 'No se pudo completar la descarga. Verifica tu conexión e intenta nuevamente.');
+        emit('Error de red', 'error', 'No se pudo completar la operación.');
       }
     }
 
@@ -549,13 +843,21 @@ export async function downloadFullBibleVersion(options: {
 }
 
 // ----------------------------------------------------------------------------
-// 4. PHRASE & KEYWORD SEARCH ACROSS CACHED / AVAILABLE BIBLE VERSES
+// 5. PHRASE & KEYWORD SEARCH ACROSS ALL 1,189 CHAPTERS
 // ----------------------------------------------------------------------------
 
-async function loadVersionIndexFromIdb(versionCode: string): Promise<IndexedVerseRow[]> {
-  const code = String(versionCode || '').trim().toUpperCase();
+async function loadVersionIndexForSearch(versionCode: string): Promise<IndexedVerseRow[]> {
+  const code = normalizeCanonicalBibleCode(versionCode);
   const cachedMem = memorySearchIndex.get(code);
-  if (cachedMem) return cachedMem;
+  if (cachedMem && cachedMem.length > 0) return cachedMem;
+
+  if (BUNDLED_CODES.has(code)) {
+    const pkg = await ensureBundledBiblePackage(code);
+    if (pkg) {
+      const memAfter = memorySearchIndex.get(code);
+      if (memAfter && memAfter.length > 0) return memAfter;
+    }
+  }
 
   const rows: IndexedVerseRow[] = [];
   try {
@@ -614,20 +916,8 @@ export async function searchBiblePhrasesOffline(options: {
   const words = normQuery.split(/\s+/).filter((w) => w.length >= 2);
   if (words.length === 0) return { results: [], searchedChapters: 0 };
 
-  const upperCode = String(options.versionCode || '').trim().toUpperCase();
+  const upperCode = normalizeCanonicalBibleCode(options.versionCode);
   const maxResults = options.maxResults ?? 40;
-
-  if (isCloudModeEnabled()) {
-    try {
-      const currentStats = await getCachedVersionStats(upperCode);
-      if (!currentStats.isComplete) {
-        const { hydrateBibleVersionFromCloudOnce } = await import('./firebaseCloud');
-        await hydrateBibleVersionFromCloudOnce(upperCode);
-      }
-    } catch {
-      // Keep search resilient if cloud hydration fails or is offline
-    }
-  }
 
   const bookByOrder = new Map<number, { id: string; name: string }>();
   const bookOrderById = new Map<string, number>();
@@ -639,7 +929,7 @@ export async function searchBiblePhrasesOffline(options: {
     }
   }
 
-  const idbRows = await loadVersionIndexFromIdb(upperCode);
+  const indexRows = await loadVersionIndexForSearch(upperCode);
   const searchedChapterKeys = new Set<string>();
   const seenVerseKeys = new Set<string>();
   const scored: BiblePhraseSearchResult[] = [];
@@ -682,16 +972,7 @@ export async function searchBiblePhrasesOffline(options: {
     });
   };
 
-  // 1. Search IndexedDB rows first (full downloaded Bible or visited chapters)
-  for (const row of idbRows) {
-    searchedChapterKeys.add(`${row.bookOrder}:${row.chapter}`);
-    const exactPhrase = row.norm.includes(normQuery);
-    if (exactPhrase || words.every((w) => row.norm.includes(w))) {
-      scoreAndPush(row.bookOrder, row.chapter, row.verse, row.text, row.norm);
-    }
-  }
-
-  // 2. Merge extra verses currently in memory (Firestore / SQLite / seeded verses)
+  // 1. Check in-memory customized/loaded verses first so user edits override base text
   if (Array.isArray(options.extraVerses)) {
     for (const ev of options.extraVerses) {
       if (ev.version_id !== options.versionId) continue;
@@ -704,6 +985,15 @@ export async function searchBiblePhrasesOffline(options: {
       if (norm.includes(normQuery) || words.every((w) => norm.includes(w))) {
         scoreAndPush(bOrder, Number(ev.chapter), Number(ev.verse), text, norm, ev.id);
       }
+    }
+  }
+
+  // 2. Search complete canonical Bible index (all 1,189 chapters)
+  for (const row of indexRows) {
+    searchedChapterKeys.add(`${row.bookOrder}:${row.chapter}`);
+    const exactPhrase = row.norm.includes(normQuery);
+    if (exactPhrase || words.every((w) => row.norm.includes(w))) {
+      scoreAndPush(row.bookOrder, row.chapter, row.verse, row.text, row.norm);
     }
   }
 

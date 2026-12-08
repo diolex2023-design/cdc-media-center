@@ -6,6 +6,7 @@ import { useEffect, useState } from 'react';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { OfflineBanner } from './components/PWAInstallButton';
 import { ThemeProvider } from './context/ThemeContext';
+import { preloadAllBundledBibles } from './services/bibleCache';
 import { ObsLyricsSurface } from './surfaces/ObsLyricsSurface';
 import { OperatorConsole } from './surfaces/OperatorConsole';
 import { ProjectionSurface } from './surfaces/ProjectionSurface';
@@ -15,6 +16,12 @@ import { resolveActiveSurface, type AppSurface } from './utils/surfaceRoute';
 
 export default function App() {
   const [surface, setSurface] = useState<AppSurface>(() => resolveActiveSurface());
+
+  useEffect(() => {
+    if (surface === 'operator') {
+      preloadAllBundledBibles();
+    }
+  }, [surface]);
 
   useEffect(() => {
     const syncSurface = () => setSurface(resolveActiveSurface());

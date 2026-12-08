@@ -48,11 +48,20 @@
           "value": "public, max-age=31536000, immutable"
         }
       ]
+    },
+    {
+      "source": "/bibles/(.*)",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=604800, stale-while-revalidate=2592000"
+        }
+      ]
     }
   ],
   "rewrites": [
     {
-      "source": "/((?!api/|uploads/|ws$|assets/|src/assets/|sw\\.js$|workbox-|manifest\\.webmanifest$|icon\\.svg$|cdc-logo\\.png$|apple-touch-icon\\.png$|pwa-).*)",
+      "source": "/((?!api/|uploads/|ws$|assets/|src/assets/|bibles/|sw\\.js$|workbox-|manifest\\.webmanifest$|icon\\.svg$|cdc-logo\\.png$|apple-touch-icon\\.png$|pwa-).*)",
       "destination": "/index.html"
     }
   ]

@@ -1,8 +1,71 @@
+import fs from 'fs';
+import path from 'path';
 import { CANONICAL_BIBLE_BOOKS } from '../shared/bibleCatalog';
 
 export interface FetchedBibleVerse {
   verse: number;
   text: string;
+}
+
+interface BundledBibleJson {
+  version?: string;
+  books?: Record<string, Record<string, Array<[number, string]>>>;
+}
+
+const bundledServerCache = new Map<string, CachedTranslationIndex>();
+
+function loadBundledServerTranslation(versionCode: string): CachedTranslationIndex | null {
+  const upperCode = String(versionCode || '').trim().toUpperCase();
+  const normalizedCode = upperCode === 'RV1960' ? 'RVR1960' : upperCode;
+  if (bundledServerCache.has(normalizedCode)) {
+    return bundledServerCache.get(normalizedCode)!;
+  }
+
+  const candidatePaths = [
+    path.resolve(process.cwd(), 'public', 'bibles', `${normalizedCode}.json`),
+    path.resolve(process.cwd(), 'dist', 'bibles', `${normalizedCode}.json`),
+  ];
+
+  for (const filePath of candidatePaths) {
+    try {
+      if (!fs.existsSync(filePath)) continue;
+      const raw = JSON.parse(fs.readFileSync(filePath, 'utf8')) as BundledBibleJson;
+      if (!raw?.books || typeof raw.books !== 'object') continue;
+      const booksMap: CachedTranslationIndex = new Map();
+      for (const [bOrderStr, chaptersObj] of Object.entries(raw.books)) {
+        const bOrder = Number(bOrderStr);
+        if (!Number.isFinite(bOrder) || !chaptersObj || typeof chaptersObj !== 'object') continue;
+        const chMap = new Map<number, FetchedBibleVerse[]>();
+        for (const [chStr, tuples] of Object.entries(chaptersObj)) {
+          const chNum = Number(chStr);
+          if (!Number.isFinite(chNum) || !Array.isArray(tuples)) continue;
+          const verses: FetchedBibleVerse[] = [];
+          for (const pair of tuples) {
+            if (!Array.isArray(pair) || pair.length < 2) continue;
+            const vNum = Number(pair[0]);
+            const vTxt = String(pair[1] || '').trim();
+            if (Number.isFinite(vNum) && vTxt) {
+              verses.push({ verse: vNum, text: vTxt });
+            }
+          }
+          if (verses.length > 0) {
+            verses.sort((a, b) => a.verse - b.verse);
+            chMap.set(chNum, verses);
+          }
+        }
+        if (chMap.size > 0) {
+          booksMap.set(bOrder, chMap);
+        }
+      }
+      if (booksMap.size > 0) {
+        bundledServerCache.set(normalizedCode, booksMap);
+        return booksMap;
+      }
+    } catch {
+      // Try next candidate path
+    }
+  }
+  return null;
 }
 
 function decodeHtmlEntities(input: string): string {
@@ -89,7 +152,6 @@ function stripInlineBibleMarkup(raw: string): string {
 const BOLLS_VERSION_MAP: Record<string, string> = {
   RVR1960: 'RV1960',
   RV1960: 'RV1960',
-  NVI: 'NVI',
   NTV: 'NTV',
 };
 
@@ -172,9 +234,17 @@ export async function fetchBibleChapterFromSource(
 
   const safeChapter = Math.max(1, Math.min(bookSpec.chapters, Math.floor(chapter)));
   const upperCode = versionCode.toUpperCase();
+
+  // 1. Priority: bundled complete local JSON dataset (instant & 100% offline-safe)
+  const bundled = loadBundledServerTranslation(upperCode);
+  const bundledHit = bundled?.get(bookOrder)?.get(safeChapter);
+  if (bundledHit && bundledHit.length > 0) {
+    return bundledHit;
+  }
+
   const bollsCode = BOLLS_VERSION_MAP[upperCode];
 
-  // Fast path: cached full translation index (RV1960, NVI, NTV)
+  // Fast path: cached full translation index
   if (bollsCode) {
     const cachedFull = translationCache.get(bollsCode);
     if (cachedFull && cachedFull.expiresAt > Date.now()) {
@@ -192,7 +262,7 @@ export async function fetchBibleChapterFromSource(
   };
   const bgCode = bgVersionMap[upperCode] || upperCode;
 
-  // Primary source for single chapter: BibleGateway (supports RVR1960, NVI, DHH, NTV)
+  // Fallback source for single chapter: BibleGateway
   try {
     const query = `${bookSpec.engName} ${safeChapter}`;
     const url = `https://www.biblegateway.com/passage/?search=${encodeURIComponent(query)}&version=${encodeURIComponent(
@@ -215,7 +285,7 @@ export async function fetchBibleChapterFromSource(
     // fall through to backup source
   }
 
-  // Backup source: bolls.life per-chapter (supports RV1960, NVI, NTV)
+  // Backup source: bolls.life per-chapter
   if (bollsCode) {
     try {
       const url = `https://bolls.life/get-chapter/${encodeURIComponent(bollsCode)}/${bookOrder}/${safeChapter}/`;
@@ -242,7 +312,7 @@ export async function fetchBibleChapterFromSource(
 }
 
 /**
- * Fetches all chapters of a book at once so full-Bible offline caching completes in seconds.
+ * Fetches all chapters of a book at once so full-Bible caching completes in milliseconds.
  */
 export async function fetchBibleBookFromSource(
   versionCode: string,
@@ -252,6 +322,18 @@ export async function fetchBibleBookFromSource(
   if (!bookSpec) return {};
 
   const upperCode = versionCode.toUpperCase();
+
+  // 1. Priority: bundled complete local JSON dataset
+  const bundled = loadBundledServerTranslation(upperCode);
+  const bundledBook = bundled?.get(bookOrder);
+  if (bundledBook && bundledBook.size > 0) {
+    const out: Record<number, FetchedBibleVerse[]> = {};
+    for (const [ch, verses] of bundledBook.entries()) {
+      out[ch] = verses;
+    }
+    return out;
+  }
+
   const bollsCode = BOLLS_VERSION_MAP[upperCode];
 
   if (bollsCode) {
@@ -266,7 +348,6 @@ export async function fetchBibleBookFromSource(
     }
   }
 
-  // Fallback (e.g. DHH or if bolls bulk fetch failed): fetch chapters in bounded batches
   const out: Record<number, FetchedBibleVerse[]> = {};
   const totalChapters = bookSpec.chapters;
   const concurrency = 4;

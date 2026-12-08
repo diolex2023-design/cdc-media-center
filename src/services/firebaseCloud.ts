@@ -42,6 +42,7 @@ import {
 } from '../../shared/types';
 import { ApiError } from './api';
 import {
+  getBundledBibleChapter,
   getCachedBibleChapter,
   saveCachedBibleBook,
   saveCachedBibleChapter,
@@ -2555,25 +2556,35 @@ export async function handleCloudApiRequest<T = any>(url: string, options: Reque
     let fetched = false;
     let offlineFallback = false;
 
-    // 1. Check browser IndexedDB cache first for instant / offline reading and zero Firestore quota waste
-    if (!refresh) {
+    // 1. Resolve from IndexedDB or bundled static Bible package instantly
+    if (refresh) {
+      cached = await getBundledBibleChapter(ver.code, book.book_order, chapter);
+    } else {
       cached = await getCachedBibleChapter(ver.code, book.book_order, chapter);
     }
 
-    // 2. Check Cloud Firestore shared chapter cache if not in IndexedDB
+    // 2. If user forces refresh or chapter wasn't in bundle, check Firestore overrides / external fallback
     const fbUser = auth?.currentUser;
-    if ((!cached || cached.length === 0) && !refresh && fbUser && fbUser.emailVerified) {
+    if ((refresh || !cached || cached.length === 0) && fbUser && fbUser.emailVerified) {
       try {
         const cloudSnap = await getDoc(doc(db, 'bibleChapters', cloudDocId));
         if (cloudSnap.exists() && cloudSnap.data()?.isActive !== false) {
           const vArr = cloudSnap.data()?.verses;
           if (Array.isArray(vArr) && vArr.length > 0) {
-            cached = vArr.map((rv: any) => ({ verse: Number(rv.verse), text: String(rv.text || '') }));
+            const cloudList = vArr.map((rv: any) => ({ verse: Number(rv.verse), text: String(rv.text || '') }));
+            if (cached && cached.length > 0) {
+              const mergedMap = new Map<number, { verse: number; text: string }>();
+              for (const bv of cached) mergedMap.set(bv.verse, bv);
+              for (const cv of cloudList) mergedMap.set(cv.verse, cv);
+              cached = Array.from(mergedMap.values()).sort((a, b) => a.verse - b.verse);
+            } else {
+              cached = cloudList;
+            }
             await saveCachedBibleChapter(ver.code, book.book_order, chapter, cached);
           }
         }
       } catch {
-        // Fallback to serverless fetch
+        // Non-fatal offline fallback
       }
     }
 
@@ -2585,53 +2596,13 @@ export async function handleCloudApiRequest<T = any>(url: string, options: Reque
         if (res.ok) {
           const data = await res.json();
           if (Array.isArray(data.verses) && data.verses.length > 0) {
-            const normalizedVerses: { verse: number; text: string }[] = data.verses.map((rv: any) => ({
+            const mapped = data.verses.map((rv: any) => ({
               verse: Number(rv.verse),
               text: String(rv.text || ''),
             }));
-            cached = normalizedVerses;
-            await saveCachedBibleChapter(ver.code, book.book_order, chapter, normalizedVerses);
+            cached = mapped;
+            await saveCachedBibleChapter(ver.code, book.book_order, chapter, mapped);
             fetched = true;
-
-            // Sync fetched chapter to Cloud Firestore so every browser shares it
-            if (fbUser && fbUser.emailVerified) {
-              try {
-                const cloudRef = doc(db, 'bibleChapters', cloudDocId);
-                const existingSnap = await getDoc(cloudRef);
-                const existingVerses = existingSnap.exists() && Array.isArray(existingSnap.data()?.verses)
-                  ? existingSnap.data()!.verses
-                  : [];
-                if (existingVerses.length === 0 || refresh) {
-                  const formatted = normalizedVerses.slice(0, 200).map((nv) => ({
-                    id: `vs_${ver.code}_${book.book_order}_${chapter}_${nv.verse}`,
-                    verse: nv.verse,
-                    text: nv.text,
-                  }));
-                  if (existingSnap.exists()) {
-                    await updateDoc(cloudRef, {
-                      verses: formatted,
-                      isActive: true,
-                      updatedAt: serverTimestamp(),
-                    });
-                  } else {
-                    await setDoc(cloudRef, {
-                      chapterKey: cloudDocId,
-                      versionId: ver.id,
-                      versionCode: ver.code,
-                      bookId: book.id,
-                      bookOrder: book.book_order,
-                      chapter,
-                      verses: formatted,
-                      isActive: true,
-                      ownerId: fbUser.uid,
-                      updatedAt: serverTimestamp(),
-                    });
-                  }
-                }
-              } catch {
-                // Non-fatal if user has view-only role
-              }
-            }
           } else {
             offlineFallback = true;
           }
@@ -3584,16 +3555,27 @@ export async function handleCloudApiRequest<T = any>(url: string, options: Reque
     try {
       const ref = doc(db, 'bibleChapters', cloudDocId);
       const snap = await getDoc(ref);
-      const existingVerses: any[] = snap.exists() && Array.isArray(snap.data()?.verses)
-        ? [...snap.data()!.verses]
-        : [];
-      const idx = existingVerses.findIndex((v) => Number(v.verse) === verseNum);
-      if (idx >= 0) {
-        existingVerses[idx] = { id: existingVerses[idx].id || verseId, verse: verseNum, text };
-      } else {
-        existingVerses.push({ id: verseId, verse: verseNum, text });
+      const baseChapter = (await getCachedBibleChapter(ver.code, book.book_order, chapter)) || [];
+      const mergedMap = new Map<number, { id: string; verse: number; text: string }>();
+      for (const bv of baseChapter) {
+        mergedMap.set(Number(bv.verse), {
+          id: `vs_${ver.code}_${book.book_order}_${chapter}_${bv.verse}`,
+          verse: Number(bv.verse),
+          text: String(bv.text || ''),
+        });
       }
-      existingVerses.sort((a, b) => Number(a.verse) - Number(b.verse));
+      if (snap.exists() && Array.isArray(snap.data()?.verses)) {
+        for (const cv of snap.data()!.verses) {
+          const vNum = Number(cv.verse);
+          mergedMap.set(vNum, {
+            id: cv.id || `vs_${ver.code}_${book.book_order}_${chapter}_${vNum}`,
+            verse: vNum,
+            text: String(cv.text || ''),
+          });
+        }
+      }
+      mergedMap.set(verseNum, { id: verseId, verse: verseNum, text });
+      const existingVerses = Array.from(mergedMap.values()).sort((a, b) => a.verse - b.verse);
 
       if (snap.exists()) {
         await updateDoc(ref, {
@@ -3643,10 +3625,29 @@ export async function handleCloudApiRequest<T = any>(url: string, options: Reque
       const { versions, books } = buildBibleCatalogLists();
       const ver = versions.find((v) => v.code === verCode);
       const book = books.find((b) => b.version_id === ver?.id && b.book_order === bookOrder);
-      const curList: any[] = snap.exists() && Array.isArray(snap.data()?.verses) ? [...snap.data()!.verses] : [];
+      const baseChapter = (await getCachedBibleChapter(verCode, bookOrder, chapter)) || [];
+      const mergedMap = new Map<number, { id: string; verse: number; text: string }>();
+      for (const bv of baseChapter) {
+        mergedMap.set(Number(bv.verse), {
+          id: `vs_${verCode}_${bookOrder}_${chapter}_${bv.verse}`,
+          verse: Number(bv.verse),
+          text: String(bv.text || ''),
+        });
+      }
+      if (snap.exists() && Array.isArray(snap.data()?.verses)) {
+        for (const cv of snap.data()!.verses) {
+          const vNum = Number(cv.verse);
+          mergedMap.set(vNum, {
+            id: cv.id || `vs_${verCode}_${bookOrder}_${chapter}_${vNum}`,
+            verse: vNum,
+            text: String(cv.text || ''),
+          });
+        }
+      }
 
       if (method === 'DELETE') {
-        const nextList = curList.filter((v) => Number(v.verse) !== verseNum && v.id !== verseId);
+        mergedMap.delete(verseNum);
+        const nextList = Array.from(mergedMap.values()).sort((a, b) => a.verse - b.verse);
         if (snap.exists()) {
           await updateDoc(ref, { verses: nextList, updatedAt: serverTimestamp() });
         }
@@ -3657,13 +3658,8 @@ export async function handleCloudApiRequest<T = any>(url: string, options: Reque
 
       const nextText = String(jsonBody.text || '').trim().slice(0, 2000);
       if (!nextText) throw new ApiError('El texto no puede estar vacío.', 400);
-      const idx = curList.findIndex((v) => Number(v.verse) === verseNum || v.id === verseId);
-      if (idx >= 0) {
-        curList[idx] = { ...curList[idx], verse: verseNum, text: nextText };
-      } else {
-        curList.push({ id: verseId, verse: verseNum, text: nextText });
-      }
-      curList.sort((a, b) => Number(a.verse) - Number(b.verse));
+      mergedMap.set(verseNum, { id: verseId, verse: verseNum, text: nextText });
+      const curList = Array.from(mergedMap.values()).sort((a, b) => a.verse - b.verse);
 
       if (snap.exists()) {
         await updateDoc(ref, { verses: curList.slice(0, 200), isActive: true, updatedAt: serverTimestamp() });
