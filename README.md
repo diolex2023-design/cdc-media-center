@@ -1,15 +1,16 @@
 # CDC Media Center — Casa de Campeones
 
-Plataforma audiovisual **local-first** y de gestión eclesiástica con consola de operador, pantalla de proyección, capa transparente para OBS, pantalla de tarima y doble reproductor de audio sincronizados en tiempo real.
+Plataforma audiovisual **local-first** y de gestión eclesiástica con consola de operador, pantalla de proyección, capa transparente para OBS, pantalla de tarima y reproductor de audio sincronizados en tiempo real.
 
 ## Requisitos
 
 - **Node.js 20+** (incluye `npm`)
-- **Opcional**: `libreoffice` y `pdftoppm` en el sistema si se importan presentaciones PDF/PPTX que requieran rasterizado externo
+- **Opcional**: `libreoffice` y `gs` (Ghostscript) en el sistema para importar archivos PDF o `.ppt` antiguos en el servidor Node
+- **Opcional**: Java JRE si deseas ejecutar las pruebas del emulador local de Firebase Firestore
 
 ## Instalación y uso local
 
-1. Clona el repositorio e instala dependencias:
+1. Clona el repositorio e instala dependencias limpiamente:
 
 ```bash
 npm install
@@ -36,6 +37,24 @@ npm start
 
 La aplicación quedará disponible en `http://localhost:3000`.
 
+## Calidad, Lint y Pruebas Automáticas
+
+El proyecto incluye verificación estática, pruebas unitarias (RBAC, sanitizadores en vivo e importador PPTX/PDF) y pruebas de seguridad de reglas Firestore (ejecutadas también automáticamente en `.github/workflows/ci.yml`):
+
+```bash
+# Verificación TypeScript y reglas de seguridad Firestore
+npm run lint
+
+# Todas las pruebas automatizadas (unitarias + validaciones estáticas de reglas)
+npm test
+
+# Suite de seguridad de Firestore (incluye los ataques de security_spec.md)
+npm run test:rules
+
+# Con emulador de Firestore activo (requiere Java + Firebase CLI):
+firebase emulators:exec --only firestore "npm run test:rules"
+```
+
 ## Pantallas de salida
 
 - **Consola principal**: `/`
@@ -44,19 +63,26 @@ La aplicación quedará disponible en `http://localhost:3000`.
 - **Pantalla de tarima**: `/stage` (también `/?screen=stage`)
 - **Audio secundario**: `/audio/secondary` (también `/?screen=audio-secondary`)
 
-## Despliegue en Vercel
+## Arquitectura modular
 
-El proyecto está adaptado para ejecutarse directamente en Vercel con persistencia y sincronización **entre cualquier navegador y dispositivo**:
+- `shared/`: Tipos compartidos, catálogo bíblico, matriz RBAC (`permissions.ts`), sanitizadores de estado en vivo (`liveSanitizers.ts`) y fondos/URLs (`mediaSanitizers.ts`).
+- `server/`: Servidor Fastify (`server.ts`), API REST (`routes.ts`), WebSocket en vivo (`realtime.ts`), SQLite (`database.service.ts`) e importador PPTX/PDF (`presentation-importer.ts`).
+- `src/services/cloud/`: Cliente Firebase Cloud Firestore/Auth modularizado (`authBootstrap.ts`, `liveBroadcast.ts`, `bibles.ts`, `mediaStorage.ts`, `contentRoutes.ts`, `adminRoutes.ts`).
+- `src/services/standalone/`: Modo web autónomo por dominio (`seed.ts`, `storage.ts`, `live.ts`, `contentRoutes.ts`, `adminRoutes.ts`).
+- `src/components/modules/live/` y `src/components/modules/library/`: Módulos de consola separados por dominio y cargados bajo demanda (`React.lazy`).
+- `public/bibles/`: Biblias empaquetadas en `.json.gz`; al iniciar se precarga únicamente la traducción activa y el resto bajo demanda.
 
-1. **Modo Nube Multi-Navegador (Firebase Auth + Cloud Firestore + Vercel Serverless)**:
-   - En Vercel (con `VITE_DATA_MODE=firebase` o `auto` sin `VITE_API_BASE_URL`), la aplicación detecta la configuración de `VITE_FIREBASE_*` o `firebase-applet-config.json` y activa directamente **Google Sign-In + Cloud Firestore**.
-   - Todos los integrantes del ministerio pueden ingresar desde Chrome, Edge, Safari o dispositivos móviles con su cuenta de Google y compartir usuarios, roles, canciones, presentaciones (`.pptx` directo en navegador), biblias, imágenes, videos por URL/YouTube/Google Drive, eventos, plantillas OBS, listas de audio y **proyección en vivo en tiempo real** (`/projection`, `/obs/lyrics`, `/stage`, `/audio/secondary`).
-   - Las funciones Serverless en `/api/health`, `/api/bibles/chapter` y `/api/media/youtube/search` corren nativamente en Vercel.
-   - **Nota importante para Vercel**: agrega tu dominio `tu-proyecto.vercel.app` en Firebase Console → Authentication → Settings → **Authorized domains** para permitir el inicio de sesión con Google desde tu dominio de producción.
+## Despliegue en Vercel y Checklist de Firebase
 
-2. **Modo con Backend Node propio (opcional)**:
-   - En desarrollo o red local (`npm run dev` / `npm start`), Fastify + SQLite + WebSocket siguen funcionando automáticamente sin cambios.
-   - Si además deseas subir archivos de video/audio locales pesados (>480 KB) a disco o rasterizar PDF/PPT antiguos con LibreOffice desde un VPS/Railway, define `VITE_API_BASE_URL` en Vercel y `CORS_ORIGIN=https://tu-proyecto.vercel.app` en el servidor Node. Si dicho servidor estuviera caído en modo `auto`, la app cambia automáticamente a Firebase Cloud Firestore.
+1. **Primer Administrador Dinámico (sin correos fijos)**:
+   - Al abrir la app en modo Firebase por primera vez, el primer usuario verificado que reclame `/settings/public_bootstrap` crea su entrada en `/admins/{uid}` y `/users/{uid}` con rol `admin_total`. No hay correos personales quemados en el código ni en las reglas.
+2. **Checklist de Seguridad en Firebase Console / Google Cloud**:
+   - **Authentication → Settings → Authorized domains**: confirma que tu dominio `*.vercel.app` y cualquier dominio propio estén agregados.
+   - **Google Cloud Console → APIs & Services → Credentials**: restringe la `apiKey` web por HTTP referrers (`https://tu-proyecto.vercel.app/*`, `http://localhost:3000/*`).
+   - **Firestore & Storage Rules**: nunca uses modo abierto (`allow read, write: if true`). Mantén `firestore.rules` y `storage.rules` desplegados.
+3. **Modo Nube vs Servidor Node**:
+   - En Vercel (`VITE_DATA_MODE=firebase` o `auto` sin `VITE_API_BASE_URL`), la app usa Firebase Auth + Firestore + Storage y funciones serverless en `/api/health`, `/api/bibles/chapter` y `/api/media/youtube/search`.
+   - En red local o VPS con Node (`npm start`), Fastify + SQLite + WebSocket siguen activos con sincronización completa.
 
 ## Variables de entorno
 

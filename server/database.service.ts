@@ -2,8 +2,15 @@ import Database from 'better-sqlite3';
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
-import type { AppModule, PermissionAction, RoleSlug } from '../shared/types';
 import { BIBLE_VERSIONS_CATALOG, CANONICAL_BIBLE_BOOKS } from '../shared/bibleCatalog';
+import {
+  DEFAULT_SANCTUARY_BACKDROP_URL,
+  PRAYER_SANCTUARY_BACKDROP_URL,
+  PRESENTATION_SANCTUARY_BACKDROP_URL,
+  SANCTUARY_BACKDROP_PRESETS,
+  SCRIPTURE_SANCTUARY_BACKDROP_URL,
+} from '../shared/mediaSanitizers';
+import { ALL_ACTIONS, ALL_MODULES, buildRoleSeedSpecs } from '../shared/permissions';
 import { encryptSecret } from './crypto';
 import {
   type AuditLogRow,
@@ -97,30 +104,6 @@ export interface DatabaseServiceOptions {
 
 export const nowIso = (): string => new Date().toISOString();
 export const uuid = (): string => crypto.randomUUID();
-
-const ALL_MODULES: AppModule[] = [
-  'dashboard',
-  'songs',
-  'bibles',
-  'presentations',
-  'images',
-  'videos',
-  'audio',
-  'youtube',
-  'drive',
-  'events',
-  'ministries',
-  'users',
-  'roles',
-  'projection',
-  'obs',
-  'stage',
-  'sync',
-  'settings',
-  'audit',
-];
-
-const ALL_ACTIONS: PermissionAction[] = ['view', 'create', 'edit', 'delete', 'operate', 'approve'];
 
 const ALLOWED_ENTITY_MAP = new Map(SQLITE_ENTITY_REGISTRY.map((spec) => [spec.table as DatabaseEntityName, spec]));
 
@@ -835,89 +818,13 @@ export class DatabaseService {
         }
       }
 
-      // 2. Seed 7 Roles from Specification v1.1 Section 7
-      const rolesData: { slug: RoleSlug; name: string; desc: string; grants: string[] }[] = [
-        {
-          slug: 'admin_total',
-          name: 'Administrador total',
-          desc: 'Control absoluto de todos los módulos, seguridad, respaldos, roles y operación en vivo.',
-          grants: ALL_MODULES.flatMap((m) => ALL_ACTIONS.map((a) => `${m}:${a}`)),
-        },
-        {
-          slug: 'admin_limitado',
-          name: 'Administrador limitado',
-          desc: 'Gestión operativa y administrativa sin acceso a alteración de roles críticos ni auditoría.',
-          grants: ALL_MODULES.filter((m) => m !== 'roles' && m !== 'settings').flatMap((m) =>
-            ALL_ACTIONS.map((a) => `${m}:${a}`)
-          ),
-        },
-        {
-          slug: 'moderador',
-          name: 'Moderador',
-          desc: 'Aprueba eventos, revisa bibliotecas, coordina ministerios y supervisa contenidos.',
-          grants: [
-            'dashboard:view', 'songs:view', 'songs:create', 'songs:edit', 'songs:approve',
-            'bibles:view', 'presentations:view', 'presentations:edit', 'presentations:approve',
-            'images:view', 'videos:view', 'audio:view', 'youtube:view', 'drive:view',
-            'events:view', 'events:create', 'events:edit', 'events:approve',
-            'ministries:view', 'ministries:edit', 'stage:view', 'stage:operate',
-          ],
-        },
-        {
-          slug: 'pastor',
-          name: 'Pastor',
-          desc: 'Consulta eventos, Biblias, presentaciones, notas y usa Pantalla de Tarima con perfil pastoral.',
-          grants: [
-            'dashboard:view', 'songs:view', 'bibles:view', 'bibles:operate',
-            'presentations:view', 'presentations:create', 'presentations:edit',
-            'events:view', 'events:approve', 'ministries:view',
-            'stage:view', 'stage:operate',
-          ],
-        },
-        {
-          slug: 'lider_ministerio',
-          name: 'Líder de ministerio',
-          desc: 'Administra su ministerio, equipo, canciones y planifica servicios asignados.',
-          grants: [
-            'dashboard:view', 'songs:view', 'songs:create', 'songs:edit',
-            'bibles:view', 'presentations:view', 'presentations:create', 'presentations:edit',
-            'images:view', 'images:create', 'videos:view', 'audio:view', 'youtube:view',
-            'events:view', 'events:create', 'events:edit', 'ministries:view', 'ministries:edit',
-            'stage:view',
-          ],
-        },
-        {
-          slug: 'operador_audiovisual',
-          name: 'Operador audiovisual',
-          desc: 'Opera proyección, Transmisión OBS, Pantalla de Tarima, mensajes a tarima y doble reproductor de audio.',
-          grants: [
-            'dashboard:view',
-            'songs:view', 'songs:create', 'songs:edit', 'songs:operate',
-            'bibles:view', 'bibles:operate',
-            'presentations:view', 'presentations:create', 'presentations:edit', 'presentations:operate',
-            'images:view', 'images:create', 'images:operate',
-            'videos:view', 'videos:create', 'videos:operate',
-            'audio:view', 'audio:create', 'audio:operate',
-            'youtube:view', 'youtube:create', 'youtube:operate',
-            'drive:view', 'drive:operate',
-            'events:view', 'events:operate',
-            'projection:view', 'projection:operate',
-            'obs:view', 'obs:edit', 'obs:operate',
-            'stage:view', 'stage:operate',
-            'sync:view', 'sync:operate',
-          ],
-        },
-        {
-          slug: 'colaborador',
-          name: 'Colaborador',
-          desc: 'Prepara letras, diapositivas y consulta servicios sin alterar configuraciones en vivo.',
-          grants: [
-            'dashboard:view', 'songs:view', 'songs:create',
-            'bibles:view', 'presentations:view', 'presentations:create',
-            'images:view', 'events:view', 'ministries:view', 'stage:view',
-          ],
-        },
-      ];
+      // 2. Seed 7 Roles from shared permission catalog
+      const rolesData = buildRoleSeedSpecs().map((r) => ({
+        slug: r.slug,
+        name: r.name,
+        desc: r.description,
+        grants: r.grants,
+      }));
 
       const insertRole = this.connection.prepare(
         `INSERT INTO Roles (id, slug, name, description, is_system, created_at, updated_at) VALUES (?, ?, ?, ?, 1, ?, ?)`
@@ -948,22 +855,21 @@ export class DatabaseService {
       insertMin.run(minYouthId, 'Jóvenes Casa de Campeones', 'Reuniones juveniles, discipulado y eventos especiales.', '#10B981', ts, ts);
       insertMin.run(minPastoralId, 'Ministerio Pastoral', 'Predicación, consejería y dirección espiritual de la iglesia.', '#8B5CF6', ts, ts);
 
-      // 4. Seed Bundled Gemini Backdrops & Media Assets
-      const bgWorship = '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku_089a0741.jfif';
-      const bgCyan = '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku__1__e4f6adaf.jfif';
-      const bgScripture = '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku__2__c2145bbb.jfif';
-      const bgWelcome = '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku_089a0741.jfif';
-      const bgPrayer = '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku__3__7f1715bc.jfif';
+      // 4. Seed Bundled Sanctuary Backdrops & Media Assets
+      const bgWorship = DEFAULT_SANCTUARY_BACKDROP_URL;
+      const bgCyan = PRESENTATION_SANCTUARY_BACKDROP_URL;
+      const bgScripture = SCRIPTURE_SANCTUARY_BACKDROP_URL;
+      const bgWelcome = DEFAULT_SANCTUARY_BACKDROP_URL;
+      const bgPrayer = PRAYER_SANCTUARY_BACKDROP_URL;
 
       const insertMedia = this.connection.prepare(
         `INSERT INTO MediaAssets (id, title, media_type, source_type, url, mime_type, duration_sec, category, tags, youtube_id, offline_cached, created_at, updated_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`
       );
 
-      insertMedia.run('media_bg_cielo_lago_nocturno', 'Cielo Nocturno y Lago', 'image', 'local', bgWorship, 'image/jpeg', 0, 'fondos', 'noche,lago,montanas,adoracion,cielo', '', ts, ts);
-      insertMedia.run('media_bg_via_lactea_montanas', 'Vía Láctea en las Montañas', 'image', 'local', bgCyan, 'image/jpeg', 0, 'fondos', 'estrellas,via lactea,montanas,adoracion', '', ts, ts);
-      insertMedia.run('media_bg_oceano_amanecer', 'Océano al Amanecer', 'image', 'local', bgScripture, 'image/jpeg', 0, 'oracion', 'oceano,amanecer,oracion,calma', '', ts, ts);
-      insertMedia.run('media_bg_destellos_dorados_bokeh', 'Destellos Dorados Bokeh', 'image', 'local', bgPrayer, 'image/jpeg', 0, 'fondos', 'bokeh,dorado,azul,adoracion', '', ts, ts);
+      for (const bg of SANCTUARY_BACKDROP_PRESETS) {
+        insertMedia.run(bg.id, bg.title, 'image', 'local', bg.url, 'image/jpeg', 0, bg.category, bg.tags, '', ts, ts);
+      }
 
       insertMedia.run(
         uuid(),
@@ -1681,57 +1587,34 @@ export class DatabaseService {
   }
 
   public ensureCustomBackgrounds(): void {
-    const existingFlag = this.connection
-      .prepare(`SELECT id FROM Settings WHERE key = 'custom_backgrounds_v1' AND deleted_at IS NULL LIMIT 1`)
-      .get();
-    if (existingFlag) return;
-
     const ts = nowIso();
-    const presets = [
-      {
-        id: 'media_bg_cielo_lago_nocturno',
-        title: 'Cielo Nocturno y Lago',
-        url: '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku_089a0741.jfif',
-        category: 'fondos',
-        tags: 'noche,lago,montanas,adoracion,cielo',
-      },
-      {
-        id: 'media_bg_via_lactea_montanas',
-        title: 'Vía Láctea en las Montañas',
-        url: '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku__1__e4f6adaf.jfif',
-        category: 'fondos',
-        tags: 'estrellas,via lactea,montanas,adoracion',
-      },
-      {
-        id: 'media_bg_oceano_amanecer',
-        title: 'Océano al Amanecer',
-        url: '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku__2__c2145bbb.jfif',
-        category: 'oracion',
-        tags: 'oceano,amanecer,oracion,calma',
-      },
-      {
-        id: 'media_bg_destellos_dorados_bokeh',
-        title: 'Destellos Dorados Bokeh',
-        url: '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku__3__7f1715bc.jfif',
-        category: 'fondos',
-        tags: 'bokeh,dorado,azul,adoracion',
-      },
-    ];
+    const presets = SANCTUARY_BACKDROP_PRESETS;
 
+    const findById = this.connection.prepare(
+      `SELECT id, url FROM MediaAssets WHERE id = ? AND deleted_at IS NULL LIMIT 1`
+    );
     const findByUrl = this.connection.prepare(
       `SELECT id FROM MediaAssets WHERE url = ? AND deleted_at IS NULL LIMIT 1`
+    );
+    const updateUrl = this.connection.prepare(
+      `UPDATE MediaAssets SET url = ?, mime_type = 'image/jpeg', updated_at = ? WHERE id = ?`
     );
     const insertMedia = this.connection.prepare(
       `INSERT OR IGNORE INTO MediaAssets (id, title, media_type, source_type, url, mime_type, duration_sec, category, tags, youtube_id, offline_cached, created_at, updated_at)
        VALUES (?, ?, 'image', 'local', ?, 'image/jpeg', 0, ?, ?, '', 1, ?, ?)`
     );
     const insertSetting = this.connection.prepare(
-      `INSERT OR IGNORE INTO Settings (id, key, value_encrypted, is_secret, description, created_at, updated_at) VALUES (?, 'custom_backgrounds_v1', 'seeded', 0, 'Fondos personalizados CDC incluidos', ?, ?)`
+      `INSERT OR REPLACE INTO Settings (id, key, value_encrypted, is_secret, description, created_at, updated_at) VALUES (?, 'custom_backgrounds_v2', 'seeded', 0, 'Fondos personalizados CDC incluidos', ?, ?)`
     );
 
     this.transaction(() => {
       for (const bg of presets) {
-        if (!findByUrl.get(bg.url)) {
+        const existingById = findById.get(bg.id) as { id: string; url: string } | undefined;
+        if (existingById) {
+          if (existingById.url !== bg.url) {
+            updateUrl.run(bg.url, ts, bg.id);
+          }
+        } else if (!findByUrl.get(bg.url)) {
           insertMedia.run(bg.id, bg.title, bg.url, bg.category, bg.tags, ts, ts);
         }
       }

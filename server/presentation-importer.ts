@@ -54,6 +54,15 @@ function asArray<T>(v: T | T[] | undefined | null): T[] {
   return Array.isArray(v) ? v : [v];
 }
 
+function extractRunText(run: any): string {
+  const t = run?.['a:t'];
+  if (typeof t === 'string' || typeof t === 'number') return String(t);
+  if (t && typeof t === 'object' && (typeof t['#text'] === 'string' || typeof t['#text'] === 'number')) {
+    return String(t['#text']);
+  }
+  return '';
+}
+
 function escapeXml(str: string): string {
   return String(str)
     .replace(/&/g, '&amp;')
@@ -734,7 +743,7 @@ export async function importPptxSlides(buffer: Buffer, originalName: string): Pr
               );
               const paras = asArray(cell?.['a:txBody']?.['a:p']);
               const txt = paras
-                .map((p: any) => asArray(p?.['a:r']).map((r: any) => String(r?.['a:t'] ?? '')).join(''))
+                .map((p: any) => asArray(p?.['a:r']).map((r: any) => extractRunText(r)).join(''))
                 .filter(Boolean)
                 .join(' ');
               if (txt) {
@@ -863,7 +872,7 @@ export async function importPptxSlides(buffer: Buffer, originalName: string): Pr
             const plainParagraph =
               bulletChar +
               runs
-                .map((r: any) => (typeof r?.['a:t'] === 'string' || typeof r?.['a:t'] === 'number' ? String(r['a:t']) : ''))
+                .map((r: any) => extractRunText(r))
                 .join('');
 
             if (!plainParagraph.trim()) {

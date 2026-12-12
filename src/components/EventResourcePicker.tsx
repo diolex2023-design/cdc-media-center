@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { AlignLeft, Check, LayoutGrid, Plus, Search, Trash2, Upload } from 'lucide-react';
+import { DEFAULT_SANCTUARY_BACKDROP_URL, PRESENTATION_SANCTUARY_BACKDROP_URL } from '../../shared/mediaSanitizers';
 import { apiFetch, resolveAssetUrl, uploadMediaWithProgress } from '../services/api';
 import type { MediaTransferProgress } from '../services/mediaOfflineCache';
 import { EditableSongSection, plainTextToSections, sectionsToPlainText } from '../utils/songLyrics';
@@ -119,7 +120,7 @@ export const EventResourcePicker: React.FC<EventResourcePickerProps> = ({
           musical_key: songKey.trim() || 'G',
           bpm: 72,
           category: 'Adoración',
-          background_url: '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku_089a0741.jfif',
+          background_url: DEFAULT_SANCTUARY_BACKDROP_URL,
           sections,
         }),
       });
@@ -155,7 +156,7 @@ export const EventResourcePicker: React.FC<EventResourcePickerProps> = ({
         title: rawSlides.length > 1 ? `Diapositiva ${idx + 1}` : presTitle.trim(),
         body,
         notes: '',
-        background_url: '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku__1__e4f6adaf.jfif',
+        background_url: PRESENTATION_SANCTUARY_BACKDROP_URL,
         layout_type: 'center',
       }));
 
@@ -213,7 +214,7 @@ export const EventResourcePicker: React.FC<EventResourcePickerProps> = ({
       await onRefreshLibrary();
       await onAddResource(
         mediaType,
-        res.id,
+        String(res.id || ''),
         res.title || cleanTitle,
         mediaType === 'image' ? 'Imagen' : 'Video'
       );

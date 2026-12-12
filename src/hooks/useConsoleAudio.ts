@@ -191,9 +191,10 @@ export function useConsoleAudio(
             `«${created.title}» se guardó listo para reproducir en este equipo (los archivos mayores a 50 MB no se replican en Firestore sin activar Firebase Storage).`
           );
         }
+        const cleanTitle = created.title || file.name.replace(/\.[^.]+$/, '');
         const newTrack: AudioTrackItem = {
-          id: created.id,
-          title: created.title,
+          id: String(created.id || `track-${Date.now()}`),
+          title: cleanTitle,
           artist:
             created.cloud_fallback_mode === 'local_only'
               ? 'Solo este navegador'
@@ -201,7 +202,7 @@ export function useConsoleAudio(
               ? 'Firebase Nube'
               : 'Archivo Local',
           category: 'general',
-          url: created.url,
+          url: String(created.url || ''),
           durationSec: Math.max(1, Number(created.duration_sec || 180)),
         };
         const curQueue = primaryRef.current?.queue || [];

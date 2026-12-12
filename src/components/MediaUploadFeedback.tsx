@@ -1,9 +1,11 @@
 import React, { useState } from 'react';
 import { Check, Copy, ExternalLink, HardDriveUpload, Info, Link2, ShieldAlert, X } from 'lucide-react';
 import { FIREBASE_STORAGE_RULES_TEMPLATE, firebaseRuntimeConfig } from '../services/firebaseClient';
+import { isVideoAssetUrl } from '../../shared/mediaSanitizers';
 import {
   formatBytesCompact,
   LOCAL_ONLY_MEDIA_PREFIX,
+  useResolvedOfflineMediaInfo,
   useResolvedOfflineMediaUrl,
   type MediaTransferProgress,
 } from '../services/mediaOfflineCache';
@@ -257,3 +259,53 @@ export const ResolvedMediaVideo = React.forwardRef<HTMLVideoElement, ResolvedMed
   }
 );
 ResolvedMediaVideo.displayName = 'ResolvedMediaVideo';
+
+export const ResolvedMediaBackdrop: React.FC<{
+  src?: string | null;
+  assetId?: string | null;
+  mediaType?: 'image' | 'video' | string | null;
+  alt: string;
+  className?: string;
+  style?: React.CSSProperties;
+}> = ({ src, assetId, mediaType, alt, className = '', style }) => {
+  const { url: resolvedSrc, mimeType } = useResolvedOfflineMediaInfo(src, assetId);
+  const isVideo =
+    mediaType === 'video' ||
+    Boolean(mimeType && mimeType.toLowerCase().startsWith('video/')) ||
+    isVideoAssetUrl(src, mediaType);
+
+  if (!resolvedSrc) {
+    return (
+      <div
+        className={`bg-gradient-to-br from-[#0B0F17] via-[#121826] to-[#0B0F17] ${className}`}
+        style={style}
+      />
+    );
+  }
+
+  if (isVideo) {
+    return (
+      <video
+        src={resolvedSrc}
+        autoPlay
+        loop
+        muted
+        playsInline
+        preload="metadata"
+        aria-label={alt}
+        className={className}
+        style={style}
+      />
+    );
+  }
+
+  return (
+    <img
+      src={resolvedSrc}
+      alt={alt}
+      referrerPolicy="no-referrer"
+      className={className}
+      style={style}
+    />
+  );
+};

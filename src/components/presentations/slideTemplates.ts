@@ -1,3 +1,10 @@
+import {
+  DEFAULT_SANCTUARY_BACKDROP_URL,
+  PRAYER_SANCTUARY_BACKDROP_URL,
+  PRESENTATION_SANCTUARY_BACKDROP_URL,
+  SANCTUARY_BACKDROP_PRESETS,
+  SCRIPTURE_SANCTUARY_BACKDROP_URL,
+} from '../../../shared/mediaSanitizers';
 import type {
   SlideCanvasData,
   SlideImageElement,
@@ -15,28 +22,11 @@ export interface SlideTemplatePreset {
   build: () => SlideCanvasData;
 }
 
-export const SANCTUARY_BACKDROPS = [
-  {
-    id: 'cielo-lago-nocturno',
-    label: 'Cielo Nocturno y Lago',
-    url: '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku_089a0741.jfif',
-  },
-  {
-    id: 'via-lactea-montanas',
-    label: 'Vía Láctea en las Montañas',
-    url: '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku__1__e4f6adaf.jfif',
-  },
-  {
-    id: 'oceano-amanecer',
-    label: 'Océano al Amanecer',
-    url: '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku__2__c2145bbb.jfif',
-  },
-  {
-    id: 'destellos-dorados-bokeh',
-    label: 'Destellos Dorados Bokeh',
-    url: '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku__3__7f1715bc.jfif',
-  },
-];
+export const SANCTUARY_BACKDROPS = SANCTUARY_BACKDROP_PRESETS.map((b) => ({
+  id: b.id.replace('media_bg_', '').replace(/_/g, '-'),
+  label: b.title,
+  url: b.url,
+}));
 
 export function makeElementId(prefix = 'el'): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
@@ -268,7 +258,7 @@ export const SLIDE_TEMPLATES_16_9: SlideTemplatePreset[] = [
       height: 1080,
       background: {
         type: 'image',
-        imageUrl: '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku__1__e4f6adaf.jfif',
+        imageUrl: PRESENTATION_SANCTUARY_BACKDROP_URL,
         overlayDarkness: 58,
       },
       elements: [
@@ -344,7 +334,7 @@ export const SLIDE_TEMPLATES_16_9: SlideTemplatePreset[] = [
       height: 1080,
       background: {
         type: 'image',
-        imageUrl: '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku__2__c2145bbb.jfif',
+        imageUrl: SCRIPTURE_SANCTUARY_BACKDROP_URL,
         overlayDarkness: 60,
       },
       elements: [
@@ -518,7 +508,7 @@ export const SLIDE_TEMPLATES_16_9: SlideTemplatePreset[] = [
       },
       elements: [
         createImageElement(
-          '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku_089a0741.jfif',
+          DEFAULT_SANCTUARY_BACKDROP_URL,
           {
             name: 'Fotografía lateral',
             x: 90,
@@ -611,7 +601,7 @@ export const SLIDE_TEMPLATES_16_9: SlideTemplatePreset[] = [
       height: 1080,
       background: {
         type: 'image',
-        imageUrl: '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku__3__7f1715bc.jfif',
+        imageUrl: PRAYER_SANCTUARY_BACKDROP_URL,
         overlayDarkness: 30,
       },
       elements: [

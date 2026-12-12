@@ -8,6 +8,7 @@ import {
   verifySessionToken,
 } from './crypto';
 import { db, nowIso, uuid, writeAuditLog } from './db';
+import { userHasPermission } from '../shared/permissions';
 import {
   MODULE_LABELS_ES,
   PERMISSION_ACTION_LABELS_ES,
@@ -16,6 +17,8 @@ import {
   type RoleSlug,
   type UserSessionInfo,
 } from '../shared/types';
+
+export { userHasPermission };
 
 export interface AuthenticatedRequest extends FastifyRequest {
   currentUser?: UserSessionInfo;
@@ -99,16 +102,6 @@ export function getUserSessionInfo(userId: string): UserSessionInfo | null {
   };
 }
 
-export function userHasPermission(
-  user: UserSessionInfo | null | undefined,
-  module: AppModule,
-  action: PermissionAction
-): boolean {
-  if (!user) return false;
-  if (user.roles.some((r) => r.slug === 'admin_total')) return true;
-  const actions = user.permissions[module] || [];
-  return actions.includes(action);
-}
 
 export function authenticateFromToken(authHeader?: string): UserSessionInfo | null {
   if (!authHeader || !authHeader.startsWith('Bearer ')) return null;

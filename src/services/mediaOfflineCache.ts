@@ -24,8 +24,9 @@ const DB_NAME = 'cdc_media_blobs_db';
 const DB_VERSION = 1;
 const STORE_NAME = 'blobs';
 
-// In-memory object URL registry keyed by asset id AND canonical URL
+// In-memory object URL & MIME registry keyed by asset id AND canonical URL
 const memoryObjectUrlMap = new Map<string, string>();
+const memoryObjectMimeMap = new Map<string, string>();
 const knownOfflineUrls = new Set<string>();
 const knownOfflineIds = new Set<string>();
 const inFlightCloudHydrations = new Map<string, Promise<string | null>>();
@@ -104,7 +105,12 @@ export async function extractMediaDurationSec(
   }
 }
 
-function registerMemoryBlobUrl(id: string, url: string, blob: Blob): string {
+function registerMemoryBlobUrl(id: string, url: string, blob: Blob, mimeType?: string): string {
+  const effectiveMime = mimeType || blob.type || '';
+  if (effectiveMime) {
+    memoryObjectMimeMap.set(id, effectiveMime);
+    if (url) memoryObjectMimeMap.set(url, effectiveMime);
+  }
   const prevById = memoryObjectUrlMap.get(id);
   if (prevById) {
     knownOfflineIds.add(id);
@@ -122,6 +128,18 @@ function registerMemoryBlobUrl(id: string, url: string, blob: Blob): string {
     knownOfflineUrls.add(url);
   }
   return objectUrl;
+}
+
+export function getCachedOfflineMimeSync(urlOrId?: string | null): string | null {
+  if (!urlOrId) return null;
+  const trimmed = String(urlOrId).trim();
+  const direct = memoryObjectMimeMap.get(trimmed);
+  if (direct) return direct;
+  const virtualId = extractVirtualMediaId(trimmed);
+  if (virtualId) {
+    return memoryObjectMimeMap.get(virtualId) || null;
+  }
+  return null;
 }
 
 export function getCachedOfflineUrlSync(urlOrId?: string | null): string | null {
@@ -209,7 +227,7 @@ export async function getOfflineBlobUrl(urlOrId?: string | null): Promise<string
   const virtualId = extractVirtualMediaId(key);
   const rec = (await getOfflineBlobRecord(key)) || (virtualId ? await getOfflineBlobRecord(virtualId) : null);
   if (!rec || !(rec.blob instanceof Blob)) return null;
-  return registerMemoryBlobUrl(rec.id, rec.url || key, rec.blob);
+  return registerMemoryBlobUrl(rec.id, rec.url || key, rec.blob, rec.mimeType);
 }
 
 export async function resolveCloudOrOfflineMediaUrl(
@@ -398,34 +416,40 @@ export async function deleteMediaBlobOffline(idOrUrl: string): Promise<void> {
   }
 }
 
-export function useResolvedOfflineMediaUrl(rawUrl?: string | null, assetId?: string | null): string {
+export function useResolvedOfflineMediaInfo(
+  rawUrl?: string | null,
+  assetId?: string | null
+): { url: string; mimeType: string | null } {
   const cleanUrl = String(rawUrl || '').trim();
   const cleanId = String(assetId || '').trim();
-  const [resolved, setResolved] = useState<string>(() => {
-    if (!cleanUrl && !cleanId) return '';
+  const [info, setInfo] = useState<{ url: string; mimeType: string | null }>(() => {
+    if (!cleanUrl && !cleanId) return { url: '', mimeType: null };
     const syncHit = getCachedOfflineUrlSync(cleanId) || getCachedOfflineUrlSync(cleanUrl);
-    if (syncHit) return syncHit;
-    if (isVirtualMediaUrl(cleanUrl)) return '';
-    return cleanUrl;
+    const syncMime = getCachedOfflineMimeSync(cleanId) || getCachedOfflineMimeSync(cleanUrl);
+    if (syncHit) return { url: syncHit, mimeType: syncMime };
+    if (isVirtualMediaUrl(cleanUrl)) return { url: '', mimeType: syncMime };
+    return { url: cleanUrl, mimeType: syncMime };
   });
 
   useEffect(() => {
     if (!cleanUrl && !cleanId) {
-      setResolved('');
+      setInfo({ url: '', mimeType: null });
       return;
     }
     const syncHit = getCachedOfflineUrlSync(cleanId) || getCachedOfflineUrlSync(cleanUrl);
+    const syncMime = getCachedOfflineMimeSync(cleanId) || getCachedOfflineMimeSync(cleanUrl);
     if (syncHit) {
-      setResolved(syncHit);
+      setInfo({ url: syncHit, mimeType: syncMime });
       return;
     }
-    setResolved(isVirtualMediaUrl(cleanUrl) ? '' : cleanUrl);
+    setInfo({ url: isVirtualMediaUrl(cleanUrl) ? '' : cleanUrl, mimeType: syncMime });
 
     let cancelled = false;
     (async () => {
       const hit = await resolveCloudOrOfflineMediaUrl(cleanUrl, cleanId);
-      if (!cancelled && hit) {
-        setResolved(hit);
+      const mime = getCachedOfflineMimeSync(cleanId) || getCachedOfflineMimeSync(cleanUrl);
+      if (!cancelled && (hit || mime)) {
+        setInfo({ url: hit || '', mimeType: mime });
       }
     })();
 
@@ -434,5 +458,9 @@ export function useResolvedOfflineMediaUrl(rawUrl?: string | null, assetId?: str
     };
   }, [cleanUrl, cleanId]);
 
-  return resolved;
+  return info;
+}
+
+export function useResolvedOfflineMediaUrl(rawUrl?: string | null, assetId?: string | null): string {
+  return useResolvedOfflineMediaInfo(rawUrl, assetId).url;
 }

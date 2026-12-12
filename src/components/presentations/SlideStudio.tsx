@@ -47,10 +47,12 @@ import {
 } from '../../../shared/types';
 import { apiFetch, resolveAssetUrl, uploadMediaWithProgress } from '../../services/api';
 import type { MediaTransferProgress } from '../../services/mediaOfflineCache';
+import { isVideoAssetUrl } from '../../../shared/mediaSanitizers';
 import {
   FirebaseStorageGuidePanel,
   LocalLargeMediaNoticePanel,
   MediaUploadProgressBar,
+  ResolvedMediaBackdrop,
   ResolvedMediaImg,
 } from '../MediaUploadFeedback';
 import { SlideCanvasRenderer } from './SlideCanvasRenderer';
@@ -163,6 +165,8 @@ export const SlideStudio: React.FC<SlideStudioProps> = ({
   const [showImportModal, setShowImportModal] = useState(false);
 
   const [mediaImages, setMediaImages] = useState<any[]>([]);
+  const [mediaVideos, setMediaVideos] = useState<any[]>([]);
+  const [bgPickerFilter, setBgPickerFilter] = useState<'all' | 'image' | 'video'>('all');
   const [uploadingImg, setUploadingImg] = useState(false);
   const [uploadProgress, setUploadProgress] = useState<MediaTransferProgress | null>(null);
   const [uploadFileName, setUploadFileName] = useState('');
@@ -191,13 +195,16 @@ export const SlideStudio: React.FC<SlideStudioProps> = ({
     [activeCanvas.elements, selectedElId]
   );
 
-  // Load media images for the Image Picker
+  // Load media images and videos for the Image/Background Picker
   const loadMediaImages = useCallback(async () => {
     try {
-      const res = await apiFetch('/api/media?type=image');
-      setMediaImages(Array.isArray(res) ? res : []);
+      const res = await apiFetch('/api/media');
+      const rows = Array.isArray(res) ? res : [];
+      setMediaImages(rows.filter((m: any) => m.media_type === 'image'));
+      setMediaVideos(rows.filter((m: any) => m.media_type === 'video'));
     } catch {
       setMediaImages([]);
+      setMediaVideos([]);
     }
   }, []);
 
@@ -446,17 +453,24 @@ export const SlideStudio: React.FC<SlideStudioProps> = ({
     setInspectorTab('props');
   };
 
-  const applyImageChoice = (url: string) => {
+  const applyImageChoice = (url: string, explicitMediaType?: 'image' | 'video') => {
+    const isVideo = explicitMediaType === 'video' || isVideoAssetUrl(url, explicitMediaType);
     if (showImagePicker === 'background') {
       updateActiveCanvas((c) => ({
         ...c,
         background: {
           ...c.background,
-          type: 'image',
-          imageUrl: url,
+          type: isVideo ? 'video' : 'image',
+          imageUrl: isVideo ? '' : url,
+          videoUrl: isVideo ? url : '',
           overlayDarkness: c.background.overlayDarkness ?? 40,
         },
       }));
+      commitSlides(
+        (prev) =>
+          prev.map((sl, idx) => (idx === activeSlideIdx ? { ...sl, background_url: url } : sl)),
+        false
+      );
     } else if (showImagePicker === 'element') {
       if (selectedElement && selectedElement.type === 'image') {
         handleElementChange(selectedElement.id, { src: url });
@@ -473,6 +487,7 @@ export const SlideStudio: React.FC<SlideStudioProps> = ({
   const handleUploadImageFromComputer = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    const isVideoFile = file.type.startsWith('video/') || isVideoAssetUrl(file.name);
     setUploadingImg(true);
     setSaveError('');
     setLocalOnlyNotice('');
@@ -491,7 +506,9 @@ export const SlideStudio: React.FC<SlideStudioProps> = ({
         );
       }
       await loadMediaImages();
-      if (uploaded?.url) applyImageChoice(uploaded.url);
+      if (uploaded?.url) {
+        applyImageChoice(uploaded.url, uploaded.media_type === 'video' || isVideoFile ? 'video' : 'image');
+      }
     } catch (err: any) {
       setSaveError(err?.message || 'Error al subir la imagen.');
       setStorageGuideRequired(Boolean(err?.storageSetupRequired));
@@ -1502,35 +1519,44 @@ export const SlideStudio: React.FC<SlideStudioProps> = ({
                       [
                         ['color', 'Color'],
                         ['gradient', 'Degradado'],
-                        ['image', 'Imagen'],
+                        ['image', 'Imagen / Video'],
                       ] as const
-                    ).map(([t, label]) => (
-                      <button
-                        key={t}
-                        type="button"
-                        onClick={() =>
-                          updateActiveCanvas((c) => ({
-                            ...c,
-                            background: {
-                              ...c.background,
-                              type: t,
-                              color: c.background.color || '#081635',
-                              gradientFrom: c.background.gradientFrom || '#081635',
-                              gradientTo: c.background.gradientTo || '#13203A',
-                              imageUrl:
-                                c.background.imageUrl || SANCTUARY_BACKDROPS[0].url,
-                            },
-                          }))
-                        }
-                        className={`py-1.5 rounded-md border text-[11px] font-semibold ${
-                          activeCanvas.background.type === t
-                            ? 'border-cyan-500 bg-cyan-500/15 text-white'
-                            : 'border-[#1E2942] bg-[#070B12] text-slate-300'
-                        }`}
-                      >
-                        {label}
-                      </button>
-                    ))}
+                    ).map(([t, label]) => {
+                      const isActiveType =
+                        t === 'image'
+                          ? activeCanvas.background.type === 'image' || activeCanvas.background.type === 'video'
+                          : activeCanvas.background.type === t;
+                      return (
+                        <button
+                          key={t}
+                          type="button"
+                          onClick={() =>
+                            updateActiveCanvas((c) => ({
+                              ...c,
+                              background: {
+                                ...c.background,
+                                type:
+                                  t === 'image' && c.background.type === 'video'
+                                    ? 'video'
+                                    : t,
+                                color: c.background.color || '#081635',
+                                gradientFrom: c.background.gradientFrom || '#081635',
+                                gradientTo: c.background.gradientTo || '#13203A',
+                                imageUrl:
+                                  c.background.imageUrl || SANCTUARY_BACKDROPS[0].url,
+                              },
+                            }))
+                          }
+                          className={`py-1.5 rounded-md border text-[11px] font-semibold ${
+                            isActiveType
+                              ? 'border-cyan-500 bg-cyan-500/15 text-white'
+                              : 'border-[#1E2942] bg-[#070B12] text-slate-300'
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      );
+                    })}
                   </div>
 
                   {activeCanvas.background.type === 'color' && (
@@ -1629,14 +1655,14 @@ export const SlideStudio: React.FC<SlideStudioProps> = ({
                     </div>
                   )}
 
-                  {activeCanvas.background.type === 'image' && (
+                  {(activeCanvas.background.type === 'image' || activeCanvas.background.type === 'video') && (
                     <div className="space-y-2.5">
                       <button
                         type="button"
                         onClick={() => setShowImagePicker('background')}
                         className="w-full py-2 rounded-lg border border-[#1E2942] bg-[#070B12] text-xs font-semibold text-white hover:border-cyan-500/50"
                       >
-                        Elegir imagen de fondo
+                        Elegir imagen o video de fondo
                       </button>
                       <div>
                         <label className="block text-[11px] text-slate-400 mb-1">
@@ -1668,14 +1694,14 @@ export const SlideStudio: React.FC<SlideStudioProps> = ({
         </aside>
       </div>
 
-      {/* IMAGE PICKER MODAL (COMPUTER UPLOAD + MEDIA LIBRARY + SANCTUARY BACKDROPS) */}
+      {/* IMAGE / VIDEO PICKER MODAL (COMPUTER UPLOAD + MEDIA LIBRARY + SANCTUARY BACKDROPS) */}
       {showImagePicker && (
         <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
           <div className="w-full max-w-2xl rounded-xl border border-[#1E2942] bg-[#0E1420] p-5 space-y-4 max-h-[85vh] flex flex-col">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-3">
               <h3 className="font-display text-base font-bold text-white">
                 {showImagePicker === 'background'
-                  ? 'Elegir imagen de fondo'
+                  ? 'Elegir imagen o video de fondo'
                   : 'Insertar imagen en la diapositiva'}
               </h3>
               <button
@@ -1688,23 +1714,54 @@ export const SlideStudio: React.FC<SlideStudioProps> = ({
             </div>
 
             <div className="space-y-2.5">
-              <div className="flex items-center gap-3">
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept="image/*"
-                  className="hidden"
-                  onChange={handleUploadImageFromComputer}
-                />
-                <button
-                  type="button"
-                  disabled={uploadingImg}
-                  onClick={() => fileInputRef.current?.click()}
-                  className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-cyan-500 text-slate-950 text-xs font-semibold hover:bg-cyan-400 disabled:opacity-50"
-                >
-                  <Upload className="w-3.5 h-3.5" />
-                  {uploadingImg ? 'Subiendo...' : 'Subir imagen desde el computador'}
-                </button>
+              <div className="flex flex-wrap items-center justify-between gap-2.5">
+                <div className="flex items-center gap-3">
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept={showImagePicker === 'background' ? 'image/*,video/*' : 'image/*'}
+                    className="hidden"
+                    onChange={handleUploadImageFromComputer}
+                  />
+                  <button
+                    type="button"
+                    disabled={uploadingImg}
+                    onClick={() => fileInputRef.current?.click()}
+                    className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-cyan-500 text-slate-950 text-xs font-semibold hover:bg-cyan-400 disabled:opacity-50"
+                  >
+                    <Upload className="w-3.5 h-3.5" />
+                    {uploadingImg
+                      ? 'Subiendo...'
+                      : showImagePicker === 'background'
+                      ? 'Subir imagen o video'
+                      : 'Subir imagen desde el computador'}
+                  </button>
+                </div>
+
+                {showImagePicker === 'background' && (
+                  <div className="inline-flex rounded-lg border border-[#1E2942] bg-[#070B12] p-0.5 text-[11px]">
+                    {(
+                      [
+                        ['all', 'Todos'],
+                        ['image', 'Imágenes'],
+                        ['video', 'Videos'],
+                      ] as const
+                    ).map(([f, lbl]) => (
+                      <button
+                        key={f}
+                        type="button"
+                        onClick={() => setBgPickerFilter(f)}
+                        className={`px-2.5 py-1 rounded-md font-medium transition-colors ${
+                          bgPickerFilter === f
+                            ? 'bg-cyan-500 text-slate-950'
+                            : 'text-slate-300 hover:text-white'
+                        }`}
+                      >
+                        {lbl}
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
               {uploadingImg && uploadProgress && (
                 <MediaUploadProgressBar progress={uploadProgress} fileName={uploadFileName} compact />
@@ -1729,31 +1786,33 @@ export const SlideStudio: React.FC<SlideStudioProps> = ({
             </div>
 
             <div className="flex-1 overflow-y-auto space-y-4 pr-1">
-              <div>
-                <div className="text-xs font-semibold text-slate-300 mb-2">Fondos de Iglesia</div>
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-                  {SANCTUARY_BACKDROPS.map((b) => (
-                    <button
-                      key={b.id}
-                      type="button"
-                      onClick={() => applyImageChoice(b.url)}
-                      className="group rounded-lg border border-[#1E2942] bg-[#070B12] overflow-hidden text-left hover:border-cyan-500"
-                    >
-                      <img
-                        src={b.url}
-                        alt={b.label}
-                        referrerPolicy="no-referrer"
-                        className="w-full aspect-video object-cover"
-                      />
-                      <div className="px-2 py-1.5 text-[11px] font-medium text-slate-200 truncate">
-                        {b.label}
-                      </div>
-                    </button>
-                  ))}
+              {(showImagePicker === 'element' || bgPickerFilter !== 'video') && (
+                <div>
+                  <div className="text-xs font-semibold text-slate-300 mb-2">Fondos de Iglesia</div>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                    {SANCTUARY_BACKDROPS.map((b) => (
+                      <button
+                        key={b.id}
+                        type="button"
+                        onClick={() => applyImageChoice(b.url, 'image')}
+                        className="group rounded-lg border border-[#1E2942] bg-[#070B12] overflow-hidden text-left hover:border-cyan-500"
+                      >
+                        <img
+                          src={b.url}
+                          alt={b.label}
+                          referrerPolicy="no-referrer"
+                          className="w-full aspect-video object-cover"
+                        />
+                        <div className="px-2 py-1.5 text-[11px] font-medium text-slate-200 truncate">
+                          {b.label}
+                        </div>
+                      </button>
+                    ))}
+                  </div>
                 </div>
-              </div>
+              )}
 
-              {mediaImages.length > 0 && (
+              {(showImagePicker === 'element' || bgPickerFilter !== 'video') && mediaImages.length > 0 && (
                 <div>
                   <div className="text-xs font-semibold text-slate-300 mb-2">
                     Biblioteca de Imágenes ({mediaImages.length})
@@ -1763,7 +1822,7 @@ export const SlideStudio: React.FC<SlideStudioProps> = ({
                       <button
                         key={img.id}
                         type="button"
-                        onClick={() => applyImageChoice(img.url)}
+                        onClick={() => applyImageChoice(img.url, 'image')}
                         className="group rounded-lg border border-[#1E2942] bg-[#070B12] overflow-hidden text-left hover:border-cyan-500"
                       >
                         <ResolvedMediaImg
@@ -1774,6 +1833,40 @@ export const SlideStudio: React.FC<SlideStudioProps> = ({
                         />
                         <div className="px-2 py-1.5 text-[11px] font-medium text-slate-200 truncate">
                           {img.title}
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {showImagePicker === 'background' && bgPickerFilter !== 'image' && mediaVideos.length > 0 && (
+                <div>
+                  <div className="text-xs font-semibold text-slate-300 mb-2">
+                    Biblioteca de Videos en Bucle ({mediaVideos.length})
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                    {mediaVideos.map((vid) => (
+                      <button
+                        key={vid.id}
+                        type="button"
+                        onClick={() => applyImageChoice(vid.url, 'video')}
+                        className="group rounded-lg border border-[#1E2942] bg-[#070B12] overflow-hidden text-left hover:border-cyan-500"
+                      >
+                        <div className="relative w-full aspect-video bg-black">
+                          <ResolvedMediaBackdrop
+                            src={resolveAssetUrl(vid.url)}
+                            assetId={vid.id}
+                            mediaType="video"
+                            alt={vid.title}
+                            className="w-full h-full object-cover"
+                          />
+                          <span className="absolute top-1.5 right-1.5 rounded bg-black/75 px-1.5 py-0.5 text-[10px] font-medium text-cyan-300">
+                            Video
+                          </span>
+                        </div>
+                        <div className="px-2 py-1.5 text-[11px] font-medium text-slate-200 truncate">
+                          {vid.title}
                         </div>
                       </button>
                     ))}

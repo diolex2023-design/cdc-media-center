@@ -1,0 +1,675 @@
+import JSZip from 'jszip';
+import {
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
+  writeBatch,
+} from 'firebase/firestore';
+import { deleteObject, ref as storageRef } from 'firebase/storage';
+import {
+  PRESENTATION_SANCTUARY_BACKDROP_URL,
+  extractYouTubeVideoId,
+  sanitizeAssetUrl,
+} from '../../../shared/mediaSanitizers';
+import { parseSlideCanvasJson, type AppModule } from '../../../shared/types';
+import { ApiError } from '../api';
+import {
+  OperationType,
+  getFirebaseStorage,
+  handleFirestoreError,
+} from '../firebaseClient';
+import { CLOUD_CHUNKED_MEDIA_PREFIX, deleteMediaBlobOffline } from '../mediaOfflineCache';
+import {
+  assertCloudPermission,
+  ensureCloudSessionUser,
+  hasCloudPermission,
+  isLegacyFactoryBackdropUrl,
+  remapLegacyFactoryBackdropUrl,
+} from './authBootstrap';
+import { CLOUD_ALLOWED_MEDIA_MIME, uploadCloudMediaWithProgress } from './mediaStorage';
+import {
+  appendAuditLog,
+  safeId,
+  sanitizeForFirestore,
+  tsToIso,
+  uuid,
+  type CloudRouteContext,
+  type CloudRouteResult,
+} from './types';
+
+export async function handleCloudContentRoute<T>(ctx: CloudRouteContext): Promise<CloudRouteResult<T>> {
+  const { db, currentUser, method, pathname, queryParams, jsonBody, options } = ctx;
+
+  // ---- SONGS ----
+  if (pathname === '/api/songs' && method === 'GET') {
+    try {
+      const q = query(collection(db, 'songs'), where('isActive', '==', true), limit(200));
+      const snap = await getDocs(q);
+      const list = snap.docs.map((d) => {
+        const data = d.data() as Record<string, unknown>;
+        return {
+          id: d.id,
+          title: String(data.title || ''),
+          author: String(data.author || ''),
+          musical_key: String(data.musicalKey || 'C'),
+          bpm: Number(data.bpm || 72),
+          category: String(data.category || 'adoracion'),
+          background_url: remapLegacyFactoryBackdropUrl(data.backgroundUrl),
+          version: Number(data.version || 1),
+          created_at: tsToIso(data.createdAt),
+          updated_at: tsToIso(data.updatedAt),
+          sections: Array.isArray(data.sections) ? data.sections : [],
+        };
+      });
+      list.sort((a, b) => a.title.localeCompare(b.title));
+      return { handled: true, data: list as unknown as T };
+    } catch (err) {
+      handleFirestoreError(err, OperationType.LIST, 'songs');
+    }
+  }
+
+  if (pathname === '/api/songs' && method === 'POST') {
+    await assertCloudPermission(currentUser, 'songs', 'create');
+    const id = `song_${uuid().replace(/-/g, '').slice(0, 16)}`;
+    const rawSections = Array.isArray(jsonBody.sections) ? jsonBody.sections : [];
+    const sections = rawSections.slice(0, 40).map((secRaw, idx) => {
+      const sec = (secRaw && typeof secRaw === 'object' ? secRaw : {}) as Record<string, unknown>;
+      return {
+        id: String(sec.id || uuid()),
+        song_id: id,
+        section_type: String(sec.section_type || 'verso'),
+        label: String(sec.label || `Estrofa ${idx + 1}`),
+        lyrics: String(sec.lyrics || ''),
+        chords: String(sec.chords || ''),
+        sort_order: idx,
+      };
+    });
+    try {
+      await setDoc(doc(db, 'songs', id), {
+        title: String(jsonBody.title || 'Nueva Canción').slice(0, 160),
+        author: String(jsonBody.author || '').slice(0, 160),
+        musicalKey: String(jsonBody.musical_key || 'C').slice(0, 24),
+        bpm: Number(jsonBody.bpm) || 72,
+        category: String(jsonBody.category || 'adoracion').slice(0, 60),
+        backgroundUrl: sanitizeAssetUrl(jsonBody.background_url || '', false).slice(0, 1000),
+        sections,
+        ownerId: currentUser.uid,
+        isActive: true,
+        version: 1,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      await appendAuditLog(currentUser, 'CREATE_SONG', 'Songs', id, { title: jsonBody.title });
+      return { handled: true, data: { id } as unknown as T };
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, `songs/${id}`);
+    }
+  }
+
+  if (pathname.startsWith('/api/songs/') && method === 'PUT') {
+    await assertCloudPermission(currentUser, 'songs', 'edit');
+    const id = safeId(pathname.split('/')[3] || '');
+    const sections = Array.isArray(jsonBody.sections)
+      ? jsonBody.sections.slice(0, 40).map((secRaw, idx) => {
+          const sec = (secRaw && typeof secRaw === 'object' ? secRaw : {}) as Record<string, unknown>;
+          return {
+            id: String(sec.id || uuid()),
+            song_id: id,
+            section_type: String(sec.section_type || 'verso'),
+            label: String(sec.label || `Estrofa ${idx + 1}`),
+            lyrics: String(sec.lyrics || ''),
+            chords: String(sec.chords || ''),
+            sort_order: idx,
+          };
+        })
+      : undefined;
+    try {
+      const songRef = doc(db, 'songs', id);
+      const snap = await getDoc(songRef);
+      if (!snap.exists()) throw new ApiError('Canción no encontrada.', 404);
+      const cur = snap.data() as Record<string, unknown>;
+      const nextVersion = Number(cur.version || 1) + 1;
+      const nextBgUrl =
+        jsonBody.background_url !== undefined
+          ? sanitizeAssetUrl(jsonBody.background_url, false).slice(0, 1000)
+          : String(cur.backgroundUrl || '').slice(0, 1000);
+      await updateDoc(songRef, {
+        title: String(jsonBody.title ?? cur.title).slice(0, 160),
+        author: String(jsonBody.author ?? cur.author).slice(0, 160),
+        musicalKey: String(jsonBody.musical_key ?? cur.musicalKey).slice(0, 24),
+        bpm: Number(jsonBody.bpm ?? cur.bpm) || 72,
+        category: String(jsonBody.category ?? cur.category).slice(0, 60),
+        backgroundUrl: nextBgUrl,
+        sections: sections ?? cur.sections ?? [],
+        version: nextVersion,
+        updatedAt: serverTimestamp(),
+      });
+      await appendAuditLog(currentUser, 'UPDATE_SONG', 'Songs', id, { title: jsonBody.title ?? cur.title });
+      return { handled: true, data: { ok: true, version: nextVersion } as unknown as T };
+    } catch (err) {
+      if (err instanceof ApiError) throw err;
+      handleFirestoreError(err, OperationType.UPDATE, `songs/${id}`);
+    }
+  }
+
+  if (pathname.startsWith('/api/songs/') && method === 'DELETE') {
+    await assertCloudPermission(currentUser, 'songs', 'delete');
+    const id = safeId(pathname.split('/')[3] || '');
+    try {
+      await updateDoc(doc(db, 'songs', id), { isActive: false, updatedAt: serverTimestamp() });
+      await appendAuditLog(currentUser, 'DELETE_SONG', 'Songs', id);
+      return { handled: true, data: { ok: true } as unknown as T };
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `songs/${id}`);
+    }
+  }
+
+  // ---- PRESENTATIONS ----
+  if (pathname === '/api/presentations' && method === 'GET') {
+    try {
+      const q = query(collection(db, 'presentations'), where('isActive', '==', true), limit(100));
+      const snap = await getDocs(q);
+      const presentations = await Promise.all(
+        snap.docs.map(async (d) => {
+          const data = d.data() as Record<string, unknown>;
+          const slidesQ = query(
+            collection(db, 'presentations', d.id, 'slides'),
+            where('presentationId', '==', d.id),
+            limit(150)
+          );
+          let slides: Array<Record<string, unknown>> = [];
+          try {
+            const slidesSnap = await getDocs(slidesQ);
+            slides = slidesSnap.docs
+              .map((sd) => {
+                const s = sd.data() as Record<string, unknown>;
+                return {
+                  id: sd.id,
+                  presentation_id: d.id,
+                  title: String(s.title || ''),
+                  body: String(s.body || ''),
+                  notes: String(s.notes || ''),
+                  background_url: remapLegacyFactoryBackdropUrl(s.backgroundUrl || ''),
+                  layout_type: String(s.layoutType || 'center'),
+                  render_mode: String(s.renderMode || 'text'),
+                  slide_image_url: String(s.slideImageUrl || ''),
+                  canvas_json: s.canvasData ? JSON.stringify(s.canvasData) : '',
+                  sort_order: Number(s.sortOrder || 0),
+                };
+              })
+              .sort((a, b) => Number(a.sort_order) - Number(b.sort_order));
+          } catch (slideErr) {
+            handleFirestoreError(slideErr, OperationType.LIST, `presentations/${d.id}/slides`);
+          }
+          return {
+            id: d.id,
+            title: String(data.title || ''),
+            description: String(data.description || ''),
+            aspect_ratio: String(data.aspectRatio || '16:9'),
+            ministry_id: data.ministryId ? String(data.ministryId) : null,
+            version: Number(data.version || 1),
+            created_at: tsToIso(data.createdAt),
+            updated_at: tsToIso(data.updatedAt),
+            slides,
+          };
+        })
+      );
+      presentations.sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+      return { handled: true, data: presentations as unknown as T };
+    } catch (err) {
+      handleFirestoreError(err, OperationType.LIST, 'presentations');
+    }
+  }
+
+  if (pathname === '/api/presentations' && method === 'POST') {
+    await assertCloudPermission(currentUser, 'presentations', 'create');
+    const id = `pres_${uuid().replace(/-/g, '').slice(0, 16)}`;
+    const slidesInput = Array.isArray(jsonBody.slides) ? jsonBody.slides : [];
+    try {
+      const batch = writeBatch(db);
+      const presPayload: Record<string, unknown> = {
+        title: String(jsonBody.title || 'Nueva Presentación').slice(0, 180),
+        description: String(jsonBody.description || '').slice(0, 500),
+        aspectRatio: jsonBody.aspect_ratio === '4:3' ? '4:3' : '16:9',
+        ownerId: currentUser.uid,
+        isActive: true,
+        slideCount: slidesInput.length,
+        version: 1,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+      if (jsonBody.ministry_id) presPayload.ministryId = String(jsonBody.ministry_id).slice(0, 128);
+      batch.set(doc(db, 'presentations', id), presPayload);
+
+      slidesInput.slice(0, 150).forEach((slRaw, idx) => {
+        const sl = (slRaw && typeof slRaw === 'object' ? slRaw : {}) as Record<string, unknown>;
+        const sId = safeId(String(sl.id || `sl_${idx}_${uuid().slice(0, 8)}`));
+        const parsedCanvas = parseSlideCanvasJson(sl.canvas_json);
+        const slideDoc: Record<string, unknown> = {
+          presentationId: id,
+          title: String(sl.title || `Diapositiva ${idx + 1}`).slice(0, 200),
+          body: String(sl.body || '').slice(0, 8000),
+          notes: String(sl.notes || '').slice(0, 4000),
+          backgroundUrl: sanitizeAssetUrl(sl.background_url || '', false).slice(0, 2000),
+          layoutType: String(sl.layout_type || 'center').slice(0, 40),
+          renderMode: sl.render_mode === 'image_slide' || sl.render_mode === 'canvas' ? sl.render_mode : 'text',
+          slideImageUrl: sanitizeAssetUrl(sl.slide_image_url || '', true).slice(0, 350000),
+          sortOrder: idx,
+          ownerId: currentUser.uid,
+          updatedAt: serverTimestamp(),
+        };
+        if (parsedCanvas) slideDoc.canvasData = sanitizeForFirestore(parsedCanvas);
+        batch.set(doc(db, 'presentations', id, 'slides', sId), slideDoc);
+      });
+
+      await batch.commit();
+      await appendAuditLog(currentUser, 'CREATE_PRESENTATION', 'Presentations', id, { title: presPayload.title });
+      return { handled: true, data: { id } as unknown as T };
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, `presentations/${id}`);
+    }
+  }
+
+  if (pathname === '/api/presentations/import' && method === 'POST') {
+    await assertCloudPermission(currentUser, 'presentations', 'create');
+    const fd = options.body instanceof FormData ? options.body : null;
+    const file = fd?.get('file') as File | null;
+    if (!file) throw new ApiError('No se recibió archivo para importar.', 400);
+    if (file.size > 35 * 1024 * 1024) {
+      throw new ApiError('El archivo de presentación supera el límite de 35 MB.', 400);
+    }
+    const ext = file.name.split('.').pop()?.toLowerCase() || '';
+    const targetPresId = String(fd?.get('presentationId') || '').trim();
+    const customTitle = String(fd?.get('title') || file.name.replace(/\.[^.]+$/, '')).trim();
+
+    if (ext !== 'pptx') {
+      throw new ApiError(
+        'En el modo nube de Vercel solo se extraen diapositivas editables desde .pptx (PowerPoint moderno). Para PDF/.ppt con rasterizado usa LibreOffice en el servidor Node.',
+        400
+      );
+    }
+
+    const zip = await JSZip.loadAsync(await file.arrayBuffer());
+    const allZipNames = Object.keys(zip.files);
+    if (allZipNames.length > 2500 || allZipNames.some((n) => n.includes('..') || n.startsWith('/'))) {
+      throw new ApiError('Archivo .pptx inválido o demasiado grande.', 400);
+    }
+    const slideFiles = allZipNames
+      .filter((name) => /^ppt\/slides\/slide\d+\.xml$/i.test(name))
+      .sort((a, b) => {
+        const na = Number(a.match(/slide(\d+)\.xml/i)?.[1] || 0);
+        const nb = Number(b.match(/slide(\d+)\.xml/i)?.[1] || 0);
+        return na - nb;
+      });
+    if (slideFiles.length === 0) throw new ApiError('El archivo .pptx no contiene diapositivas legibles.', 400);
+
+    let totalSlideXmlBytes = 0;
+    const extracted = await Promise.all(
+      slideFiles.slice(0, 120).map(async (sf, idx) => {
+        const xml = await zip.files[sf].async('text');
+        totalSlideXmlBytes += xml.length;
+        if (totalSlideXmlBytes > 50 * 1024 * 1024) {
+          throw new ApiError('El contenido XML del archivo .pptx excede el límite seguro permitido.', 400);
+        }
+        const texts = Array.from(xml.matchAll(/<a:t[^>]*>([\s\S]*?)<\/a:t>/g))
+          .map((m) => m[1].replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').trim())
+          .filter(Boolean);
+        const title = (texts[0] || `Diapositiva ${idx + 1}`).slice(0, 200);
+        const body = (texts.slice(1).join('\n') || title).slice(0, 8000);
+        return { title, body };
+      })
+    );
+
+    const id = targetPresId ? safeId(targetPresId) : `pres_${uuid().replace(/-/g, '').slice(0, 16)}`;
+    try {
+      const batch = writeBatch(db);
+      let startOrder = 0;
+      if (targetPresId) {
+        const snap = await getDoc(doc(db, 'presentations', id));
+        if (!snap.exists()) throw new ApiError('Presentación destino no encontrada.', 404);
+        startOrder = Number(snap.data()?.slideCount || 0);
+        batch.update(doc(db, 'presentations', id), {
+          slideCount: startOrder + extracted.length,
+          version: Number(snap.data()?.version || 1) + 1,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        batch.set(doc(db, 'presentations', id), {
+          title: (customTitle || 'Presentación Importada').slice(0, 180),
+          description: 'Importada desde PowerPoint (.pptx)',
+          aspectRatio: '16:9',
+          ownerId: currentUser.uid,
+          isActive: true,
+          slideCount: extracted.length,
+          version: 1,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      extracted.forEach((ex, idx) => {
+        const sId = `sl_${startOrder + idx}_${uuid().slice(0, 8)}`;
+        batch.set(doc(db, 'presentations', id, 'slides', sId), {
+          presentationId: id,
+          title: ex.title,
+          body: ex.body,
+          notes: '',
+          backgroundUrl: PRESENTATION_SANCTUARY_BACKDROP_URL,
+          layoutType: 'center',
+          renderMode: 'text',
+          slideImageUrl: '',
+          sortOrder: startOrder + idx,
+          ownerId: currentUser.uid,
+          updatedAt: serverTimestamp(),
+        });
+      });
+      await batch.commit();
+      await appendAuditLog(currentUser, 'IMPORT_PRESENTATION', 'Presentations', id, { title: customTitle });
+      return { handled: true, data: { id } as unknown as T };
+    } catch (err) {
+      if (err instanceof ApiError) throw err;
+      handleFirestoreError(err, OperationType.WRITE, `presentations/${id}`);
+    }
+  }
+
+  if (pathname.startsWith('/api/presentations/') && method === 'PUT') {
+    await assertCloudPermission(currentUser, 'presentations', 'edit');
+    const id = safeId(pathname.split('/')[3] || '');
+    try {
+      const presRef = doc(db, 'presentations', id);
+      const presSnap = await getDoc(presRef);
+      if (!presSnap.exists()) throw new ApiError('Presentación no encontrada.', 404);
+      const cur = presSnap.data() as Record<string, unknown>;
+
+      const batch = writeBatch(db);
+      const slidesInput = Array.isArray(jsonBody.slides) ? jsonBody.slides.slice(0, 150) : null;
+      batch.update(presRef, {
+        title: String(jsonBody.title ?? cur.title).slice(0, 180),
+        description: String(jsonBody.description ?? cur.description ?? '').slice(0, 500),
+        slideCount: slidesInput ? slidesInput.length : Number(cur.slideCount || 0),
+        version: Number(cur.version || 1) + 1,
+        updatedAt: serverTimestamp(),
+      });
+
+      if (slidesInput) {
+        const oldSlidesSnap = await getDocs(
+          query(collection(db, 'presentations', id, 'slides'), where('presentationId', '==', id), limit(200))
+        );
+        const existingOwnerById = new Map<string, string>();
+        oldSlidesSnap.docs.forEach((oldDoc) => {
+          const owner = oldDoc.data()?.ownerId;
+          if (typeof owner === 'string' && owner) existingOwnerById.set(oldDoc.id, owner);
+        });
+        const keepIds = new Set<string>();
+        slidesInput.forEach((slRaw, idx) => {
+          const sl = (slRaw && typeof slRaw === 'object' ? slRaw : {}) as Record<string, unknown>;
+          const sId = safeId(String(sl.id || `sl_${idx}_${uuid().slice(0, 8)}`));
+          keepIds.add(sId);
+          const parsedCanvas = parseSlideCanvasJson(sl.canvas_json);
+          const slideOwnerId = existingOwnerById.get(sId) || currentUser.uid;
+          const slideDoc: Record<string, unknown> = {
+            presentationId: id,
+            title: String(sl.title || '').slice(0, 200),
+            body: String(sl.body || '').slice(0, 8000),
+            notes: String(sl.notes || '').slice(0, 4000),
+            backgroundUrl: sanitizeAssetUrl(sl.background_url || '', false).slice(0, 2000),
+            layoutType: String(sl.layout_type || 'center').slice(0, 40),
+            renderMode: sl.render_mode === 'image_slide' || sl.render_mode === 'canvas' ? sl.render_mode : 'text',
+            slideImageUrl: sanitizeAssetUrl(sl.slide_image_url || '', true).slice(0, 350000),
+            sortOrder: idx,
+            ownerId: slideOwnerId,
+            updatedAt: serverTimestamp(),
+          };
+          if (parsedCanvas) slideDoc.canvasData = sanitizeForFirestore(parsedCanvas);
+          batch.set(doc(db, 'presentations', id, 'slides', sId), slideDoc);
+        });
+        oldSlidesSnap.docs.forEach((oldDoc) => {
+          if (!keepIds.has(oldDoc.id)) {
+            batch.delete(oldDoc.ref);
+          }
+        });
+      }
+      await batch.commit();
+      await appendAuditLog(currentUser, 'UPDATE_PRESENTATION', 'Presentations', id, { title: jsonBody.title ?? cur.title });
+      return { handled: true, data: { ok: true } as unknown as T };
+    } catch (err) {
+      if (err instanceof ApiError) throw err;
+      handleFirestoreError(err, OperationType.WRITE, `presentations/${id}`);
+    }
+  }
+
+  if (pathname.startsWith('/api/presentations/') && method === 'DELETE') {
+    await assertCloudPermission(currentUser, 'presentations', 'delete');
+    const id = safeId(pathname.split('/')[3] || '');
+    try {
+      await updateDoc(doc(db, 'presentations', id), { isActive: false, updatedAt: serverTimestamp() });
+      await appendAuditLog(currentUser, 'DELETE_PRESENTATION', 'Presentations', id);
+      return { handled: true, data: { ok: true } as unknown as T };
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `presentations/${id}`);
+    }
+  }
+
+  // ---- MEDIA, YOUTUBE & DRIVE ----
+  if (pathname === '/api/media/youtube' && method === 'POST') {
+    await assertCloudPermission(currentUser, 'youtube', 'create');
+    const rawUrl = String(jsonBody.url || '').trim();
+    const directId = String(jsonBody.youtubeId || '').trim();
+    const ytId =
+      (/^[A-Za-z0-9_-]{6,20}$/.test(directId) ? directId : '') ||
+      extractYouTubeVideoId(rawUrl);
+    if (!ytId) throw new ApiError('URL o ID de YouTube inválido.', 400);
+    const id = `media_${uuid().replace(/-/g, '').slice(0, 16)}`;
+    try {
+      await setDoc(doc(db, 'mediaAssets', id), {
+        title: String(jsonBody.title || `YouTube · ${ytId}`).slice(0, 180),
+        mediaType: 'youtube',
+        sourceType: 'youtube',
+        url: `https://www.youtube.com/watch?v=${ytId}`,
+        mimeType: 'video/youtube',
+        fileSize: 0,
+        durationSec: 0,
+        category: String(jsonBody.category || 'youtube').slice(0, 60),
+        tags: 'youtube',
+        driveFileId: '',
+        youtubeId: ytId,
+        ownerId: currentUser.uid,
+        isActive: true,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      await appendAuditLog(currentUser, 'ADD_YOUTUBE', 'MediaAssets', id, { youtube_id: ytId });
+      return { handled: true, data: { id, youtube_id: ytId, url: `https://www.youtube.com/watch?v=${ytId}` } as unknown as T };
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, `mediaAssets/${id}`);
+    }
+  }
+
+  if (pathname === '/api/media/url' && method === 'POST') {
+    const rawUrl = String(jsonBody.url || '').trim();
+    const safeRemoteUrl = sanitizeAssetUrl(rawUrl, false);
+    if (!safeRemoteUrl || !/^https?:\/\//i.test(safeRemoteUrl)) {
+      throw new ApiError('Ingresa una URL pública válida que empiece con https:// o http://.', 400);
+    }
+    const mediaType: 'image' | 'video' | 'audio' =
+      jsonBody.media_type === 'video' || jsonBody.mediaType === 'video'
+        ? 'video'
+        : jsonBody.media_type === 'audio' || jsonBody.mediaType === 'audio'
+        ? 'audio'
+        : 'image';
+    const permMod: AppModule = mediaType === 'video' ? 'videos' : mediaType === 'audio' ? 'audio' : 'images';
+    await assertCloudPermission(currentUser, permMod, 'create');
+    const id = `media_${uuid().replace(/-/g, '').slice(0, 16)}`;
+    const title = String(jsonBody.title || (mediaType === 'video' ? 'Video en la nube' : 'Imagen en la nube')).slice(0, 180);
+    const mime =
+      mediaType === 'video' ? 'video/mp4' : mediaType === 'audio' ? 'audio/mpeg' : 'image/jpeg';
+    try {
+      await setDoc(doc(db, 'mediaAssets', id), {
+        title,
+        mediaType,
+        sourceType: 'url',
+        url: safeRemoteUrl.slice(0, 2000),
+        mimeType: mime,
+        fileSize: 0,
+        durationSec: 0,
+        category: String(jsonBody.category || mediaType).slice(0, 60),
+        tags: 'cloud-url',
+        driveFileId: '',
+        youtubeId: '',
+        ownerId: currentUser.uid,
+        isActive: true,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      await appendAuditLog(currentUser, 'ADD_MEDIA_URL', 'MediaAssets', id, { title, mediaType });
+      return { handled: true, data: { id, title, media_type: mediaType, url: safeRemoteUrl } as unknown as T };
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, `mediaAssets/${id}`);
+    }
+  }
+
+  if (pathname === '/api/media/upload' && method === 'POST') {
+    const fd = options.body instanceof FormData ? options.body : null;
+    if (!fd) throw new ApiError('No se recibió archivo.', 400);
+    return { handled: true, data: (await uploadCloudMediaWithProgress(fd)) as unknown as T };
+  }
+
+  if (pathname === '/api/media' && method === 'GET') {
+    const typeFilter = queryParams.get('type');
+    try {
+      const q = query(collection(db, 'mediaAssets'), where('isActive', '==', true), limit(150));
+      const snap = await getDocs(q);
+      const list = snap.docs
+        .map((d) => {
+          const data = d.data() as Record<string, unknown>;
+          const rawUrl = String(data.url || '');
+          const isFactoryPreset = d.id.startsWith('media_bg_');
+          return {
+            id: d.id,
+            title: String(data.title || ''),
+            media_type: String(data.mediaType || 'image'),
+            source_type: String(data.sourceType || 'local'),
+            url: isFactoryPreset ? remapLegacyFactoryBackdropUrl(rawUrl) : rawUrl,
+            storage_path: String(data.storagePath || ''),
+            chunk_count: Number(data.chunkCount || 0),
+            mime_type: String(data.mimeType || ''),
+            file_size: Number(data.fileSize || 0),
+            duration_sec: Number(data.durationSec || 0),
+            category: String(data.category || ''),
+            tags: String(data.tags || ''),
+            drive_file_id: String(data.driveFileId || ''),
+            youtube_id: String(data.youtubeId || ''),
+            offline_cached: 1,
+            created_at: tsToIso(data.createdAt),
+            updated_at: tsToIso(data.updatedAt),
+            _isLegacyNonPreset: !isFactoryPreset && isLegacyFactoryBackdropUrl(rawUrl),
+          };
+        })
+        .filter((m) => !m._isLegacyNonPreset && (!typeFilter ? true : m.media_type === typeFilter))
+        .map(({ _isLegacyNonPreset: _drop, ...rest }) => rest);
+      list.sort((a, b) => b.created_at.localeCompare(a.created_at));
+      return { handled: true, data: list as unknown as T };
+    } catch (err) {
+      handleFirestoreError(err, OperationType.LIST, 'mediaAssets');
+    }
+  }
+
+  if (pathname.startsWith('/api/media/') && method === 'DELETE') {
+    const session = await ensureCloudSessionUser(currentUser);
+    if (
+      !hasCloudPermission(session, 'images', 'delete') &&
+      !hasCloudPermission(session, 'videos', 'delete') &&
+      !hasCloudPermission(session, 'audio', 'delete')
+    ) {
+      throw new ApiError('No tienes permiso para eliminar archivos multimedia.', 403);
+    }
+    const id = safeId(pathname.split('/')[3] || '');
+    try {
+      const snap = await getDoc(doc(db, 'mediaAssets', id));
+      const existingData = snap.exists() ? (snap.data() as Record<string, unknown>) : null;
+      await updateDoc(doc(db, 'mediaAssets', id), { isActive: false, updatedAt: serverTimestamp() });
+      if (existingData?.storagePath) {
+        const storage = getFirebaseStorage();
+        if (storage) {
+          await deleteObject(storageRef(storage, String(existingData.storagePath))).catch(() => {});
+        }
+      }
+      if (Number(existingData?.chunkCount || 0) > 0 || String(existingData?.url || '').startsWith(CLOUD_CHUNKED_MEDIA_PREFIX)) {
+        const chunksSnap = await getDocs(query(collection(db, 'mediaAssets', id, 'chunks'), limit(100))).catch(() => null);
+        if (chunksSnap && !chunksSnap.empty) {
+          const batch = writeBatch(db);
+          chunksSnap.docs.forEach((cDoc) => batch.delete(cDoc.ref));
+          await batch.commit().catch(() => {});
+        }
+      }
+      await deleteMediaBlobOffline(id).catch(() => {});
+      if (existingData?.url) {
+        await deleteMediaBlobOffline(String(existingData.url)).catch(() => {});
+      }
+      await appendAuditLog(currentUser, 'DELETE_MEDIA', 'MediaAssets', id);
+      return { handled: true, data: { ok: true } as unknown as T };
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `mediaAssets/${id}`);
+    }
+  }
+
+  if (pathname === '/api/drive/connections') {
+    if (method === 'POST') {
+      await assertCloudPermission(currentUser, 'drive', 'operate');
+      return { handled: true, data: { ok: true, accountEmail: jsonBody.accountEmail || '' } as unknown as T };
+    }
+    return { handled: true, data: [] as unknown as T };
+  }
+
+  if (pathname === '/api/drive/cache' && method === 'POST') {
+    await assertCloudPermission(currentUser, 'drive', 'operate');
+    const id = `media_${uuid().replace(/-/g, '').slice(0, 16)}`;
+    const fileId = String(jsonBody.fileId || '').trim();
+    if (!/^[A-Za-z0-9_-]{4,180}$/.test(fileId)) {
+      throw new ApiError('Identificador de Google Drive inválido.', 400);
+    }
+    const title = String(jsonBody.name || jsonBody.fileName || 'Archivo de Google Drive').slice(0, 180);
+    const mime = String(jsonBody.mimeType || 'image/jpeg').toLowerCase().slice(0, 120);
+    if (!CLOUD_ALLOWED_MEDIA_MIME.has(mime)) {
+      throw new ApiError('Tipo MIME de Google Drive no permitido para caché multimedia.', 400);
+    }
+    const mediaType: 'image' | 'video' | 'audio' = mime.startsWith('video/')
+      ? 'video'
+      : mime.startsWith('audio/')
+      ? 'audio'
+      : 'image';
+    const driveUrl = `https://drive.google.com/uc?export=view&id=${encodeURIComponent(fileId)}`;
+    try {
+      await setDoc(doc(db, 'mediaAssets', id), {
+        title,
+        mediaType,
+        sourceType: 'drive',
+        url: driveUrl,
+        mimeType: mime,
+        fileSize: 0,
+        durationSec: 0,
+        category: mediaType,
+        tags: 'google-drive',
+        driveFileId: fileId,
+        youtubeId: '',
+        ownerId: currentUser.uid,
+        isActive: true,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      await appendAuditLog(currentUser, 'IMPORT_DRIVE_MEDIA', 'MediaAssets', id, { title });
+      return { handled: true, data: { id, url: driveUrl } as unknown as T };
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, `mediaAssets/${id}`);
+    }
+  }
+
+  return { handled: false };
+}

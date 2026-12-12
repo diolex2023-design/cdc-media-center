@@ -2,24 +2,41 @@
  * @license
  * SPDX-License-Identifier: Apache-2.0
  */
-import { useEffect, useState } from 'react';
+import { Suspense, lazy, useEffect, useState } from 'react';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { OfflineBanner } from './components/PWAInstallButton';
 import { ThemeProvider } from './context/ThemeContext';
-import { preloadAllBundledBibles } from './services/bibleCache';
-import { ObsLyricsSurface } from './surfaces/ObsLyricsSurface';
-import { OperatorConsole } from './surfaces/OperatorConsole';
-import { ProjectionSurface } from './surfaces/ProjectionSurface';
-import { SecondaryAudioSurface } from './surfaces/SecondaryAudioSurface';
-import { StageDisplaySurface } from './surfaces/StageDisplaySurface';
+import { preloadActiveBundledBible } from './services/bibleCache';
 import { resolveActiveSurface, type AppSurface } from './utils/surfaceRoute';
+
+const OperatorConsole = lazy(() =>
+  import('./surfaces/OperatorConsole').then((m) => ({ default: m.OperatorConsole }))
+);
+const ProjectionSurface = lazy(() =>
+  import('./surfaces/ProjectionSurface').then((m) => ({ default: m.ProjectionSurface }))
+);
+const ObsLyricsSurface = lazy(() =>
+  import('./surfaces/ObsLyricsSurface').then((m) => ({ default: m.ObsLyricsSurface }))
+);
+const StageDisplaySurface = lazy(() =>
+  import('./surfaces/StageDisplaySurface').then((m) => ({ default: m.StageDisplaySurface }))
+);
+const SecondaryAudioSurface = lazy(() =>
+  import('./surfaces/SecondaryAudioSurface').then((m) => ({ default: m.SecondaryAudioSurface }))
+);
+
+const SurfaceFallback = () => (
+  <div className="min-h-screen bg-[#070B12] flex items-center justify-center text-slate-400 text-sm">
+    Cargando superficie...
+  </div>
+);
 
 export default function App() {
   const [surface, setSurface] = useState<AppSurface>(() => resolveActiveSurface());
 
   useEffect(() => {
     if (surface === 'operator') {
-      preloadAllBundledBibles();
+      preloadActiveBundledBible();
     }
   }, [surface]);
 
@@ -57,7 +74,9 @@ export default function App() {
 
   return (
     <ErrorBoundary>
-      <ThemeProvider surface={surface}>{renderSurface()}</ThemeProvider>
+      <ThemeProvider surface={surface}>
+        <Suspense fallback={<SurfaceFallback />}>{renderSurface()}</Suspense>
+      </ThemeProvider>
     </ErrorBoundary>
   );
 }

@@ -4,17 +4,24 @@ import { AnimatePresence, motion } from 'motion/react';
 import { SlideCanvasRenderer } from '../components/presentations/SlideCanvasRenderer';
 import { useMediaSocket } from '../hooks/useMediaSocket';
 import { resolveAssetUrl } from '../services/api';
-import { useResolvedOfflineMediaUrl } from '../services/mediaOfflineCache';
+import { isVideoAssetUrl } from '../../shared/mediaSanitizers';
+import { useResolvedOfflineMediaInfo, useResolvedOfflineMediaUrl } from '../services/mediaOfflineCache';
 import { ResolvedMediaImg } from '../components/MediaUploadFeedback';
 import type { ProjectionTransition, VideoTransportCommand } from '../../shared/types';
 
 const ResolvedMotionBackdrop: React.FC<{
   rawUrl: string;
+  mediaType?: 'image' | 'video';
   alt: string;
   durationSec: number;
   brightness: number;
-}> = ({ rawUrl, alt, durationSec, brightness }) => {
-  const resolvedUrl = useResolvedOfflineMediaUrl(rawUrl);
+}> = ({ rawUrl, mediaType, alt, durationSec, brightness }) => {
+  const { url: resolvedUrl, mimeType } = useResolvedOfflineMediaInfo(rawUrl);
+  const isVideo =
+    mediaType === 'video' ||
+    Boolean(mimeType && mimeType.toLowerCase().startsWith('video/')) ||
+    isVideoAssetUrl(rawUrl, mediaType);
+
   if (!resolvedUrl) {
     return (
       <div
@@ -23,6 +30,28 @@ const ResolvedMotionBackdrop: React.FC<{
       />
     );
   }
+
+  if (isVideo) {
+    return (
+      <motion.video
+        key={rawUrl}
+        src={resolvedUrl}
+        aria-label={alt}
+        autoPlay
+        loop
+        muted
+        playsInline
+        preload="auto"
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        exit={{ opacity: 0 }}
+        transition={{ duration: Math.max(0.25, durationSec) }}
+        style={{ filter: `brightness(${brightness / 100})` }}
+        className="absolute inset-0 w-full h-full object-cover transition-[filter] duration-300"
+      />
+    );
+  }
+
   return (
     <motion.img
       key={rawUrl}
@@ -1436,6 +1465,7 @@ export const ProjectionSurface: React.FC = () => {
           <ResolvedMotionBackdrop
             key={proj.backgroundUrl}
             rawUrl={resolveAssetUrl(proj.backgroundUrl)}
+            mediaType={proj.backgroundMediaType}
             alt={proj.title || 'Fondo de proyección'}
             durationSec={durationSec}
             brightness={bgBrightness}

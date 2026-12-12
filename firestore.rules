@@ -34,8 +34,19 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == uid;
     }
 
-    function isBootstrappedAdminEmail() {
-      return isEmailVerified() && request.auth.token.email == 'diolex2023@gmail.com';
+    function isBootstrapPending() {
+      return !exists(/databases/$(database)/documents/settings/public_bootstrap);
+    }
+
+    function isClaimingInitialAdmin() {
+      return isBootstrapPending() &&
+        isEmailVerified() &&
+        existsAfter(/databases/$(database)/documents/settings/public_bootstrap) &&
+        getAfter(/databases/$(database)/documents/settings/public_bootstrap).data.updatedBy == request.auth.uid &&
+        existsAfter(/databases/$(database)/documents/admins/$(request.auth.uid)) &&
+        existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.roleSlug == 'admin_total' &&
+        getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.isActive == true;
     }
 
     function userProfilePath() {
@@ -47,10 +58,9 @@ service cloud.firestore {
     }
 
     function isAdmin() {
-      return isEmailVerified() && (
-        isBootstrappedAdminEmail() ||
-        (exists(/databases/$(database)/documents/admins/$(request.auth.uid)) && isAdminActive())
-      );
+      return isEmailVerified() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) &&
+        isAdminActive();
     }
 
     function isActiveMember() {
@@ -348,7 +358,7 @@ service cloud.firestore {
       allow create: if isValidId(userId) &&
         isValidAdminMarker(incoming(), userId) &&
         incoming().createdAt == request.time &&
-        (isAdmin() || (isBootstrappedAdminEmail() && isOwner(userId)));
+        (isAdmin() || (isOwner(userId) && isClaimingInitialAdmin()));
       allow update: if false;
       allow delete: if isValidId(userId) && isAdmin() && userId != request.auth.uid;
     }
@@ -363,7 +373,8 @@ service cloud.firestore {
         incoming().updatedAt == request.time &&
         (
           isAdmin() ||
-          (isOwner(userId) && incoming().roleSlug == 'colaborador' && incoming().isActive == true && incoming().ministryIds.size() == 0)
+          (isOwner(userId) && incoming().roleSlug == 'colaborador' && incoming().isActive == true && incoming().ministryIds.size() == 0) ||
+          (isOwner(userId) && incoming().roleSlug == 'admin_total' && incoming().isActive == true && incoming().ministryIds.size() == 0 && isClaimingInitialAdmin())
         );
       allow update: if isValidId(userId) &&
         isEmailVerified() &&
@@ -373,7 +384,8 @@ service cloud.firestore {
         incoming().updatedAt == request.time &&
         (
           isAdmin() ||
-          (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'avatarUrl', 'updatedAt']))
+          (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'avatarUrl', 'updatedAt'])) ||
+          (isOwner(userId) && incoming().roleSlug == 'admin_total' && incoming().isActive == true && isClaimingInitialAdmin())
         );
       allow delete: if isValidId(userId) && isAdmin() && userId != request.auth.uid;
 
@@ -565,7 +577,14 @@ service cloud.firestore {
         isAdmin()
       );
       allow list: if isAdmin();
-      allow create, update: if isValidId(settingKey) && isAdmin() &&
+      allow create: if isValidId(settingKey) &&
+        isValidSetting(incoming(), settingKey) &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (settingKey == 'public_bootstrap' && isClaimingInitialAdmin())
+        );
+      allow update: if isValidId(settingKey) && isAdmin() &&
         isValidSetting(incoming(), settingKey) &&
         incoming().updatedAt == request.time;
       allow delete: if false;

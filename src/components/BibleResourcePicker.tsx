@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { SCRIPTURE_SANCTUARY_BACKDROP_URL } from '../../shared/mediaSanitizers';
 import {
   BookOpen,
   Check,
@@ -492,7 +493,8 @@ export const BibleResourcePicker: React.FC<BibleResourcePickerProps> = ({
       totalSlides: 1,
       nextLabel: '',
       nextContent: '',
-      backgroundUrl: '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku__2__c2145bbb.jfif',
+      backgroundUrl: SCRIPTURE_SANCTUARY_BACKDROP_URL,
+      backgroundMediaType: 'image',
       mediaType: 'image',
     });
   };

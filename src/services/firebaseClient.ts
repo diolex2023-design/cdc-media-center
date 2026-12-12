@@ -56,7 +56,7 @@ service firebase.storage {
 
       allow delete: if request.auth != null
         && request.auth.token.email_verified == true
-        && (request.auth.uid == userId || request.auth.token.email == 'diolex2023@gmail.com');
+        && (request.auth.uid == userId || request.auth.token.admin == true);
     }
   }
 }`;

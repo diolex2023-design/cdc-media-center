@@ -98,12 +98,13 @@ export type SlideRenderMode = 'text' | 'image_slide' | 'canvas';
 export type SlideShapeKind = 'rect' | 'round-rect' | 'circle' | 'line' | 'pill-badge';
 
 export interface SlideBackgroundConfig {
-  type: 'color' | 'gradient' | 'image';
+  type: 'color' | 'gradient' | 'image' | 'video';
   color?: string;
   gradientFrom?: string;
   gradientTo?: string;
   gradientAngle?: number;
   imageUrl?: string;
+  videoUrl?: string;
   overlayDarkness?: number; // 0..90
 }
 
@@ -220,6 +221,7 @@ export interface ProjectionState {
   nextContent: string;
   nextItemTitle: string;
   backgroundUrl: string;
+  backgroundMediaType?: 'image' | 'video';
   slideRenderMode?: SlideRenderMode;
   slideImageUrl?: string;
   slideCanvas?: SlideCanvasData | null;
@@ -514,3 +516,67 @@ export const STAGE_PRESET_MESSAGES: string[] = [
   'Tiempo agotado',
   'Esperar indicaciones',
 ];
+
+export interface WsVideoTelemetryPayload {
+  positionSec?: number;
+  durationSec?: number;
+  playing?: boolean;
+  autoplayMuted?: boolean;
+}
+
+export interface WsVideoCommandPayload {
+  action?: VideoCommandAction;
+  timeSec?: number;
+  muted?: boolean;
+  volume?: number;
+  loop?: boolean;
+}
+
+export interface WsStageTimerPayload {
+  action?: 'start' | 'pause' | 'reset' | 'create' | 'delete';
+  id?: string;
+  label?: string;
+  mode?: 'countdown' | 'countup';
+  durationSec?: number;
+  running?: boolean;
+}
+
+export interface WsStageMessagePayload {
+  text?: string;
+  priority?: 'normal' | 'urgent';
+  targetProfile?: StageProfile | 'all';
+  requiresAck?: boolean;
+}
+
+export interface WsAudioCommandPayload {
+  deck?: 'primary' | 'secondary';
+  patch?: Record<string, unknown>;
+}
+
+export type WsIncomingFrame =
+  | { event: 'auth'; token?: string; key?: string; payload?: Record<string, unknown> }
+  | { event: 'projection:set'; payload?: Record<string, unknown>; token?: string; key?: string }
+  | { event: 'projection:mode'; payload?: { mode?: ProjectionMode }; token?: string; key?: string }
+  | { event: 'projection:video_command'; payload?: WsVideoCommandPayload; token?: string; key?: string }
+  | { event: 'projection:video_telemetry'; payload?: WsVideoTelemetryPayload; token?: string; key?: string }
+  | { event: 'obs:update'; payload?: Record<string, unknown>; token?: string; key?: string }
+  | { event: 'stage:profile'; payload?: Record<string, unknown>; token?: string; key?: string }
+  | { event: 'stage:message'; payload?: WsStageMessagePayload; token?: string; key?: string }
+  | { event: 'stage:message_clear'; payload?: { id?: string }; token?: string; key?: string }
+  | { event: 'stage:message_ack'; payload?: { id?: string; reader?: string }; token?: string; key?: string }
+  | { event: 'stage:timer'; payload?: WsStageTimerPayload; token?: string; key?: string }
+  | { event: 'audio:command'; payload?: WsAudioCommandPayload; token?: string; key?: string };
+
+export type WsOutgoingFrame =
+  | { event: 'auth:required'; payload?: { message?: string } }
+  | { event: 'error'; payload: string }
+  | { event: 'state:init' | 'state:sync'; payload: LiveBroadcastState }
+  | { event: 'projection:updated'; payload: ProjectionState }
+  | { event: 'projection:video_telemetry'; payload: WsVideoTelemetryPayload }
+  | { event: 'obs:updated'; payload: ObsState }
+  | { event: 'stage:updated'; payload: StageState }
+  | { event: 'stage:timers'; payload: StageTimerItem[] }
+  | { event: 'audio:updated'; payload: LiveBroadcastState['audio'] }
+  | { event: 'clients:presence'; payload: LiveBroadcastState['connectedSurfaces'] }
+  | { event: 'ui:theme'; payload?: { uiTheme?: UiTheme } };
+

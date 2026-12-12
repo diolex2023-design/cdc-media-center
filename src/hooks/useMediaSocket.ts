@@ -130,7 +130,7 @@ export function useMediaSocket(surface: 'operator' | 'projection' | 'obs' | 'sta
 
       ws.onmessage = (ev) => {
         try {
-          const msg = JSON.parse(ev.data);
+          const msg = JSON.parse(String(ev.data)) as import('../../shared/types').WsOutgoingFrame;
           if (msg.event === 'auth:required') {
             rejectedAuth = true;
             setAuthError(msg.payload?.message || 'Autorización de pantalla requerida');

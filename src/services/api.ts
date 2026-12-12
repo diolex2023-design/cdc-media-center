@@ -54,7 +54,7 @@ export function getActiveDataMode(): RuntimeDataMode {
   return 'server';
 }
 
-const API_BASE_URL = String((import.meta as any).env?.VITE_API_BASE_URL || '')
+const API_BASE_URL = String((import.meta as ImportMeta & { env?: Record<string, unknown> }).env?.VITE_API_BASE_URL || '')
   .trim()
   .replace(/\/+$/, '');
 
@@ -202,6 +202,7 @@ export async function resolveRuntimeDataMode(): Promise<RuntimeDataMode> {
   return modeProbePromise;
 }
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 export async function apiFetch<T = any>(url: string, options: RequestInit = {}): Promise<T> {
   const headers = new Headers(options.headers || {});
   if (memoryToken) {
@@ -263,10 +264,20 @@ export async function apiFetch<T = any>(url: string, options: RequestInit = {}):
   return (await res.text()) as unknown as T;
 }
 
+export interface UploadedMediaResponse {
+  id?: string;
+  url?: string;
+  title?: string;
+  media_type?: 'image' | 'video' | 'audio';
+  duration_sec?: number;
+  error?: string;
+  [key: string]: unknown;
+}
+
 export async function uploadMediaWithProgress(
   formData: FormData,
   onProgress?: (progress: MediaTransferProgress) => void
-): Promise<any> {
+): Promise<UploadedMediaResponse> {
   const file = formData.get('file') as File | null;
   if (!file) {
     throw new ApiError('No se recibió ningún archivo para subir.', 400);
@@ -283,7 +294,7 @@ export async function uploadMediaWithProgress(
   if (mode === 'cloud' && isCloudFirestoreConfigured()) {
     setCloudModeEnabled(true);
     const mod = await import('./firebaseCloud');
-    return mod.uploadCloudMediaWithProgress(formData, onProgress);
+    return (await mod.uploadCloudMediaWithProgress(formData, onProgress)) as UploadedMediaResponse;
   }
 
   if (mode === 'standalone') {
@@ -303,7 +314,7 @@ export async function uploadMediaWithProgress(
       totalBytes: file.size,
       phase: 'saving',
     });
-    const created = await runCloudOrStandalone<any>('standalone', '/api/media/upload', {
+    const created = await runCloudOrStandalone<UploadedMediaResponse>('standalone', '/api/media/upload', {
       method: 'POST',
       body: formData,
     });
@@ -326,7 +337,7 @@ export async function uploadMediaWithProgress(
   }
 
   // Express Server upload via XMLHttpRequest to expose real upload progress
-  const uploaded = await new Promise<any>((resolve, reject) => {
+  const uploaded = await new Promise<UploadedMediaResponse>((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open('POST', resolveApiUrl('/api/media/upload'));
     if (memoryToken) {
@@ -417,6 +428,7 @@ export async function saveOfflineSnapshot(key: string, value: unknown): Promise<
   }
 }
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 export async function loadOfflineSnapshot<T = any>(key: string): Promise<T | null> {
   try {
     const db = await openOfflineDB();

@@ -26,6 +26,12 @@ import {
 import { fetchBibleChapterFromSource } from './bibleFetcher';
 import { importPresentationBuffer } from './presentation-importer';
 import {
+  DEFAULT_SANCTUARY_BACKDROP_URL,
+  PRESENTATION_SANCTUARY_BACKDROP_URL,
+  isSafeAssetUrl as isSafeSharedAssetUrl,
+  sanitizeAssetUrl as sanitizeSharedAssetUrl,
+} from '../shared/mediaSanitizers';
+import {
   AudioCommandSchema,
   AudioOutputCreateSchema,
   AuthBootstrapSchema,
@@ -219,21 +225,13 @@ function clearAuthAttempts(key: string): void {
 }
 
 function isSafeAssetUrl(rawUrl: string): boolean {
-  const trimmed = String(rawUrl || '').trim();
-  if (!trimmed) return true;
-  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) return true;
-  try {
-    const u = new URL(trimmed);
-    return u.protocol === 'https:' || u.protocol === 'http:';
-  } catch {
-    return false;
-  }
+  return isSafeSharedAssetUrl(rawUrl, false);
 }
 
 function sanitizeAssetUrl(rawUrl: unknown, fallback = ''): string {
   const str = String(rawUrl || '').trim();
   if (!str) return fallback;
-  return isSafeAssetUrl(str) ? str : fallback;
+  return sanitizeSharedAssetUrl(str, false) || fallback;
 }
 
 function sanitizeCanvasJsonUrls(raw: unknown): string {
@@ -241,8 +239,13 @@ function sanitizeCanvasJsonUrls(raw: unknown): string {
   try {
     const obj = typeof raw === 'string' ? JSON.parse(raw) : raw;
     if (!obj || typeof obj !== 'object') return '';
-    if (obj.background && typeof obj.background === 'object' && obj.background.imageUrl) {
-      obj.background.imageUrl = sanitizeAssetUrl(obj.background.imageUrl, '');
+    if (obj.background && typeof obj.background === 'object') {
+      if (obj.background.imageUrl) {
+        obj.background.imageUrl = sanitizeAssetUrl(obj.background.imageUrl, '');
+      }
+      if (obj.background.videoUrl) {
+        obj.background.videoUrl = sanitizeAssetUrl(obj.background.videoUrl, '');
+      }
     }
     if (Array.isArray(obj.elements)) {
       obj.elements = obj.elements.map((el: any) => {
@@ -486,7 +489,7 @@ export async function registerApiRoutes(app: FastifyInstance) {
         body.musical_key,
         body.bpm,
         body.category,
-        sanitizeAssetUrl(body.background_url, '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku_089a0741.jfif'),
+        sanitizeAssetUrl(body.background_url, DEFAULT_SANCTUARY_BACKDROP_URL),
         ts,
         ts
       );
@@ -924,7 +927,7 @@ export async function registerApiRoutes(app: FastifyInstance) {
           sl.title,
           sl.body,
           sl.notes,
-          sanitizeAssetUrl(sl.background_url, '/assets/aistudio/Gemini_Generated_Image_c9kuupc9kuupc9ku__1__e4f6adaf.jfif'),
+          sanitizeAssetUrl(sl.background_url, PRESENTATION_SANCTUARY_BACKDROP_URL),
           sl.layout_type,
           sl.render_mode || 'text',
           sanitizeAssetUrl(sl.slide_image_url, ''),

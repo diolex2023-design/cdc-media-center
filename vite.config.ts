@@ -48,13 +48,14 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
-          maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
-          globPatterns: ['**/*.{js,css,html,ico,png,svg,jpg,jpeg,jfif,woff,woff2}'],
+          maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
+          globPatterns: ['**/*.{js,css,html,ico,png,svg,jpg,jpeg,woff,woff2}'],
+          globIgnores: ['bibles/**', 'src/assets/**'],
           navigateFallback: '/index.html',
           navigateFallbackDenylist: [/^\/api\//, /^\/uploads\//, /^\/bibles\//, /^\/ws/],
           runtimeCaching: [
             {
-              urlPattern: /^\/bibles\/.*\.json$/i,
+              urlPattern: /^\/bibles\/.*\.json(?:\.gz)?$/i,
               handler: 'CacheFirst',
               options: {
                 cacheName: 'cdc-bundled-bibles-cache',
@@ -149,11 +150,20 @@ export default defineConfig(() => {
       },
     ],
     build: {
-      chunkSizeWarningLimit: 1200,
+      chunkSizeWarningLimit: 700,
       rollupOptions: {
         output: {
           manualChunks(id) {
-            if (id.includes('node_modules/firebase')) return 'vendor-firebase';
+            if (id.includes('node_modules/@firebase/firestore') || id.includes('node_modules/firebase/firestore')) {
+              return 'vendor-firebase-firestore';
+            }
+            if (id.includes('node_modules/@firebase/auth') || id.includes('node_modules/firebase/auth')) {
+              return 'vendor-firebase-auth';
+            }
+            if (id.includes('node_modules/firebase') || id.includes('node_modules/@firebase')) {
+              return 'vendor-firebase-core';
+            }
+            if (id.includes('node_modules/jszip')) return 'vendor-jszip';
             if (id.includes('node_modules/motion')) return 'vendor-motion';
             if (id.includes('node_modules/lucide-react')) return 'vendor-icons';
           },

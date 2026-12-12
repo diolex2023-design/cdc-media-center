@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Lock } from 'lucide-react';
 import { resolveAssetUrl } from '../../services/api';
-import { ResolvedMediaImg } from '../MediaUploadFeedback';
+import { isVideoAssetUrl } from '../../../shared/mediaSanitizers';
+import { ResolvedMediaBackdrop, ResolvedMediaImg } from '../MediaUploadFeedback';
 import type {
   SlideCanvasData,
   SlideElement,
@@ -218,10 +219,13 @@ export const SlideCanvasRenderer: React.FC<SlideCanvasRendererProps> = ({
           ...bgStyle,
         }}
       >
-        {/* Background Image Layer */}
-        {bg.type === 'image' && bg.imageUrl && (
-          <ResolvedMediaImg
-            src={resolveAssetUrl(bg.imageUrl)}
+        {/* Background Image / Video Layer */}
+        {(bg.type === 'video' || bg.type === 'image') && (bg.videoUrl || bg.imageUrl) && (
+          <ResolvedMediaBackdrop
+            src={resolveAssetUrl(bg.videoUrl || bg.imageUrl)}
+            mediaType={
+              bg.type === 'video' || isVideoAssetUrl(bg.videoUrl || bg.imageUrl) ? 'video' : 'image'
+            }
             alt="Fondo de diapositiva"
             style={{
               position: 'absolute',

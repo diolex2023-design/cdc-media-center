@@ -278,11 +278,27 @@ export async function ensureBundledBiblePackage(versionCode: string): Promise<Bu
 
   const task = (async () => {
     try {
-      const res = await fetch(`/bibles/${encodeURIComponent(code)}.json`, {
-        cache: 'force-cache',
-      });
-      if (!res.ok) return null;
-      const pkg = (await res.json()) as BundledBiblePackage;
+      let pkg: BundledBiblePackage | null = null;
+
+      if (typeof DecompressionStream !== 'undefined') {
+        const gzRes = await fetch(`/bibles/${encodeURIComponent(code)}.json.gz`, {
+          cache: 'force-cache',
+        });
+        if (gzRes.ok && gzRes.body) {
+          const decompressed = gzRes.body.pipeThrough(new DecompressionStream('gzip'));
+          pkg = (await new Response(decompressed).json()) as BundledBiblePackage;
+        }
+      }
+
+      if (!pkg) {
+        const res = await fetch(`/bibles/${encodeURIComponent(code)}.json`, {
+          cache: 'force-cache',
+        });
+        if (res.ok) {
+          pkg = (await res.json()) as BundledBiblePackage;
+        }
+      }
+
       if (!pkg?.books || typeof pkg.books !== 'object') return null;
 
       bundledPackageMemory.set(code, pkg);
@@ -374,27 +390,22 @@ export async function hydrateBundledBibleToIdb(
   return task;
 }
 
-export function preloadAllBundledBibles(): void {
+export function preloadActiveBundledBible(): void {
   if (preloadStarted || typeof window === 'undefined') return;
   preloadStarted = true;
 
   const run = async () => {
-    const remembered = getRememberedBibleVersionCode();
-    const order = Array.from(
-      new Set(
-        [remembered, 'RVR1960', 'NVI', 'DHH', 'NTV'].filter((c) => BUNDLED_CODES.has(c))
-      )
-    );
-    for (const code of order) {
-      await hydrateBundledBibleToIdb(code);
-      await new Promise((r) => window.setTimeout(r, 80));
-    }
+    const remembered = normalizeCanonicalBibleCode(getRememberedBibleVersionCode());
+    const activeCode = BUNDLED_CODES.has(remembered) ? remembered : 'RVR1960';
+    await hydrateBundledBibleToIdb(activeCode);
   };
 
   window.setTimeout(() => {
     void run();
   }, 600);
 }
+
+export const preloadAllBundledBibles = preloadActiveBundledBible;
 
 export async function getBundledBibleChapter(
   versionCode: string,

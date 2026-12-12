@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useState } from 'react';
 import {
   ArrowLeft,
   BookOpen,
@@ -36,29 +36,60 @@ import { AuthGate } from '../components/AuthGate';
 import { DualAudioMixer } from '../components/DualAudioMixer';
 import { PWAInstallButton } from '../components/PWAInstallButton';
 import { HomeSurface } from './HomeSurface';
-import {
-  DashboardModule,
-  ObsStudioModule,
-  ProjectionControlModule,
-  StageControlModule,
-} from '../components/modules/LiveControlModules';
-import {
-  BiblesModule,
-  GoogleDriveModule,
-  MediaGalleryModule,
-  PresentationsModule,
-  SongsModule,
-  YouTubeModule,
-} from '../components/modules/LibraryModules';
-import {
-  EventsModule,
-  MinistriesModule,
-  RolesModule,
-  SettingsAuditModule,
-  SyncModule,
-  UsersModule,
-} from '../components/modules/AdminModules';
 import type { AppModule, UserSessionInfo } from '../../shared/types';
+
+const DashboardModule = lazy(() =>
+  import('../components/modules/live/DashboardModule').then((m) => ({ default: m.DashboardModule }))
+);
+const ProjectionControlModule = lazy(() =>
+  import('../components/modules/live/ProjectionControlModule').then((m) => ({
+    default: m.ProjectionControlModule,
+  }))
+);
+const ObsStudioModule = lazy(() =>
+  import('../components/modules/live/ObsStudioModule').then((m) => ({ default: m.ObsStudioModule }))
+);
+const StageControlModule = lazy(() =>
+  import('../components/modules/live/StageControlModule').then((m) => ({ default: m.StageControlModule }))
+);
+const SongsModule = lazy(() =>
+  import('../components/modules/library/SongsModule').then((m) => ({ default: m.SongsModule }))
+);
+const BiblesModule = lazy(() =>
+  import('../components/modules/library/BiblesModule').then((m) => ({ default: m.BiblesModule }))
+);
+const PresentationsModule = lazy(() =>
+  import('../components/modules/library/PresentationsModule').then((m) => ({
+    default: m.PresentationsModule,
+  }))
+);
+const MediaGalleryModule = lazy(() =>
+  import('../components/modules/library/MediaGalleryModule').then((m) => ({ default: m.MediaGalleryModule }))
+);
+const YouTubeModule = lazy(() =>
+  import('../components/modules/library/YouTubeModule').then((m) => ({ default: m.YouTubeModule }))
+);
+const GoogleDriveModule = lazy(() =>
+  import('../components/modules/library/GoogleDriveModule').then((m) => ({ default: m.GoogleDriveModule }))
+);
+const EventsModule = lazy(() =>
+  import('../components/modules/AdminModules').then((m) => ({ default: m.EventsModule }))
+);
+const MinistriesModule = lazy(() =>
+  import('../components/modules/AdminModules').then((m) => ({ default: m.MinistriesModule }))
+);
+const UsersModule = lazy(() =>
+  import('../components/modules/AdminModules').then((m) => ({ default: m.UsersModule }))
+);
+const RolesModule = lazy(() =>
+  import('../components/modules/AdminModules').then((m) => ({ default: m.RolesModule }))
+);
+const SyncModule = lazy(() =>
+  import('../components/modules/AdminModules').then((m) => ({ default: m.SyncModule }))
+);
+const SettingsAuditModule = lazy(() =>
+  import('../components/modules/AdminModules').then((m) => ({ default: m.SettingsAuditModule }))
+);
 
 type SidebarSectionKey =
   | 'dashboard'
@@ -730,7 +761,15 @@ const AuthenticatedConsole: React.FC<{
               : 'flex-1 p-2.5 md:p-3.5 max-w-[1600px] w-full mx-auto'
           }
         >
-          {renderContent()}
+          <Suspense
+            fallback={
+              <div className="flex items-center justify-center py-16 text-xs text-slate-400">
+                Cargando módulo...
+              </div>
+            }
+          >
+            {renderContent()}
+          </Suspense>
         </main>
 
         {/* Slim Fixed Audio Bar */}
