@@ -28,6 +28,7 @@ import { useAppTheme } from '../../context/ThemeContext';
 import { apiFetch, isCloudModeEnabled, loadOfflineSnapshot, saveOfflineSnapshot } from '../../services/api';
 import { getSurfaceHref } from '../../utils/surfaceRoute';
 import { EventResourcePicker } from '../EventResourcePicker';
+import { OfflineBackupPanel } from './OfflineBackupPanel';
 import {
   AUDIT_ACTION_LABELS_ES,
   ENTITY_TYPE_LABELS_ES,
@@ -1450,6 +1451,9 @@ export const SettingsAuditModule: React.FC = () => {
           </button>
         </div>
       </div>
+
+      {/* Centro de Respaldo y Modo Sin Conexión */}
+      <OfflineBackupPanel />
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5">
         <form onSubmit={saveSettings} className="lg:col-span-5 rounded-xl border border-[#1E2942] bg-[#0E1420] p-3.5 space-y-3">

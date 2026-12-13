@@ -29,6 +29,7 @@ import {
 } from 'lucide-react';
 import { apiFetch, isCloudModeEnabled, setAuthToken } from '../services/api';
 import { isCloudFirestoreConfigured } from '../services/firebaseClient';
+import { maybeRunLightweightOfflineSyncOnStartup } from '../services/offlineSyncManager';
 import { useAppTheme } from '../context/ThemeContext';
 import { useMediaSocket } from '../hooks/useMediaSocket';
 import { useConsoleAudio } from '../hooks/useConsoleAudio';
@@ -317,6 +318,13 @@ const AuthenticatedConsole: React.FC<{
     const onFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
     document.addEventListener('fullscreenchange', onFsChange);
     return () => document.removeEventListener('fullscreenchange', onFsChange);
+  }, []);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void maybeRunLightweightOfflineSyncOnStartup();
+    }, 1500);
+    return () => window.clearTimeout(timer);
   }, []);
 
   useEffect(() => {

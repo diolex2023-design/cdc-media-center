@@ -154,10 +154,10 @@ export function getCachedOfflineUrlSync(urlOrId?: string | null): string | null 
   return null;
 }
 
-function notifyMediaCacheUpdated(id: string, url: string) {
+function notifyMediaCacheUpdated(id: string, url: string, cleared = false) {
   if (typeof window === 'undefined') return;
   try {
-    window.dispatchEvent(new CustomEvent('cdc-media-cache-updated', { detail: { id, url } }));
+    window.dispatchEvent(new CustomEvent('cdc-media-cache-updated', { detail: { id, url, cleared } }));
   } catch {
     // ignore
   }
@@ -318,20 +318,88 @@ export async function listOfflineMediaStatus(): Promise<{ ids: Set<string>; urls
   return { ids, urls };
 }
 
+export interface OfflineMediaSummary {
+  totalItems: number;
+  totalBytes: number;
+  ids: Set<string>;
+  urls: Set<string>;
+  bytesById: Map<string, number>;
+  bytesByUrl: Map<string, number>;
+}
+
+export async function getOfflineMediaSummary(): Promise<OfflineMediaSummary> {
+  const ids = new Set<string>(knownOfflineIds);
+  const urls = new Set<string>(knownOfflineUrls);
+  const bytesById = new Map<string, number>();
+  const bytesByUrl = new Map<string, number>();
+  let totalItems = 0;
+  let totalBytes = 0;
+  try {
+    const db = await openMediaBlobDb();
+    await new Promise<void>((resolve) => {
+      const tx = db.transaction(STORE_NAME, 'readonly');
+      const req = tx.objectStore(STORE_NAME).openCursor();
+      req.onsuccess = () => {
+        const cursor = req.result;
+        if (!cursor) {
+          resolve();
+          return;
+        }
+        const val = cursor.value as CachedMediaRecord;
+        const size = Math.max(0, Number(val?.fileSize || val?.blob?.size || 0));
+        totalItems++;
+        totalBytes += size;
+        if (val?.id) {
+          ids.add(val.id);
+          knownOfflineIds.add(val.id);
+          bytesById.set(val.id, size);
+        }
+        if (val?.url) {
+          urls.add(val.url);
+          knownOfflineUrls.add(val.url);
+          bytesByUrl.set(val.url, size);
+        }
+        cursor.continue();
+      };
+      req.onerror = () => resolve();
+    });
+  } catch {
+    // ignore
+  }
+  return { totalItems, totalBytes, ids, urls, bytesById, bytesByUrl };
+}
+
+function createAbortError(): Error {
+  if (typeof DOMException !== 'undefined') {
+    return new DOMException('Descarga cancelada.', 'AbortError');
+  }
+  const err = new Error('Descarga cancelada.');
+  err.name = 'AbortError';
+  return err;
+}
+
 export async function downloadAndCacheMediaOffline(
   id: string,
   url: string,
-  onProgress?: (p: MediaTransferProgress) => void
+  onProgress?: (p: MediaTransferProgress) => void,
+  options?: { signal?: AbortSignal; fetchUrl?: string }
 ): Promise<string> {
+  if (options?.signal?.aborted) {
+    throw createAbortError();
+  }
   const cleanUrl = String(url || '').trim();
+  const networkUrl = String(options?.fetchUrl || cleanUrl).trim();
   if (!cleanUrl) throw new Error('URL multimedia inválida.');
 
-  const existing = await getOfflineBlobUrl(cleanUrl);
+  const existing = (await getOfflineBlobUrl(id)) || (await getOfflineBlobUrl(cleanUrl));
   if (existing) return existing;
 
   if (cleanUrl.startsWith(CLOUD_CHUNKED_MEDIA_PREFIX)) {
     onProgress?.({ percent: 35, loadedBytes: 0, totalBytes: 0, phase: 'downloading' });
     const hydrated = await resolveCloudOrOfflineMediaUrl(cleanUrl, id);
+    if (options?.signal?.aborted) {
+      throw createAbortError();
+    }
     if (!hydrated) {
       throw new Error('No se pudieron descargar los fragmentos multimedia desde Firestore.');
     }
@@ -339,7 +407,7 @@ export async function downloadAndCacheMediaOffline(
     return hydrated;
   }
 
-  const res = await fetch(cleanUrl);
+  const res = await fetch(networkUrl, { signal: options?.signal });
   if (!res.ok) {
     throw new Error(`No se pudo descargar la copia local (HTTP ${res.status}).`);
   }
@@ -353,6 +421,10 @@ export async function downloadAndCacheMediaOffline(
     const chunks: Uint8Array[] = [];
     let loadedBytes = 0;
     while (true) {
+      if (options?.signal?.aborted) {
+        await reader.cancel().catch(() => {});
+        throw createAbortError();
+      }
       const { done, value } = await reader.read();
       if (done) break;
       if (value) {
@@ -369,6 +441,10 @@ export async function downloadAndCacheMediaOffline(
     blob = new Blob(chunks as BlobPart[], { type: mimeType });
   } else {
     blob = await res.blob();
+  }
+
+  if (options?.signal?.aborted) {
+    throw createAbortError();
   }
 
   onProgress?.({
@@ -405,6 +481,7 @@ export async function deleteMediaBlobOffline(idOrUrl: string): Promise<void> {
       }
       memoryObjectUrlMap.delete(k);
     }
+    memoryObjectMimeMap.delete(k);
     knownOfflineIds.delete(k);
     knownOfflineUrls.delete(k);
   }
@@ -425,6 +502,38 @@ export async function deleteMediaBlobOffline(idOrUrl: string): Promise<void> {
   } catch {
     // ignore
   }
+}
+
+export async function clearAllMediaBlobsOffline(): Promise<void> {
+  const revokedUrls = new Set<string>();
+  for (const objUrl of memoryObjectUrlMap.values()) {
+    if (!revokedUrls.has(objUrl)) {
+      revokedUrls.add(objUrl);
+      try {
+        URL.revokeObjectURL(objUrl);
+      } catch {
+        // ignore
+      }
+    }
+  }
+  memoryObjectUrlMap.clear();
+  memoryObjectMimeMap.clear();
+  knownOfflineIds.clear();
+  knownOfflineUrls.clear();
+
+  try {
+    const db = await openMediaBlobDb();
+    await new Promise<void>((resolve) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      tx.objectStore(STORE_NAME).clear();
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    });
+  } catch {
+    // ignore
+  }
+
+  notifyMediaCacheUpdated('', '', true);
 }
 
 export interface ResolvedOfflineMediaInfo {
@@ -462,9 +571,10 @@ export function useResolvedOfflineMediaInfo(
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const onUpdated = (ev: Event) => {
-      const detail = (ev as CustomEvent<{ id?: string; url?: string }>).detail;
+      const detail = (ev as CustomEvent<{ id?: string; url?: string; cleared?: boolean }>).detail;
       const vid = extractVirtualMediaId(cleanUrl);
       if (
+        detail?.cleared ||
         (cleanId && detail?.id === cleanId) ||
         (vid && detail?.id === vid) ||
         (cleanUrl && detail?.url === cleanUrl)

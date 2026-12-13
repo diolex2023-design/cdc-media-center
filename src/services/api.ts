@@ -458,3 +458,79 @@ export async function loadOfflineSnapshot<T = any>(key: string): Promise<T | nul
     return null;
   }
 }
+
+export interface OfflineSnapshotMeta {
+  key: string;
+  savedAt: string;
+  itemCount: number;
+}
+
+export async function listOfflineSnapshotsMeta(): Promise<Record<string, OfflineSnapshotMeta>> {
+  const result: Record<string, OfflineSnapshotMeta> = {};
+  try {
+    const db = await openOfflineDB();
+    await new Promise<void>((resolve) => {
+      const tx = db.transaction(IDB_STORE, 'readonly');
+      const req = tx.objectStore(IDB_STORE).openCursor();
+      req.onsuccess = () => {
+        const cursor = req.result;
+        if (!cursor) {
+          resolve();
+          return;
+        }
+        const key = String(cursor.key);
+        const record = cursor.value as { value?: unknown; savedAt?: string } | undefined;
+        const val = record?.value;
+        let itemCount = 0;
+        if (Array.isArray(val)) {
+          itemCount = val.length;
+        } else if (val && typeof val === 'object') {
+          const obj = val as Record<string, unknown>;
+          if (Array.isArray(obj.versions)) itemCount = obj.versions.length;
+          else if (Array.isArray(obj.playlists)) itemCount = obj.playlists.length;
+          else itemCount = Object.keys(obj).length;
+        } else if (val) {
+          itemCount = 1;
+        }
+        result[key] = {
+          key,
+          savedAt: typeof record?.savedAt === 'string' ? record.savedAt : '',
+          itemCount,
+        };
+        cursor.continue();
+      };
+      req.onerror = () => resolve();
+    });
+  } catch {
+    // ignore in restricted environments
+  }
+  return result;
+}
+
+export async function clearAllOfflineSnapshots(preserveKeys: string[] = []): Promise<void> {
+  const keep = new Set(preserveKeys);
+  try {
+    const db = await openOfflineDB();
+    await new Promise<void>((resolve) => {
+      const tx = db.transaction(IDB_STORE, 'readwrite');
+      const store = tx.objectStore(IDB_STORE);
+      if (keep.size === 0) {
+        store.clear();
+      } else {
+        const req = store.openCursor();
+        req.onsuccess = () => {
+          const cursor = req.result;
+          if (!cursor) return;
+          if (!keep.has(String(cursor.key))) {
+            cursor.delete();
+          }
+          cursor.continue();
+        };
+      }
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    });
+  } catch {
+    // ignore
+  }
+}
