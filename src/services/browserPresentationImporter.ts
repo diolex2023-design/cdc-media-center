@@ -38,14 +38,9 @@ const COMPRESSION_LADDER: Array<{
   mime: 'image/webp' | 'image/jpeg';
   quality: number;
 }> = [
-  { width: TARGET_SLIDE_W, height: TARGET_SLIDE_H, mime: 'image/webp', quality: 0.86 },
-  { width: TARGET_SLIDE_W, height: TARGET_SLIDE_H, mime: 'image/webp', quality: 0.72 },
-  { width: 1600, height: 900, mime: 'image/webp', quality: 0.72 },
-  { width: 1280, height: 720, mime: 'image/jpeg', quality: 0.78 },
-  { width: 1280, height: 720, mime: 'image/jpeg', quality: 0.64 },
-  { width: 960, height: 540, mime: 'image/jpeg', quality: 0.66 },
-  { width: 960, height: 540, mime: 'image/jpeg', quality: 0.5 },
-  { width: 854, height: 480, mime: 'image/jpeg', quality: 0.44 },
+  { width: 1600, height: 900, mime: 'image/webp', quality: 0.78 },
+  { width: 1280, height: 720, mime: 'image/jpeg', quality: 0.75 },
+  { width: 960, height: 540, mime: 'image/jpeg', quality: 0.68 },
 ];
 
 async function loadSvgAsImage(svg: string): Promise<{ img: HTMLImageElement; revoke: () => void }> {
