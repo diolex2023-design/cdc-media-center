@@ -4,6 +4,7 @@ import { ApiError } from './api';
 import { handleCloudAdminRoute } from './cloud/adminRoutes';
 import {
   restoreCloudSessionIfSignedIn,
+  signInCloudWithDevPin,
   signInCloudWithGoogle,
   signOutCloud,
   syncFirebaseUserToSession,
@@ -48,6 +49,7 @@ export {
   hydrateBibleVersionFromCloudOnce,
   isCloudStorageBucketUnavailable,
   restoreCloudSessionIfSignedIn,
+  signInCloudWithDevPin,
   signInCloudWithGoogle,
   signOutCloud,
   subscribeCloudLive,
@@ -123,6 +125,12 @@ export async function handleCloudApiRequest<T = unknown>(
   if (pathname === '/api/auth/google' && method === 'POST') {
     const res = await signInCloudWithGoogle();
     await appendAuditLog(requireVerifiedUser(), 'LOGIN', 'Users', res.user.id, { provider: 'google' });
+    return res as unknown as T;
+  }
+
+  if (pathname === '/api/auth/dev-pin' && method === 'POST') {
+    const pin = String(jsonBody.pin || '').trim();
+    const res = await signInCloudWithDevPin(pin);
     return res as unknown as T;
   }
 

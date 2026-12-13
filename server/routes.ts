@@ -9,6 +9,7 @@ import {
   getUserSessionInfo,
   hasAnyUsers,
   loginWithCredentials,
+  loginWithDevPin,
   registerNewUser,
   requireAuth,
   requirePermission,
@@ -337,6 +338,21 @@ export async function registerApiRoutes(app: FastifyInstance) {
     if (!res) {
       recordAuthAttempt(rateKey);
       return reply.code(401).send({ error: 'Credenciales inválidas o cuenta desactivada.' });
+    }
+    clearAuthAttempts(rateKey);
+    return res;
+  });
+
+  app.post('/api/auth/dev-pin', async (req, reply) => {
+    const { pin } = (req.body as any) || {};
+    const rateKey = `dev-pin:${req.ip}`;
+    if (isAuthRateLimited(rateKey)) {
+      return reply.code(429).send({ error: 'Demasiados intentos. Espera 15 minutos e intenta nuevamente.' });
+    }
+    const res = loginWithDevPin(String(pin || ''), req.ip);
+    if (!res) {
+      recordAuthAttempt(rateKey);
+      return reply.code(401).send({ error: 'PIN de soporte técnico inválido (prueba con 7777).' });
     }
     clearAuthAttempts(rateKey);
     return res;

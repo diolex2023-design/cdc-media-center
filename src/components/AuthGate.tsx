@@ -31,6 +31,8 @@ export const AuthGate: React.FC<AuthGateProps> = ({
   const [confirmPassword, setConfirmPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [showDevPin, setShowDevPin] = useState(false);
+  const [devPin, setDevPin] = useState('');
 
   const isRegistering = !needsBootstrap && mode === 'register';
   const showNameField = needsBootstrap || isRegistering;
@@ -38,6 +40,24 @@ export const AuthGate: React.FC<AuthGateProps> = ({
   const switchMode = (nextMode: 'login' | 'register') => {
     setMode(nextMode);
     setError('');
+  };
+
+  const handleDevPinLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    setLoading(true);
+    try {
+      const res = await apiFetch<{ token: string; user: UserSessionInfo }>('/api/auth/dev-pin', {
+        method: 'POST',
+        body: JSON.stringify({ pin: devPin }),
+      });
+      setAuthToken(res.token);
+      onAuthenticated(res.user);
+    } catch (err: any) {
+      setError(err?.message || 'PIN de soporte técnico inválido.');
+    } finally {
+      setLoading(false);
+    }
   };
 
   const handleGoogleSignIn = async () => {
@@ -289,6 +309,51 @@ export const AuthGate: React.FC<AuthGateProps> = ({
             </button>
           </form>
         )}
+
+        <div className="border-t border-[#1E2942] pt-4">
+          {!showDevPin ? (
+            <button
+              type="button"
+              onClick={() => setShowDevPin(true)}
+              className="w-full text-center text-xs text-cyan-400 hover:text-cyan-300 font-medium py-1 transition-colors"
+            >
+              🛠️ Acceso Rápido Desarrollador / Soporte (PIN)
+            </button>
+          ) : (
+            <form onSubmit={handleDevPinLogin} className="space-y-3 bg-[#151D2E] p-3.5 rounded-lg border border-cyan-500/35">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-cyan-300">Soporte Técnico / Desarrollador (PIN)</span>
+                <button
+                  type="button"
+                  onClick={() => setShowDevPin(false)}
+                  className="text-xs text-slate-400 hover:text-white"
+                >
+                  Cancelar
+                </button>
+              </div>
+              <p className="text-[11px] text-slate-400">
+                Ingresa sin correo utilizando el PIN de administrador (ej. <span className="font-mono text-cyan-200">7777</span>).
+              </p>
+              <div className="flex gap-2">
+                <input
+                  type="password"
+                  required
+                  value={devPin}
+                  onChange={(e) => setDevPin(e.target.value)}
+                  placeholder="PIN (ej. 7777)"
+                  className="flex-1 rounded-lg border border-[#1E2942] bg-[#070B12] px-3 py-2 text-sm text-white focus:border-cyan-500 focus:outline-none"
+                />
+                <button
+                  type="submit"
+                  disabled={loading}
+                  className="rounded-lg px-3 py-2 text-xs font-semibold bg-cyan-500 text-slate-950 hover:bg-cyan-400 disabled:opacity-60 transition-colors shrink-0"
+                >
+                  {loading ? 'Entrando...' : 'Entrar'}
+                </button>
+              </div>
+            </form>
+          )}
+        </div>
 
         <div className="border-t border-[#1E2942] pt-4 flex items-center justify-between text-xs text-slate-400">
           <span className="inline-flex items-center gap-1.5">
