@@ -1,6 +1,7 @@
 import React, { useRef, useState } from 'react';
 import { FileUp, Loader2, Upload, X } from 'lucide-react';
-import { apiFetch } from '../../services/api';
+import { apiFetch, resolveRuntimeDataMode } from '../../services/api';
+import { importPresentationInBrowser } from '../../services/browserPresentationImporter';
 
 interface ImportDeckModalProps {
   open: boolean;
@@ -22,6 +23,7 @@ export const ImportDeckModal: React.FC<ImportDeckModalProps> = ({
   const [customTitle, setCustomTitle] = useState('');
   const [dragging, setDragging] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [progressText, setProgressText] = useState('');
   const [error, setError] = useState('');
 
   if (!open) return null;
@@ -46,29 +48,68 @@ export const ImportDeckModal: React.FC<ImportDeckModalProps> = ({
       setError('Selecciona un archivo PDF o PowerPoint primero.');
       return;
     }
+    const ext = selectedFile.name.split('.').pop()?.toLowerCase() || '';
     setUploading(true);
     setError('');
+    setProgressText('Preparando archivo de presentación...');
     try {
-      const fd = new FormData();
-      fd.append('file', selectedFile);
-      if (customTitle.trim() && !targetPresentationId) {
-        fd.append('title', customTitle.trim());
+      const mode = await resolveRuntimeDataMode();
+      let res: any;
+
+      if (mode === 'server') {
+        setProgressText('Convirtiendo diapositivas en imágenes de alta resolución para proyección...');
+        const fd = new FormData();
+        fd.append('file', selectedFile);
+        if (customTitle.trim() && !targetPresentationId) {
+          fd.append('title', customTitle.trim());
+        }
+        if (targetPresentationId) {
+          fd.append('presentationId', targetPresentationId);
+        }
+        res = await apiFetch('/api/presentations/import', {
+          method: 'POST',
+          body: fd,
+        });
+      } else {
+        if (ext === 'pdf') {
+          throw new Error(
+            'En modo Nube o Offline importa archivos .pptx o .ppt directamente (PDF requiere servidor local).'
+          );
+        }
+        const imported = await importPresentationInBrowser(selectedFile, {
+          title: customTitle.trim() && !targetPresentationId ? customTitle.trim() : undefined,
+          onProgress: ({ stage, current, total }) => {
+            if (stage === 'parsing') {
+              setProgressText(`Leyendo diseño fiel · lámina ${current} de ${total}...`);
+            } else {
+              setProgressText(`Renderizando diapositiva ${current} de ${total} para proyección...`);
+            }
+          },
+        });
+        setProgressText(`Guardando ${imported.slides.length} diapositivas...`);
+        res = await apiFetch('/api/presentations/import', {
+          method: 'POST',
+          body: JSON.stringify({
+            title: customTitle.trim() && !targetPresentationId ? customTitle.trim() : imported.title,
+            presentationId: targetPresentationId || undefined,
+            description: imported.description,
+            aspectRatio: imported.aspectRatio,
+            sourceFormat: imported.sourceFormat,
+            slides: imported.slides,
+          }),
+        });
       }
-      if (targetPresentationId) {
-        fd.append('presentationId', targetPresentationId);
-      }
-      const res = await apiFetch('/api/presentations/import', {
-        method: 'POST',
-        body: fd,
-      });
+
       setSelectedFile(null);
       setCustomTitle('');
-      onImported(res);
+      setProgressText('');
+      await Promise.resolve(onImported(res));
       onClose();
     } catch (err: any) {
       setError(err?.message || 'No se pudo convertir el archivo. Verifica el formato e intenta de nuevo.');
     } finally {
       setUploading(false);
+      setProgressText('');
     }
   };
 
@@ -80,10 +121,10 @@ export const ImportDeckModal: React.FC<ImportDeckModalProps> = ({
             <h3 className="font-display text-lg font-bold text-white">
               {targetPresentationId
                 ? `Agregar láminas a "${targetPresentationTitle || 'Presentación'}"`
-                : 'Importar Presentación (PDF / PowerPoint)'}
+                : 'Importar Presentación (PowerPoint / PDF)'}
             </h3>
             <p className="text-xs text-slate-400 mt-0.5">
-              Cada página o diapositiva se convierte en una imagen fiel lista para proyectar.
+              Conserva fondos, imágenes, colores y textos exactos listos para proyectar.
             </p>
           </div>
           <button
@@ -162,7 +203,7 @@ export const ImportDeckModal: React.FC<ImportDeckModalProps> = ({
                     Arrastra tu archivo aquí o haz clic para examinar
                   </div>
                   <div className="text-xs text-slate-400">
-                    Formatos compatibles: PDF (.pdf) y PowerPoint (.pptx / .ppt)
+                    Formatos compatibles: PowerPoint (.pptx / .ppt) y PDF (.pdf)
                   </div>
                 </>
               )}
@@ -170,9 +211,9 @@ export const ImportDeckModal: React.FC<ImportDeckModalProps> = ({
           </div>
 
           {uploading && (
-            <div className="rounded-lg border border-cyan-500/40 bg-cyan-500/10 px-3.5 py-2.5 text-xs text-cyan-200 flex items-center gap-2.5">
+            <div className="rounded-lg border border-cyan-500/40 bg-cyan-500/10 px-3.5 py-2.5 text-xs text-cyan-200 flex items-center gap-2.5 tabular-nums">
               <Loader2 className="w-4 h-4 animate-spin shrink-0" />
-              <span>Convirtiendo diapositivas en imágenes de alta resolución para proyección...</span>
+              <span>{progressText || 'Convirtiendo diapositivas en imágenes de alta resolución...'}</span>
             </div>
           )}
 

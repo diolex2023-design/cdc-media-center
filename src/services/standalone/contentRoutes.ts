@@ -1,4 +1,5 @@
-import JSZip from 'jszip';
+import { renderPresentationToSvgSlides } from '../../../shared/presentationRenderer';
+import { importPresentationInBrowser } from '../browserPresentationImporter';
 import {
   DEFAULT_SANCTUARY_BACKDROP_URL,
   PRESENTATION_SANCTUARY_BACKDROP_URL,
@@ -380,94 +381,179 @@ export async function handleStandaloneContentRoute<T>(
 
   if (pathname === '/api/presentations/import' && method === 'POST') {
     const fd = options.body instanceof FormData ? options.body : null;
-    const file = fd?.get('file') as File | null;
-    if (!file) throw new ApiError('No se recibió archivo para importar.', 400);
-    const ext = file.name.split('.').pop()?.toLowerCase() || '';
-    const targetPresId = String(fd?.get('presentationId') || '').trim();
-    const customTitle = String(fd?.get('title') || file.name.replace(/\.[^.]+$/, '')).trim();
+    const rawSlidesFromJson = Array.isArray(jsonBody.slides) ? jsonBody.slides : null;
 
-    if (ext !== 'pptx') {
-      throw new ApiError(
-        'En el modo web de Vercel solo se pueden extraer diapositivas editables desde archivos .pptx (PowerPoint moderno). Para rasterizar PDF/.ppt usa el servidor Node.js con LibreOffice.',
-        400
-      );
-    }
+    let targetPresId = '';
+    let customTitle = '';
+    let description = 'Importada desde PowerPoint';
+    let aspectRatio: '16:9' | '4:3' = '16:9';
+    let normalizedSlides: Array<{
+      title: string;
+      body: string;
+      notes: string;
+      background_url: string;
+      layout_type: string;
+      render_mode: 'text' | 'image_slide' | 'canvas';
+      slide_image_url: string;
+      canvas_json: string;
+    }> = [];
 
-    const zip = await JSZip.loadAsync(await file.arrayBuffer());
-    const slideFiles = Object.keys(zip.files)
-      .filter((name) => /^ppt\/slides\/slide\d+\.xml$/i.test(name))
-      .sort((a, b) => {
-        const na = Number(a.match(/slide(\d+)\.xml/i)?.[1] || 0);
-        const nb = Number(b.match(/slide(\d+)\.xml/i)?.[1] || 0);
-        return na - nb;
+    if (rawSlidesFromJson && rawSlidesFromJson.length > 0) {
+      targetPresId = String(jsonBody.presentationId || '').trim();
+      customTitle = String(jsonBody.title || '').trim();
+      description = String(jsonBody.description || 'Importada desde PowerPoint');
+      aspectRatio = jsonBody.aspectRatio === '4:3' ? '4:3' : '16:9';
+
+      normalizedSlides = rawSlidesFromJson.slice(0, 150).map((raw, idx) => {
+        const sl = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+        const safeImg = sanitizeAssetUrl(sl.slide_image_url || '', true);
+        const renderMode: 'text' | 'image_slide' | 'canvas' =
+          sl.render_mode === 'image_slide' && safeImg
+            ? 'image_slide'
+            : sl.render_mode === 'canvas'
+            ? 'canvas'
+            : 'text';
+        const safeBg =
+          renderMode === 'image_slide'
+            ? sanitizeAssetUrl(sl.background_url || '', true)
+            : sanitizeAssetUrl(sl.background_url || '', true) || PRESENTATION_SANCTUARY_BACKDROP_URL;
+
+        return {
+          title: String(sl.title || `Diapositiva ${idx + 1}`),
+          body: String(sl.body || ''),
+          notes: String(sl.notes || ''),
+          background_url: safeBg,
+          layout_type: String(sl.layout_type || (renderMode === 'image_slide' ? 'image' : 'center')),
+          render_mode: renderMode,
+          slide_image_url: renderMode === 'image_slide' ? safeImg : '',
+          canvas_json: String(sl.canvas_json || ''),
+        };
       });
-    if (slideFiles.length === 0) throw new ApiError('El archivo .pptx no contiene diapositivas legibles.', 400);
+    } else {
+      const file = fd?.get('file') as File | null;
+      if (!file) throw new ApiError('No se recibió archivo para importar.', 400);
+      const ext = file.name.split('.').pop()?.toLowerCase() || '';
+      targetPresId = String(fd?.get('presentationId') || '').trim();
+      customTitle = String(fd?.get('title') || file.name.replace(/\.[^.]+$/, '')).trim();
 
-    const ts = nowIso();
-    const extracted = await Promise.all(
-      slideFiles.map(async (sf, idx) => {
-        const xml = await zip.files[sf].async('text');
-        const texts = Array.from(xml.matchAll(/<a:t[^>]*>([\s\S]*?)<\/a:t>/g))
-          .map((m) => m[1].replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').trim())
-          .filter(Boolean);
-        const title = texts[0] || `Diapositiva ${idx + 1}`;
-        const body = texts.slice(1).join('\n') || title;
-        return { title, body };
-      })
-    );
+      if (ext === 'pdf') {
+        throw new ApiError(
+          'Los archivos PDF requieren el servidor local para convertirse en imágenes. En modo Offline importa archivos .pptx o .ppt directamente.',
+          400
+        );
+      }
+      if (ext !== 'pptx' && ext !== 'ppt') {
+        throw new ApiError('Formato no soportado. Selecciona un archivo .pptx o .ppt.', 400);
+      }
 
-    if (targetPresId) {
-      const target = db.presentations.find((p) => p.id === targetPresId);
-      if (!target) throw new ApiError('Presentación destino no encontrada.', 404);
-      const startOrd = target.slides.length;
-      extracted.forEach((ex, idx) => {
-        target.slides.push({
-          id: uuid(),
-          presentation_id: target.id,
-          title: ex.title,
-          body: ex.body,
-          notes: '',
+      if (typeof document !== 'undefined') {
+        const imported = await importPresentationInBrowser(file, { title: customTitle });
+        customTitle = imported.title;
+        description = imported.description;
+        aspectRatio = imported.aspectRatio;
+        normalizedSlides = imported.slides.slice(0, 150).map((sl, idx) => ({
+          title: String(sl.title || `Diapositiva ${idx + 1}`),
+          body: String(sl.body || ''),
+          notes: String(sl.notes || ''),
+          background_url: '',
+          layout_type: 'image',
+          render_mode: 'image_slide',
+          slide_image_url: sanitizeAssetUrl(sl.slide_image_url, true),
+          canvas_json: '',
+        }));
+      } else {
+        const rendered = await renderPresentationToSvgSlides(
+          new Uint8Array(await file.arrayBuffer()),
+          file.name
+        );
+        customTitle = customTitle || rendered.title;
+        description = rendered.description;
+        aspectRatio = rendered.aspectRatio;
+        normalizedSlides = rendered.slides.slice(0, 150).map((sl, idx) => ({
+          title: String(sl.title || `Diapositiva ${idx + 1}`),
+          body: String(sl.body || sl.title || ''),
+          notes: String(sl.notes || ''),
           background_url: PRESENTATION_SANCTUARY_BACKDROP_URL,
           layout_type: 'center',
           render_mode: 'text',
           slide_image_url: '',
           canvas_json: '',
+        }));
+      }
+    }
+
+    if (normalizedSlides.length === 0) {
+      throw new ApiError('No se encontraron diapositivas válidas para importar.', 400);
+    }
+
+    const ts = nowIso();
+    if (targetPresId) {
+      const target = db.presentations.find((p) => p.id === targetPresId);
+      if (!target) throw new ApiError('Presentación destino no encontrada.', 404);
+      const startOrd = target.slides.length;
+      normalizedSlides.forEach((ex, idx) => {
+        target.slides.push({
+          id: uuid(),
+          presentation_id: target.id,
+          title: ex.title,
+          body: ex.body,
+          notes: ex.notes,
+          background_url: ex.background_url,
+          layout_type: ex.layout_type,
+          render_mode: ex.render_mode,
+          slide_image_url: ex.slide_image_url,
+          canvas_json: ex.canvas_json,
           sort_order: startOrd + idx,
         });
       });
+      target.version += 1;
       target.updated_at = ts;
+      addAudit(db, user, 'IMPORT_PRESENTATION', 'Presentations', target.id, {
+        title: target.title,
+        count: normalizedSlides.length,
+        appended: true,
+      });
       await saveDb(db);
-      return { handled: true, data: { id: target.id, presentation: target } as unknown as T };
+      return {
+        handled: true,
+        data: { ...target, importedCount: normalizedSlides.length } as unknown as T,
+      };
     }
 
     const newId = uuid();
     const newPres = {
       id: newId,
       title: customTitle || 'Presentación Importada',
-      description: 'Importada desde PowerPoint (.pptx)',
-      aspect_ratio: '16:9',
+      description,
+      aspect_ratio: aspectRatio,
       ministry_id: null,
       version: 1,
       created_at: ts,
       updated_at: ts,
-      slides: extracted.map((ex, idx) => ({
+      slides: normalizedSlides.map((ex, idx) => ({
         id: uuid(),
         presentation_id: newId,
         title: ex.title,
         body: ex.body,
-        notes: '',
-        background_url: PRESENTATION_SANCTUARY_BACKDROP_URL,
-        layout_type: 'center',
-        render_mode: 'text',
-        slide_image_url: '',
-        canvas_json: '',
+        notes: ex.notes,
+        background_url: ex.background_url,
+        layout_type: ex.layout_type,
+        render_mode: ex.render_mode,
+        slide_image_url: ex.slide_image_url,
+        canvas_json: ex.canvas_json,
         sort_order: idx,
       })),
     };
     db.presentations.push(newPres);
-    addAudit(db, user, 'IMPORT_PRESENTATION', 'Presentations', newId, { title: newPres.title });
+    addAudit(db, user, 'IMPORT_PRESENTATION', 'Presentations', newId, {
+      title: newPres.title,
+      count: normalizedSlides.length,
+    });
     await saveDb(db);
-    return { handled: true, data: { id: newId, presentation: newPres } as unknown as T };
+    return {
+      handled: true,
+      data: { ...newPres, importedCount: normalizedSlides.length } as unknown as T,
+    };
   }
 
   if (pathname.startsWith('/api/presentations/') && method === 'PUT') {

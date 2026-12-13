@@ -341,6 +341,34 @@ export const LiveStylePanel: React.FC<LiveRightStylePanelProps> = ({
         </div>
       </div>
 
+      <div className="border-t border-[#1E2942] pt-3">
+        <label className="block text-[11px] text-slate-400 mb-1.5 font-medium">Resolución de Proyección</label>
+        <div className="grid grid-cols-2 gap-1.5">
+          {[
+            { id: '1920x1080', label: '1920×1080 (16:9)' },
+            { id: '1280x720', label: '1280×720 (720p)' },
+            { id: '3840x2160', label: '3840×2160 (4K)' },
+            { id: '1024x768', label: '1024×768 (4:3)' },
+          ].map((res) => {
+            const active = (proj?.resolution || '1920x1080') === res.id;
+            return (
+              <button
+                key={res.id}
+                type="button"
+                onClick={() => onSendProjection({ resolution: res.id, aspectRatio: res.id === '1024x768' ? '4:3' : '16:9' })}
+                className={`rounded-md px-2 py-1.5 text-[11px] font-semibold transition-colors ${
+                  active
+                    ? 'bg-cyan-500 text-slate-950'
+                    : 'border border-[#1E2942] bg-[#070B12] text-slate-300 hover:text-white'
+                }`}
+              >
+                {res.label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
       <div className="border-t border-[#1E2942] pt-2.5">
         <button
           type="button"

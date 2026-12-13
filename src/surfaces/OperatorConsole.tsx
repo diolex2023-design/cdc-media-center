@@ -171,7 +171,6 @@ export const OperatorConsole: React.FC = () => {
   const [user, setUser] = useState<UserSessionInfo | null>(null);
   const [activeNav, setActiveNav] = useState<string>('dashboard');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-
   const { setUiThemeLocal } = useAppTheme();
 
   useEffect(() => {
@@ -312,6 +311,24 @@ const AuthenticatedConsole: React.FC<{
   const [selectedEventId, setSelectedEventId] = useState<string>('');
   const [events, setEvents] = useState<any[]>([]);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [uiScale, setUiScale] = useState<number>(() => {
+    try {
+      const saved = Number(localStorage.getItem('cdc_console_ui_scale'));
+      if (Number.isFinite(saved) && saved >= 0.7 && saved <= 1.5) return saved;
+    } catch {
+      // ignore
+    }
+    return 1.0;
+  });
+
+  const handleScaleChange = (scale: number) => {
+    setUiScale(scale);
+    try {
+      localStorage.setItem('cdc_console_ui_scale', String(scale));
+    } catch {
+      // ignore
+    }
+  };
   const [presentationStudioActive, setPresentationStudioActive] = useState(false);
   const [sidebarPinned, setSidebarPinned] = useState<boolean>(() => loadSidebarPinnedPreference());
   const [sidebarHovered, setSidebarHovered] = useState<boolean>(false);
@@ -573,7 +590,7 @@ const AuthenticatedConsole: React.FC<{
   const lgExpandedWidthClass = isColorful ? 'lg:w-60' : isMinimalist ? 'lg:w-56' : 'lg:w-52';
 
   return (
-    <div className="min-h-screen bg-[#070B12] text-slate-100 flex flex-col lg:flex-row">
+    <div className="min-h-screen bg-[#070B12] text-slate-100 flex flex-col lg:flex-row" style={{ zoom: uiScale }}>
       {/* Mobile Sidebar Backdrop */}
       {mobileMenuOpen && (
         <div
@@ -837,6 +854,20 @@ const AuthenticatedConsole: React.FC<{
                 <div className="text-[10px] text-slate-400 truncate">{user.roles[0]?.name || 'Equipo'}</div>
               </div>
             </button>
+
+            <div className="hidden xl:flex items-center gap-1.5 text-xs">
+              <span className="text-slate-400 font-medium whitespace-nowrap">Escala:</span>
+              <select
+                value={uiScale}
+                onChange={(e) => handleScaleChange(Number(e.target.value))}
+                className="rounded-lg border border-[#1E2942] bg-[#151D2E] px-2 py-1 text-xs text-white font-mono-tabular focus:border-cyan-500 focus:outline-none"
+              >
+                <option value={1.0}>100% (1920×1080)</option>
+                <option value={0.9}>90%</option>
+                <option value={0.8}>80%</option>
+                <option value={1.1}>110%</option>
+              </select>
+            </div>
 
             <button
               type="button"

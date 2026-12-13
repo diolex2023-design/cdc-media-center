@@ -243,6 +243,7 @@ export interface ProjectionState {
   textBackdrop?: ProjectionTextBackdrop;
   lyricsSplitMode?: LyricsSplitMode;
   showSongMeta?: boolean;
+  resolution?: string;
   videoPlaying?: boolean;
   videoMuted?: boolean;
   videoVolume?: number;

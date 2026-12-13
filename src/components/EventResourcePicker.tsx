@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { AlignLeft, Check, LayoutGrid, Plus, Search, Trash2, Upload } from 'lucide-react';
+import { AlignLeft, Check, FileUp, LayoutGrid, Plus, Search, Trash2, Upload } from 'lucide-react';
 import { DEFAULT_SANCTUARY_BACKDROP_URL, PRESENTATION_SANCTUARY_BACKDROP_URL } from '../../shared/mediaSanitizers';
 import { apiFetch, resolveAssetUrl, uploadMediaWithProgress } from '../services/api';
 import type { MediaTransferProgress } from '../services/mediaOfflineCache';
@@ -12,6 +12,7 @@ import {
   ResolvedMediaImg,
   ResolvedMediaVideo,
 } from './MediaUploadFeedback';
+import { ImportDeckModal } from './presentations/ImportDeckModal';
 import { YouTubeSearchPanel } from './YouTubeSearchPanel';
 import type { YouTubeSearchResult } from '../../shared/types';
 
@@ -54,6 +55,7 @@ export const EventResourcePicker: React.FC<EventResourcePickerProps> = ({
 }) => {
   const [resourceTab, setResourceTab] = useState<ResourceTabId>('songs');
   const [showCreateForm, setShowCreateForm] = useState(false);
+  const [showImportModal, setShowImportModal] = useState(false);
   const [busy, setBusy] = useState(false);
   const [uploadProgress, setUploadProgress] = useState<MediaTransferProgress | null>(null);
   const [uploadFileName, setUploadFileName] = useState('');
@@ -326,14 +328,24 @@ export const EventResourcePicker: React.FC<EventResourcePickerProps> = ({
         )}
 
         {resourceTab === 'presentations' && (
-          <button
-            type="button"
-            onClick={() => setShowCreateForm((v) => !v)}
-            className="inline-flex items-center gap-1 rounded-md border border-cyan-500/40 bg-cyan-500/15 px-2.5 py-1.5 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/25 whitespace-nowrap"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            {showCreateForm ? 'Cerrar formulario' : 'Nueva Presentación'}
-          </button>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setShowImportModal(true)}
+              className="inline-flex items-center gap-1 rounded-md bg-cyan-500 px-2.5 py-1.5 text-xs font-semibold text-slate-950 hover:bg-cyan-400 whitespace-nowrap"
+            >
+              <FileUp className="w-3.5 h-3.5" />
+              Importar PPT / PPTX
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowCreateForm((v) => !v)}
+              className="inline-flex items-center gap-1 rounded-md border border-cyan-500/40 bg-cyan-500/15 px-2.5 py-1.5 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/25 whitespace-nowrap"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              {showCreateForm ? 'Cerrar formulario' : 'Nueva Presentación'}
+            </button>
+          </div>
         )}
 
         {resourceTab === 'images' && (
@@ -724,39 +736,53 @@ export const EventResourcePicker: React.FC<EventResourcePickerProps> = ({
       ) : (
         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3 max-h-64 overflow-y-auto pr-1">
           {resourceTab === 'presentations' &&
-            presentations.map((p) => (
-              <button
-                key={p.id}
-                type="button"
-                onClick={() =>
-                  onAddResource(
-                    'presentation',
-                    p.id,
-                    p.title,
-                    `Presentación · ${p.slides?.length || 0} diapositivas`
-                  )
-                }
-                className="group text-left rounded-xl border border-[#1E2942] bg-[#070B12] overflow-hidden flex flex-col hover:border-cyan-500/60 transition-all shadow-lg"
-              >
-                <div className="aspect-video w-full bg-gradient-to-br from-indigo-900 via-slate-900 to-[#0E1420] p-3 flex flex-col justify-between relative">
-                  <div className="flex items-center justify-between">
-                    <span className="rounded bg-black/60 px-1.5 py-0.5 text-[9px] font-semibold text-cyan-300">
-                      Presentación
-                    </span>
-                    <span className="rounded bg-cyan-500/20 px-1.5 py-0.5 text-[9px] font-semibold text-cyan-200">
-                      {p.slides?.length || 0} slides
-                    </span>
+            presentations.map((p) => {
+              const firstSlide = Array.isArray(p.slides) ? p.slides[0] : null;
+              const thumbSrc =
+                firstSlide?.render_mode === 'image_slide' && firstSlide?.slide_image_url
+                  ? resolveAssetUrl(firstSlide.slide_image_url)
+                  : '';
+              return (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() =>
+                    onAddResource(
+                      'presentation',
+                      p.id,
+                      p.title,
+                      `Presentación · ${p.slides?.length || 0} diapositivas`
+                    )
+                  }
+                  className="group text-left rounded-xl border border-[#1E2942] bg-[#070B12] overflow-hidden flex flex-col hover:border-cyan-500/60 transition-all shadow-lg"
+                >
+                  <div className="aspect-video w-full bg-gradient-to-br from-indigo-900 via-slate-900 to-[#0E1420] p-3 flex flex-col justify-between relative overflow-hidden">
+                    {thumbSrc && (
+                      <img
+                        src={thumbSrc}
+                        alt={p.title}
+                        className="absolute inset-0 w-full h-full object-cover opacity-85 group-hover:scale-105 transition-transform duration-300"
+                      />
+                    )}
+                    <div className="relative z-10 flex items-center justify-between">
+                      <span className="rounded bg-black/70 px-1.5 py-0.5 text-[9px] font-semibold text-cyan-300">
+                        Presentación
+                      </span>
+                      <span className="rounded bg-black/70 px-1.5 py-0.5 text-[9px] font-semibold text-cyan-200 font-mono-tabular">
+                        {p.slides?.length || 0} slides
+                      </span>
+                    </div>
+                    <div className="relative z-10 text-xs font-bold text-white truncate group-hover:text-cyan-300 transition-colors drop-shadow">
+                      {p.title}
+                    </div>
                   </div>
-                  <div className="text-xs font-bold text-white truncate group-hover:text-cyan-300 transition-colors">
-                    {p.title}
+                  <div className="p-2.5 flex items-center justify-between bg-[#0E1420] border-t border-[#1E2942]">
+                    <span className="text-[11px] text-slate-400 truncate">{p.description || 'Diapositivas'}</span>
+                    <Plus className="w-4 h-4 text-cyan-400 shrink-0" />
                   </div>
-                </div>
-                <div className="p-2.5 flex items-center justify-between bg-[#0E1420] border-t border-[#1E2942]">
-                  <span className="text-[11px] text-slate-400 truncate">{p.description || 'Diapositivas'}</span>
-                  <Plus className="w-4 h-4 text-cyan-400 shrink-0" />
-                </div>
-              </button>
-            ))}
+                </button>
+              );
+            })}
 
           {resourceTab === 'images' &&
             media
@@ -864,6 +890,25 @@ export const EventResourcePicker: React.FC<EventResourcePickerProps> = ({
               ))}
         </div>
       )}
+
+      <ImportDeckModal
+        open={showImportModal}
+        onClose={() => setShowImportModal(false)}
+        onImported={async (deck) => {
+          await onRefreshLibrary();
+          if (deck?.id) {
+            const count = Array.isArray(deck.slides) ? deck.slides.length : deck.importedCount || 0;
+            const title = deck.title || 'Presentación Importada';
+            await onAddResource(
+              'presentation',
+              deck.id,
+              title,
+              `Presentación · ${count} diapositivas`
+            );
+            notifyCreated(`Presentación "${title}" importada y agregada al guion`);
+          }
+        }}
+      />
     </div>
   );
 };
