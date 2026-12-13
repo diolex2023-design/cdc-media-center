@@ -11,12 +11,13 @@ import type { ProjectionTransition, VideoTransportCommand } from '../../shared/t
 
 const ResolvedMotionBackdrop: React.FC<{
   rawUrl: string;
+  assetId?: string | null;
   mediaType?: 'image' | 'video';
   alt: string;
   durationSec: number;
   brightness: number;
-}> = ({ rawUrl, mediaType, alt, durationSec, brightness }) => {
-  const { url: resolvedUrl, mimeType } = useResolvedOfflineMediaInfo(rawUrl);
+}> = ({ rawUrl, assetId, mediaType, alt, durationSec, brightness }) => {
+  const { url: resolvedUrl, mimeType } = useResolvedOfflineMediaInfo(rawUrl, assetId);
   const isVideo =
     mediaType === 'video' ||
     Boolean(mimeType && mimeType.toLowerCase().startsWith('video/')) ||
@@ -79,6 +80,7 @@ type VideoTelemetryFn = (telemetry: {
 
 const VideoProjectionPlayer: React.FC<{
   mediaUrl: string;
+  assetId?: string | null;
   title: string;
   brightness: number;
   videoPlaying?: boolean;
@@ -89,6 +91,7 @@ const VideoProjectionPlayer: React.FC<{
   onTelemetry: VideoTelemetryFn;
 }> = ({
   mediaUrl,
+  assetId,
   title,
   brightness,
   videoPlaying = true,
@@ -98,7 +101,12 @@ const VideoProjectionPlayer: React.FC<{
   videoCommand,
   onTelemetry,
 }) => {
-  const playableUrl = useResolvedOfflineMediaUrl(mediaUrl);
+  const [retryNonce, setRetryNonce] = useState(0);
+  const {
+    url: playableUrl,
+    loading: resolvingMedia,
+    unavailable: mediaUnavailable,
+  } = useResolvedOfflineMediaInfo(mediaUrl, assetId, retryNonce);
   const videoRef = useRef<HTMLVideoElement>(null);
   const [autoplayMuted, setAutoplayMuted] = useState(false);
   const [needsManualPlay, setNeedsManualPlay] = useState(false);
@@ -106,6 +114,7 @@ const VideoProjectionPlayer: React.FC<{
   const autoplayMutedRef = useRef(false);
   const playInFlightRef = useRef(false);
   const mountedRef = useRef(false);
+  const playableUrlRef = useRef(playableUrl);
   const videoPlayingRef = useRef(videoPlaying);
   const videoMutedRef = useRef(videoMuted);
   const videoVolumeRef = useRef(videoVolume);
@@ -114,15 +123,16 @@ const VideoProjectionPlayer: React.FC<{
   const onTelemetryRef = useRef(onTelemetry);
 
   useEffect(() => {
+    playableUrlRef.current = playableUrl;
     videoPlayingRef.current = videoPlaying;
     videoMutedRef.current = videoMuted;
     videoVolumeRef.current = videoVolume;
     onTelemetryRef.current = onTelemetry;
-  }, [videoPlaying, videoMuted, videoVolume, onTelemetry]);
+  }, [playableUrl, videoPlaying, videoMuted, videoVolume, onTelemetry]);
 
   const attemptPlay = useCallback(async () => {
     const v = videoRef.current;
-    if (!v || playInFlightRef.current) return;
+    if (!v || !playableUrlRef.current || playInFlightRef.current) return;
     playInFlightRef.current = true;
     setLoadError('');
     const wantMuted = Boolean(videoMutedRef.current);
@@ -173,7 +183,7 @@ const VideoProjectionPlayer: React.FC<{
   const handleUnmuteGesture = useCallback(async () => {
     projectionHasUserGesture = true;
     const v = videoRef.current;
-    if (!v) return;
+    if (!v || !playableUrlRef.current) return;
     autoplayMutedRef.current = false;
     v.muted = Boolean(videoMutedRef.current);
     v.volume = Math.max(0, Math.min(1, (videoVolumeRef.current ?? 100) / 100));
@@ -192,7 +202,7 @@ const VideoProjectionPlayer: React.FC<{
     }
   }, []);
 
-  // Reset & start on new mediaUrl
+  // Reset state on new mediaUrl without calling play() before playableUrl resolves
   useEffect(() => {
     mountedRef.current = true;
     autoplayMutedRef.current = false;
@@ -206,18 +216,21 @@ const VideoProjectionPlayer: React.FC<{
     v.loop = Boolean(videoLoop);
     v.volume = Math.max(0, Math.min(1, (videoVolume ?? 100) / 100));
     v.muted = Boolean(videoMuted);
-    if (videoPlaying !== false) {
-      void attemptPlay();
-    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mediaUrl]);
+  }, [mediaUrl, assetId]);
 
+  // Trigger playback only once playableUrl is ready
   useEffect(() => {
     const v = videoRef.current;
     if (!v || !playableUrl) return;
-    if (videoPlayingRef.current !== false && v.paused) {
+    setNeedsManualPlay(false);
+    setLoadError('');
+    v.loop = Boolean(videoLoop);
+    v.volume = Math.max(0, Math.min(1, (videoVolumeRef.current ?? 100) / 100));
+    if (videoPlayingRef.current !== false) {
       void attemptPlay();
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [playableUrl, attemptPlay]);
 
   // Sync volume, mute & loop properties live without cancelling muted autoplay
@@ -240,7 +253,7 @@ const VideoProjectionPlayer: React.FC<{
   // Execute discrete transport commands (play / pause / restart / seek)
   useEffect(() => {
     const v = videoRef.current;
-    if (!v || !videoCommand || videoCommand.seq === lastCmdSeqRef.current) return;
+    if (!v || !playableUrl || !videoCommand || videoCommand.seq === lastCmdSeqRef.current) return;
     lastCmdSeqRef.current = videoCommand.seq;
 
     if (videoCommand.action === 'pause') {
@@ -263,19 +276,19 @@ const VideoProjectionPlayer: React.FC<{
         durationSec: Number.isFinite(v.duration) ? v.duration : 0,
       });
     }
-  }, [videoCommand, attemptPlay]);
+  }, [videoCommand, playableUrl, attemptPlay]);
 
   // Keep play/pause aligned when videoPlaying toggles after mount
   useEffect(() => {
     if (!mountedRef.current) return;
     const v = videoRef.current;
-    if (!v) return;
+    if (!v || !playableUrl) return;
     if (videoPlaying === false && !v.paused) {
       v.pause();
     } else if (videoPlaying === true && v.paused && !v.ended && !needsManualPlay && v.readyState >= 2) {
       void attemptPlay();
     }
-  }, [videoPlaying, needsManualPlay, attemptPlay]);
+  }, [videoPlaying, playableUrl, needsManualPlay, attemptPlay]);
 
   // Any pointer/key gesture inside /projection unlocks audio automatically
   useEffect(() => {
@@ -291,17 +304,24 @@ const VideoProjectionPlayer: React.FC<{
     };
   }, [autoplayMuted, needsManualPlay, handleUnmuteGesture]);
 
+  const unavailableMessage = mediaUnavailable
+    ? mediaUrl.startsWith('/cdc-local-media/')
+      ? `El video "${title || 'seleccionado'}" está guardado solo en el navegador donde se subió.`
+      : `No se pudo descargar "${title || 'este video'}" desde la nube.`
+    : '';
+
   return (
     <div className="absolute inset-0 w-full h-full bg-black">
       <video
         ref={videoRef}
         src={playableUrl || undefined}
-        autoPlay={videoPlaying !== false}
+        autoPlay={Boolean(playableUrl && videoPlaying !== false)}
         playsInline
         preload="auto"
         loop={Boolean(videoLoop)}
         onLoadedMetadata={(e) => {
           const v = e.currentTarget;
+          setLoadError('');
           onTelemetryRef.current({
             durationSec: Number.isFinite(v.duration) ? v.duration : 0,
             positionSec: v.currentTime || 0,
@@ -362,23 +382,44 @@ const VideoProjectionPlayer: React.FC<{
             autoplayMuted: v.muted && !videoMutedRef.current,
           });
         }}
-        onError={() => {
-          setLoadError(
-            `No se pudo reproducir "${title || 'este video'}". Verifica que el formato sea MP4 (H.264) o WebM.`
-          );
+        onError={(e) => {
+          const errCode = e.currentTarget.error?.code;
+          const detail =
+            errCode === 2
+              ? 'Error de red al cargar el video.'
+              : errCode === 3
+              ? 'El archivo de video está dañado o su códec no pudo decodificarse.'
+              : 'Formato no compatible en este navegador. Usa MP4 (H.264) o WebM.';
+          setLoadError(`No se pudo reproducir "${title || 'este video'}". ${detail}`);
           onTelemetryRef.current({ playing: false });
         }}
         style={{ filter: `brightness(${brightness / 100})` }}
         className="w-full h-full object-contain bg-black transition-[filter] duration-300"
       />
 
-      {loadError && (
-        <div className="fixed inset-x-6 bottom-16 z-30 mx-auto max-w-lg rounded-xl border border-red-500/50 bg-black/90 px-4 py-3 text-center text-xs text-red-200 backdrop-blur-sm">
-          {loadError}
+      {resolvingMedia && !playableUrl && (
+        <div className="fixed inset-x-6 bottom-16 z-30 mx-auto max-w-md rounded-xl border border-cyan-500/40 bg-black/85 px-4 py-3 text-center text-xs text-cyan-200 backdrop-blur-sm">
+          Preparando video para reproducción...
         </div>
       )}
 
-      {(needsManualPlay || autoplayMuted) && !loadError && (
+      {(loadError || unavailableMessage) && (
+        <div className="fixed inset-x-6 bottom-16 z-30 mx-auto max-w-lg rounded-xl border border-red-500/50 bg-black/90 px-4 py-3 text-center text-xs text-red-200 backdrop-blur-sm space-y-2">
+          <div>{loadError || unavailableMessage}</div>
+          <button
+            type="button"
+            onClick={() => {
+              setLoadError('');
+              setRetryNonce((n) => n + 1);
+            }}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-red-400/50 bg-red-500/20 px-3 py-1 text-[11px] font-semibold text-white hover:bg-red-500/35"
+          >
+            Reintentar carga
+          </button>
+        </div>
+      )}
+
+      {(needsManualPlay || autoplayMuted) && !loadError && !unavailableMessage && playableUrl && (
         <button
           type="button"
           onClick={() => void handleUnmuteGesture()}
@@ -1449,8 +1490,9 @@ export const ProjectionSurface: React.FC = () => {
         />
       ) : proj.mediaType === 'video' && proj.mediaUrl && !isLogoMode ? (
         <VideoProjectionPlayer
-          key={proj.mediaUrl}
+          key={`${proj.itemId || ''}-${proj.mediaUrl}`}
           mediaUrl={resolveAssetUrl(proj.mediaUrl)}
+          assetId={proj.itemId}
           title={proj.title}
           brightness={bgBrightness}
           videoPlaying={proj.videoPlaying}
@@ -1465,6 +1507,7 @@ export const ProjectionSurface: React.FC = () => {
           <ResolvedMotionBackdrop
             key={proj.backgroundUrl}
             rawUrl={resolveAssetUrl(proj.backgroundUrl)}
+            assetId={proj.itemId}
             mediaType={proj.backgroundMediaType}
             alt={proj.title || 'Fondo de proyección'}
             durationSec={durationSec}

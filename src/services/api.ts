@@ -1,3 +1,4 @@
+import { isSafeBase64MediaDataUri } from '../../shared/mediaSanitizers';
 import { getDataModePreference, isCloudFirestoreConfigured } from './firebaseClient';
 import {
   extractMediaDurationSec,
@@ -89,11 +90,7 @@ export function resolveAssetUrl(url?: string | null): string {
   if (/^https?:\/\//i.test(trimmed) || /^blob:/i.test(trimmed)) {
     return trimmed;
   }
-  if (
-    /^data:(image\/(png|jpeg|jpg|webp|gif|bmp|avif)|audio\/(mpeg|mp3|wav|x-wav|wave|aac|mp4|x-m4a|ogg|flac|webm)|video\/(mp4|webm|quicktime|ogg|x-matroska|x-m4v));base64,[A-Za-z0-9+/=]+$/i.test(
-      trimmed
-    )
-  ) {
+  if (isSafeBase64MediaDataUri(trimmed)) {
     return trimmed;
   }
   return '';
@@ -298,12 +295,31 @@ export async function uploadMediaWithProgress(
   }
 
   if (mode === 'standalone') {
-    const mime = String(file.type || '').toLowerCase();
-    const mediaType: 'image' | 'video' | 'audio' = mime.startsWith('video/')
-      ? 'video'
-      : mime.startsWith('audio/')
-      ? 'audio'
-      : 'image';
+    const rawMime = String(file.type || '').split(';')[0].trim().toLowerCase();
+    const ext = String(file.name || '').split('.').pop()?.toLowerCase() || '';
+    const inferredVideo = /^(mp4|webm|mov|m4v|ogv|ogg|mkv)$/.test(ext);
+    const inferredAudio = /^(mp3|wav|aac|m4a|flac)$/.test(ext);
+    const mediaType: 'image' | 'video' | 'audio' =
+      rawMime.startsWith('video/') || (!rawMime.startsWith('image/') && !rawMime.startsWith('audio/') && inferredVideo)
+        ? 'video'
+        : rawMime.startsWith('audio/') || (!rawMime.startsWith('image/') && inferredAudio)
+        ? 'audio'
+        : 'image';
+    const effectiveMime =
+      rawMime ||
+      (mediaType === 'video'
+        ? ext === 'webm'
+          ? 'video/webm'
+          : ext === 'mov'
+          ? 'video/quicktime'
+          : ext === 'mkv'
+          ? 'video/x-matroska'
+          : ext === 'ogv' || ext === 'ogg'
+          ? 'video/ogg'
+          : 'video/mp4'
+        : mediaType === 'audio'
+        ? 'audio/mpeg'
+        : 'image/png');
     const durationSec = await extractMediaDurationSec(file, mediaType);
     if (durationSec > 0 && !formData.get('durationSec')) {
       formData.append('durationSec', String(durationSec));
@@ -323,7 +339,7 @@ export async function uploadMediaWithProgress(
         id: created.id,
         url: created.url || '',
         blob: file,
-        mimeType: file.type,
+        mimeType: created.mime_type ? String(created.mime_type) : effectiveMime,
         durationSec,
       });
     }

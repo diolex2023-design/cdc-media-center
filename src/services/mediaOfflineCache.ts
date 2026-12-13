@@ -154,6 +154,15 @@ export function getCachedOfflineUrlSync(urlOrId?: string | null): string | null 
   return null;
 }
 
+function notifyMediaCacheUpdated(id: string, url: string) {
+  if (typeof window === 'undefined') return;
+  try {
+    window.dispatchEvent(new CustomEvent('cdc-media-cache-updated', { detail: { id, url } }));
+  } catch {
+    // ignore
+  }
+}
+
 export async function saveMediaBlobOffline(entry: {
   id: string;
   url: string;
@@ -163,7 +172,8 @@ export async function saveMediaBlobOffline(entry: {
 }): Promise<string> {
   const cleanId = String(entry.id || '').trim();
   const cleanUrl = String(entry.url || '').trim();
-  const objectUrl = registerMemoryBlobUrl(cleanId, cleanUrl, entry.blob);
+  const effectiveMime = entry.mimeType || entry.blob.type || 'application/octet-stream';
+  const objectUrl = registerMemoryBlobUrl(cleanId, cleanUrl, entry.blob, effectiveMime);
 
   try {
     const db = await openMediaBlobDb();
@@ -173,7 +183,7 @@ export async function saveMediaBlobOffline(entry: {
         id: cleanId,
         url: cleanUrl,
         blob: entry.blob,
-        mimeType: entry.mimeType || entry.blob.type || 'application/octet-stream',
+        mimeType: effectiveMime,
         fileSize: entry.blob.size,
         durationSec: entry.durationSec || 0,
         savedAt: new Date().toISOString(),
@@ -186,6 +196,7 @@ export async function saveMediaBlobOffline(entry: {
     // Non-fatal in restricted storage environments; in-memory blob URL still works for current session
   }
 
+  notifyMediaCacheUpdated(cleanId, cleanUrl);
   return objectUrl;
 }
 
@@ -416,47 +427,93 @@ export async function deleteMediaBlobOffline(idOrUrl: string): Promise<void> {
   }
 }
 
+export interface ResolvedOfflineMediaInfo {
+  url: string;
+  mimeType: string | null;
+  loading: boolean;
+  unavailable: boolean;
+}
+
 export function useResolvedOfflineMediaInfo(
   rawUrl?: string | null,
-  assetId?: string | null
-): { url: string; mimeType: string | null } {
+  assetId?: string | null,
+  retryNonce = 0
+): ResolvedOfflineMediaInfo {
   const cleanUrl = String(rawUrl || '').trim();
   const cleanId = String(assetId || '').trim();
-  const [info, setInfo] = useState<{ url: string; mimeType: string | null }>(() => {
-    if (!cleanUrl && !cleanId) return { url: '', mimeType: null };
-    const syncHit = getCachedOfflineUrlSync(cleanId) || getCachedOfflineUrlSync(cleanUrl);
-    const syncMime = getCachedOfflineMimeSync(cleanId) || getCachedOfflineMimeSync(cleanUrl);
-    if (syncHit) return { url: syncHit, mimeType: syncMime };
-    if (isVirtualMediaUrl(cleanUrl)) return { url: '', mimeType: syncMime };
-    return { url: cleanUrl, mimeType: syncMime };
-  });
+  const virtual = isVirtualMediaUrl(cleanUrl);
+  const [cacheVersion, setCacheVersion] = useState(0);
 
-  useEffect(() => {
+  const [info, setInfo] = useState<ResolvedOfflineMediaInfo>(() => {
     if (!cleanUrl && !cleanId) {
-      setInfo({ url: '', mimeType: null });
-      return;
+      return { url: '', mimeType: null, loading: false, unavailable: false };
     }
     const syncHit = getCachedOfflineUrlSync(cleanId) || getCachedOfflineUrlSync(cleanUrl);
     const syncMime = getCachedOfflineMimeSync(cleanId) || getCachedOfflineMimeSync(cleanUrl);
     if (syncHit) {
-      setInfo({ url: syncHit, mimeType: syncMime });
+      return { url: syncHit, mimeType: syncMime, loading: false, unavailable: false };
+    }
+    if (virtual) {
+      return { url: '', mimeType: syncMime, loading: true, unavailable: false };
+    }
+    return { url: cleanUrl, mimeType: syncMime, loading: false, unavailable: false };
+  });
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onUpdated = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ id?: string; url?: string }>).detail;
+      const vid = extractVirtualMediaId(cleanUrl);
+      if (
+        (cleanId && detail?.id === cleanId) ||
+        (vid && detail?.id === vid) ||
+        (cleanUrl && detail?.url === cleanUrl)
+      ) {
+        setCacheVersion((v) => v + 1);
+      }
+    };
+    window.addEventListener('cdc-media-cache-updated', onUpdated);
+    return () => window.removeEventListener('cdc-media-cache-updated', onUpdated);
+  }, [cleanUrl, cleanId]);
+
+  useEffect(() => {
+    if (!cleanUrl && !cleanId) {
+      setInfo({ url: '', mimeType: null, loading: false, unavailable: false });
       return;
     }
-    setInfo({ url: isVirtualMediaUrl(cleanUrl) ? '' : cleanUrl, mimeType: syncMime });
+
+    const syncHit = getCachedOfflineUrlSync(cleanId) || getCachedOfflineUrlSync(cleanUrl);
+    const syncMime = getCachedOfflineMimeSync(cleanId) || getCachedOfflineMimeSync(cleanUrl);
+    if (syncHit) {
+      setInfo({ url: syncHit, mimeType: syncMime, loading: false, unavailable: false });
+      return;
+    }
+
+    setInfo({
+      url: virtual ? '' : cleanUrl,
+      mimeType: syncMime,
+      loading: virtual,
+      unavailable: false,
+    });
 
     let cancelled = false;
     (async () => {
       const hit = await resolveCloudOrOfflineMediaUrl(cleanUrl, cleanId);
       const mime = getCachedOfflineMimeSync(cleanId) || getCachedOfflineMimeSync(cleanUrl);
-      if (!cancelled && (hit || mime)) {
-        setInfo({ url: hit || '', mimeType: mime });
+      if (cancelled) return;
+      if (hit) {
+        setInfo({ url: hit, mimeType: mime, loading: false, unavailable: false });
+      } else if (virtual) {
+        setInfo({ url: '', mimeType: mime, loading: false, unavailable: true });
+      } else {
+        setInfo({ url: cleanUrl, mimeType: mime, loading: false, unavailable: !cleanUrl });
       }
     })();
 
     return () => {
       cancelled = true;
     };
-  }, [cleanUrl, cleanId]);
+  }, [cleanUrl, cleanId, virtual, retryNonce, cacheVersion]);
 
   return info;
 }

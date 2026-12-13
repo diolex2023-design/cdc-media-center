@@ -453,6 +453,7 @@ export const DashboardModule: React.FC<{
                 ) : proj?.mode !== 'logo' && proj?.mediaType === 'video' && proj?.mediaUrl ? (
                   <PreviewVideoMonitor
                     src={resolveAssetUrl(proj.mediaUrl)}
+                    assetId={proj.itemId}
                     playing={proj.videoPlaying !== false}
                     loop={Boolean(proj.videoLoop)}
                     brightness={proj?.bgBrightness ?? 100}
@@ -461,6 +462,7 @@ export const DashboardModule: React.FC<{
                 ) : (
                   <ResolvedMediaBackdrop
                     src={resolveAssetUrl(proj?.backgroundUrl || DEFAULT_SANCTUARY_BACKDROP_URL)}
+                    assetId={proj?.itemId}
                     mediaType={proj?.backgroundMediaType}
                     alt="Monitor de proyección"
                     style={{ filter: `brightness(${(proj?.bgBrightness ?? 100) / 100})` }}

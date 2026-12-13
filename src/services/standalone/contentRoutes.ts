@@ -547,14 +547,40 @@ export async function handleStandaloneContentRoute<T>(
     const fd = options.body instanceof FormData ? options.body : null;
     const file = fd?.get('file') as File | null;
     if (!file) throw new ApiError('No se recibió archivo.', 400);
-    if (file.size > 40 * 1024 * 1024) {
+    if (file.size > 150 * 1024 * 1024) {
       throw new ApiError(
-        'En modo navegador (Vercel), el límite por archivo es de 40 MB. Usa archivos más ligeros o conecta un backend Node.js.',
+        'En modo navegador, el límite máximo por archivo es de 150 MB.',
         400
       );
     }
-    const dataUrl = await fileToDataUrl(file);
-    const mime = file.type || 'application/octet-stream';
+
+    const rawMime = String(file.type || '').split(';')[0].trim().toLowerCase();
+    const ext = String(file.name || '').split('.').pop()?.toLowerCase() || '';
+    const extMimeMap: Record<string, string> = {
+      mp4: 'video/mp4',
+      m4v: 'video/x-m4v',
+      webm: 'video/webm',
+      mov: 'video/quicktime',
+      mkv: 'video/x-matroska',
+      ogv: 'video/ogg',
+      mp3: 'audio/mpeg',
+      wav: 'audio/wav',
+      aac: 'audio/aac',
+      m4a: 'audio/mp4',
+      ogg: 'audio/ogg',
+      flac: 'audio/flac',
+      png: 'image/png',
+      jpg: 'image/jpeg',
+      jpeg: 'image/jpeg',
+      webp: 'image/webp',
+      gif: 'image/gif',
+      bmp: 'image/bmp',
+      avif: 'image/avif',
+    };
+    const mime =
+      rawMime && rawMime !== 'application/octet-stream'
+        ? rawMime
+        : extMimeMap[ext] || 'application/octet-stream';
     const mediaType: 'image' | 'video' | 'audio' = mime.startsWith('video/')
       ? 'video'
       : mime.startsWith('audio/')
@@ -565,12 +591,25 @@ export async function handleStandaloneContentRoute<T>(
     const title = String(fd?.get('title') || file.name.replace(/\.[^.]+$/, ''));
     const category = String(fd?.get('category') || mediaType);
     const durationSec = Math.max(0, Number(fd?.get('durationSec') || 0) || 0);
+
+    const { LOCAL_ONLY_MEDIA_PREFIX, saveMediaBlobOffline } = await import('../mediaOfflineCache');
+    const useVirtualBlobUrl = mediaType === 'video' || mediaType === 'audio' || file.size > 512 * 1024;
+    const storedUrl = useVirtualBlobUrl ? `${LOCAL_ONLY_MEDIA_PREFIX}${id}` : await fileToDataUrl(file);
+
+    await saveMediaBlobOffline({
+      id,
+      url: storedUrl,
+      blob: file,
+      mimeType: mime,
+      durationSec,
+    });
+
     db.mediaAssets.unshift({
       id,
       title,
       media_type: mediaType,
       source_type: 'local',
-      url: dataUrl,
+      url: storedUrl,
       mime_type: mime,
       file_size: file.size,
       duration_sec: durationSec,
@@ -586,7 +625,16 @@ export async function handleStandaloneContentRoute<T>(
     await saveDb(db);
     return {
       handled: true,
-      data: { id, title, media_type: mediaType, category, url: dataUrl, mime_type: mime, file_size: file.size, duration_sec: durationSec } as unknown as T,
+      data: {
+        id,
+        title,
+        media_type: mediaType,
+        category,
+        url: storedUrl,
+        mime_type: mime,
+        file_size: file.size,
+        duration_sec: durationSec,
+      } as unknown as T,
     };
   }
 

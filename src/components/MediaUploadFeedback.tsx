@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Check, Copy, ExternalLink, HardDriveUpload, Info, Link2, ShieldAlert, X } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Check, Copy, ExternalLink, HardDriveUpload, Info, Link2, ShieldAlert, Video, X } from 'lucide-react';
 import { FIREBASE_STORAGE_RULES_TEMPLATE, firebaseRuntimeConfig } from '../services/firebaseClient';
 import { isVideoAssetUrl } from '../../shared/mediaSanitizers';
 import {
@@ -250,12 +250,73 @@ export const ResolvedMediaImg: React.FC<{
 export interface ResolvedMediaVideoProps extends Omit<React.VideoHTMLAttributes<HTMLVideoElement>, 'src'> {
   src?: string | null;
   assetId?: string | null;
+  compactFallback?: boolean;
 }
 
 export const ResolvedMediaVideo = React.forwardRef<HTMLVideoElement, ResolvedMediaVideoProps>(
-  ({ src, assetId, ...rest }, ref) => {
-    const resolvedSrc = useResolvedOfflineMediaUrl(src, assetId);
-    return <video ref={ref} src={resolvedSrc || undefined} {...rest} />;
+  ({ src, assetId, compactFallback = false, className = '', onLoadedMetadata, onError, ...rest }, ref) => {
+    const { url: resolvedSrc, loading, unavailable } = useResolvedOfflineMediaInfo(src, assetId);
+    const [decodeError, setDecodeError] = useState(false);
+
+    useEffect(() => {
+      setDecodeError(false);
+    }, [resolvedSrc, src, assetId]);
+
+    const raw = String(src || '').trim();
+    const isLocalOnly = raw.startsWith(LOCAL_ONLY_MEDIA_PREFIX);
+
+    if (loading && !resolvedSrc) {
+      return (
+        <div
+          className={`flex items-center justify-center bg-[#070B12] text-[10px] text-slate-400 px-2 text-center ${className}`}
+        >
+          {compactFallback ? <Video className="w-3.5 h-3.5 text-slate-500 animate-pulse" /> : 'Cargando video...'}
+        </div>
+      );
+    }
+
+    if (unavailable || decodeError || (!resolvedSrc && raw)) {
+      return (
+        <div
+          className={`flex flex-col items-center justify-center gap-1 bg-[#070B12] text-[10px] text-slate-400 px-2 text-center ${className}`}
+        >
+          <Video className="w-4 h-4 text-slate-500 shrink-0" />
+          {!compactFallback && (
+            <span className="line-clamp-2">
+              {decodeError
+                ? 'Formato de video no compatible'
+                : isLocalOnly
+                ? 'Disponible en el navegador origen'
+                : 'Video no disponible'}
+            </span>
+          )}
+        </div>
+      );
+    }
+
+    return (
+      <video
+        ref={ref}
+        src={resolvedSrc || undefined}
+        className={className}
+        onLoadedMetadata={(e) => {
+          const v = e.currentTarget;
+          if (!rest.controls && !rest.autoPlay && v.currentTime === 0 && Number.isFinite(v.duration) && v.duration > 0.3) {
+            try {
+              v.currentTime = 0.1;
+            } catch {
+              // ignore seek errors on metadata
+            }
+          }
+          onLoadedMetadata?.(e);
+        }}
+        onError={(e) => {
+          setDecodeError(true);
+          onError?.(e);
+        }}
+        {...rest}
+      />
+    );
   }
 );
 ResolvedMediaVideo.displayName = 'ResolvedMediaVideo';

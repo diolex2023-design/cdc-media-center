@@ -62,10 +62,22 @@ export function normalizeFactoryBackdropUrl(rawUrl?: string | null): string {
   return trimmed;
 }
 
-const SAFE_DATA_URI_RE =
-  /^data:(image\/(png|jpeg|jpg|webp|gif|bmp|avif)|audio\/(mpeg|mp3|wav|x-wav|wave|aac|mp4|x-m4a|ogg|flac|webm)|video\/(mp4|webm|quicktime|ogg|x-matroska|x-m4v));base64,[A-Za-z0-9+/=]+$/i;
+const SAFE_DATA_MIME_RE =
+  /^data:(image\/(png|jpeg|jpg|webp|gif|bmp|avif)|audio\/(mpeg|mp3|wav|x-wav|wave|aac|mp4|x-m4a|ogg|flac|webm)|video\/(mp4|webm|quicktime|ogg|x-matroska|x-m4v|avi|msvideo|x-msvideo))(?:\s*;\s*[a-z0-9_-]+=(?:"[^"]*"|[^;,\s]+))*$/i;
 
 const VIDEO_EXT_RE = /\.(mp4|webm|mov|m4v|ogv|ogg|mkv)(?:[?#].*)?$/i;
+
+export function isSafeBase64MediaDataUri(raw: string): boolean {
+  const head = raw.slice(0, 256);
+  const markerIdx = head.toLowerCase().indexOf(';base64,');
+  if (markerIdx <= 5) return false;
+  const header = head.slice(0, markerIdx);
+  if (!SAFE_DATA_MIME_RE.test(header)) return false;
+  const payloadLen = raw.length - (markerIdx + 8);
+  if (payloadLen <= 0) return false;
+  // Sample head and tail plus fast character check without catastrophic backtracking
+  return !/[^A-Za-z0-9+/=]/.test(raw.slice(markerIdx + 8));
+}
 
 export function sanitizeAssetUrl(raw: unknown, allowDataUri = true): string {
   if (typeof raw !== 'string') return '';
@@ -78,7 +90,7 @@ export function sanitizeAssetUrl(raw: unknown, allowDataUri = true): string {
     }
     return trimmed;
   }
-  if (allowDataUri && SAFE_DATA_URI_RE.test(trimmed)) {
+  if (allowDataUri && isSafeBase64MediaDataUri(trimmed)) {
     return trimmed;
   }
   return '';

@@ -384,6 +384,7 @@ export const LiveAnnouncementsQuickPanel: React.FC<LiveAnnouncementsQuickPanelPr
                         <ResolvedMediaVideo
                           src={resolveAssetUrl(item.url)}
                           assetId={item.id}
+                          compactFallback
                           muted
                           playsInline
                           preload="metadata"

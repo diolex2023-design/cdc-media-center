@@ -111,11 +111,48 @@ const DEFAULT_EXT_BY_TYPE: Record<'image' | 'audio' | 'video', string> = {
   video: '.mp4',
 };
 
-function normalizeMime(rawMime?: string): string {
-  return String(rawMime || '')
+function inferServerMimeFromFilename(filename?: string): string {
+  const ext = path.extname(String(filename || '')).toLowerCase();
+  const map: Record<string, string> = {
+    '.jpg': 'image/jpeg',
+    '.jpeg': 'image/jpeg',
+    '.png': 'image/png',
+    '.webp': 'image/webp',
+    '.gif': 'image/gif',
+    '.bmp': 'image/bmp',
+    '.avif': 'image/avif',
+    '.mp3': 'audio/mpeg',
+    '.wav': 'audio/wav',
+    '.aac': 'audio/aac',
+    '.m4a': 'audio/mp4',
+    '.ogg': 'audio/ogg',
+    '.flac': 'audio/flac',
+    '.mp4': 'video/mp4',
+    '.m4v': 'video/x-m4v',
+    '.webm': 'video/webm',
+    '.mov': 'video/quicktime',
+    '.ogv': 'video/ogg',
+    '.mkv': 'video/x-matroska',
+  };
+  return map[ext] || '';
+}
+
+function normalizeMime(rawMime?: string, filename?: string): string {
+  const base = String(rawMime || '')
     .split(';')[0]
     .trim()
     .toLowerCase();
+  const aliases: Record<string, string> = {
+    'video/x-mp4': 'video/mp4',
+    'application/mp4': 'video/mp4',
+    'video/x-quicktime': 'video/quicktime',
+    'audio/x-mpeg': 'audio/mpeg',
+  };
+  const mapped = aliases[base] || base;
+  if (mapped && mapped !== 'application/octet-stream') {
+    return mapped;
+  }
+  return inferServerMimeFromFilename(filename) || mapped;
 }
 
 function resolveMediaTypeAndPerm(
@@ -169,8 +206,19 @@ function bufferMatchesMediaMagicBytes(buf: Buffer, mediaType: 'image' | 'audio' 
   }
 
   // video
-  if (ext === '.mp4' || ext === '.m4v') return hasAt(4, 'ftyp');
-  if (ext === '.mov') return hasAt(4, 'ftyp') || hasAt(4, 'moov') || hasAt(4, 'mdat') || hasAt(4, 'wide') || hasAt(4, 'free');
+  if (ext === '.mp4' || ext === '.m4v' || ext === '.mov') {
+    return (
+      hasAt(4, 'ftyp') ||
+      hasAt(4, 'moov') ||
+      hasAt(4, 'mdat') ||
+      hasAt(4, 'wide') ||
+      hasAt(4, 'free') ||
+      hasAt(4, 'skip') ||
+      hasAt(4, 'pnot') ||
+      hasAt(4, 'uuid') ||
+      buf.toString('ascii').includes('ftyp')
+    );
+  }
   if (ext === '.webm' || ext === '.mkv') return buf[0] === 0x1a && buf[1] === 0x45 && buf[2] === 0xdf && buf[3] === 0xa3;
   if (ext === '.ogv') return hasAt(0, 'OggS');
   return false;
@@ -1237,7 +1285,7 @@ export async function registerApiRoutes(app: FastifyInstance) {
     const data = await req.file();
     if (!data) return reply.code(400).send({ error: 'Archivo requerido.' });
 
-    const mime = normalizeMime(data.mimetype);
+    const mime = normalizeMime(data.mimetype, data.filename);
     const resolved = resolveMediaTypeAndPerm(mime);
     if (!resolved) {
       data.file.resume();

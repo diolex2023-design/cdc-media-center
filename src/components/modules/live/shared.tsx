@@ -1,9 +1,9 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   SANCTUARY_BACKDROP_PRESETS,
   isVideoAssetUrl,
 } from '../../../../shared/mediaSanitizers';
-import { useResolvedOfflineMediaUrl } from '../../../services/mediaOfflineCache';
+import { useResolvedOfflineMediaInfo } from '../../../services/mediaOfflineCache';
 
 export function formatVideoTime(sec?: number): string {
   const s = Math.max(0, Math.floor(sec || 0));
@@ -18,13 +18,19 @@ export function formatVideoTime(sec?: number): string {
 
 export const PreviewVideoMonitor: React.FC<{
   src: string;
+  assetId?: string | null;
   playing?: boolean;
   loop?: boolean;
   brightness?: number;
   positionSec?: number;
-}> = ({ src, playing = true, loop = false, brightness = 100, positionSec }) => {
-  const playableSrc = useResolvedOfflineMediaUrl(src);
+}> = ({ src, assetId, playing = true, loop = false, brightness = 100, positionSec }) => {
+  const { url: playableSrc, loading, unavailable } = useResolvedOfflineMediaInfo(src, assetId);
+  const [decodeError, setDecodeError] = useState(false);
   const ref = useRef<HTMLVideoElement>(null);
+
+  useEffect(() => {
+    setDecodeError(false);
+  }, [src, assetId, playableSrc]);
 
   useEffect(() => {
     const v = ref.current;
@@ -38,7 +44,7 @@ export const PreviewVideoMonitor: React.FC<{
 
   useEffect(() => {
     const v = ref.current;
-    if (!v || typeof positionSec !== 'number') return;
+    if (!v || !playableSrc || typeof positionSec !== 'number') return;
     if (Math.abs((v.currentTime || 0) - positionSec) > 2.2) {
       try {
         v.currentTime = positionSec;
@@ -46,7 +52,27 @@ export const PreviewVideoMonitor: React.FC<{
         // ignore before metadata load
       }
     }
-  }, [positionSec]);
+  }, [positionSec, playableSrc]);
+
+  if (loading && !playableSrc) {
+    return (
+      <div className="absolute inset-0 flex items-center justify-center bg-black text-[11px] text-cyan-200 px-3 text-center">
+        Cargando vista previa de video...
+      </div>
+    );
+  }
+
+  if (unavailable || decodeError) {
+    return (
+      <div className="absolute inset-0 flex items-center justify-center bg-[#070B12] text-[11px] text-slate-300 px-3 text-center">
+        {decodeError
+          ? 'No se pudo reproducir el video en este navegador.'
+          : src.startsWith('/cdc-local-media/')
+          ? 'Video guardado solo en el navegador origen.'
+          : 'No se pudo cargar la vista previa del video.'}
+      </div>
+    );
+  }
 
   return (
     <video
@@ -62,6 +88,7 @@ export const PreviewVideoMonitor: React.FC<{
           v.play().catch(() => {});
         }
       }}
+      onError={() => setDecodeError(true)}
       style={{ filter: `brightness(${brightness / 100})` }}
       className="absolute inset-0 w-full h-full object-contain bg-black transition-[filter] duration-200"
     />

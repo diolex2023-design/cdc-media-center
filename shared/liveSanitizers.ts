@@ -187,8 +187,9 @@ export function sanitizeProjectionPatch(
   if (typeof raw.nextItemTitle === 'string') patch.nextItemTitle = raw.nextItemTitle.slice(0, 240);
 
   if (typeof raw.backgroundUrl === 'string') {
-    const cleanBg = sanitizeAssetUrl(raw.backgroundUrl, true).slice(0, 740000);
-    patch.backgroundUrl = cleanBg || (raw.backgroundUrl.trim() ? fallback?.backgroundUrl || '' : '');
+    const cleanBg = sanitizeAssetUrl(raw.backgroundUrl, true);
+    const boundedBg = cleanBg.startsWith('data:') ? cleanBg : cleanBg.slice(0, 740000);
+    patch.backgroundUrl = boundedBg || (raw.backgroundUrl.trim() ? fallback?.backgroundUrl || '' : '');
   }
   if (raw.backgroundMediaType === 'image' || raw.backgroundMediaType === 'video') {
     patch.backgroundMediaType = raw.backgroundMediaType;
@@ -198,7 +199,8 @@ export function sanitizeProjectionPatch(
     patch.slideRenderMode = raw.slideRenderMode;
   }
   if (typeof raw.slideImageUrl === 'string') {
-    patch.slideImageUrl = sanitizeAssetUrl(raw.slideImageUrl, true).slice(0, 740000);
+    const cleanSlide = sanitizeAssetUrl(raw.slideImageUrl, true);
+    patch.slideImageUrl = cleanSlide.startsWith('data:') ? cleanSlide : cleanSlide.slice(0, 740000);
   }
   if (raw.slideCanvas !== undefined) {
     patch.slideCanvas = raw.slideCanvas === null ? null : sanitizeCanvasData(raw.slideCanvas, true);
@@ -208,7 +210,8 @@ export function sanitizeProjectionPatch(
     patch.mediaType = raw.mediaType;
   }
   if (typeof raw.mediaUrl === 'string') {
-    patch.mediaUrl = sanitizeAssetUrl(raw.mediaUrl, true).slice(0, 740000);
+    const cleanMedia = sanitizeAssetUrl(raw.mediaUrl, true);
+    patch.mediaUrl = cleanMedia.startsWith('data:') ? cleanMedia : cleanMedia.slice(0, 740000);
   }
   if (typeof raw.youtubeId === 'string') {
     const cleanYt = raw.youtubeId.trim();

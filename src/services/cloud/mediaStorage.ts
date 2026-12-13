@@ -1,4 +1,4 @@
-import type { User } from 'firebase/auth';
+import type { Auth, User } from 'firebase/auth';
 import {
   collection,
   doc,
@@ -59,6 +59,21 @@ export const CLOUD_ALLOWED_MEDIA_MIME = new Set([
   'video/x-m4v',
 ]);
 
+function normalizeCloudMediaMime(rawMime: string, fileName: string): string {
+  const base = String(rawMime || '').split(';')[0].trim().toLowerCase();
+  const aliases: Record<string, string> = {
+    'video/x-mp4': 'video/mp4',
+    'application/mp4': 'video/mp4',
+    'video/x-quicktime': 'video/quicktime',
+    'audio/x-mpeg': 'audio/mpeg',
+  };
+  const mapped = aliases[base] || base;
+  if (mapped && CLOUD_ALLOWED_MEDIA_MIME.has(mapped)) {
+    return mapped;
+  }
+  return inferMimeFromFileName(fileName);
+}
+
 function inferMimeFromFileName(name: string): string {
   const ext = String(name || '').split('.').pop()?.toLowerCase() || '';
   const map: Record<string, string> = {
@@ -80,6 +95,7 @@ function inferMimeFromFileName(name: string): string {
     mov: 'video/quicktime',
     m4v: 'video/x-m4v',
     mkv: 'video/x-matroska',
+    ogv: 'video/ogg',
   };
   return map[ext] || '';
 }
@@ -150,7 +166,13 @@ function fileBytesMatchCloudMedia(bytes: Uint8Array, mime: string): boolean {
     return bytes[0] === 0x1a && bytes[1] === 0x45 && bytes[2] === 0xdf && bytes[3] === 0xa3;
   }
   if (mime === 'video/mp4' || mime === 'video/quicktime' || mime === 'video/x-m4v' || mime === 'audio/mp4' || mime === 'audio/x-m4a') {
-    return bytes.length >= 8 && bytes[4] === 0x66 && bytes[5] === 0x74 && bytes[6] === 0x79 && bytes[7] === 0x70;
+    if (bytes.length < 8) return false;
+    const atom = String.fromCharCode(bytes[4], bytes[5], bytes[6], bytes[7]);
+    if (atom === 'ftyp' || atom === 'moov' || atom === 'mdat' || atom === 'wide' || atom === 'free' || atom === 'skip' || atom === 'pnot' || atom === 'uuid') {
+      return true;
+    }
+    const headAscii = String.fromCharCode(...Array.from(bytes.slice(0, Math.min(64, bytes.length))));
+    return headAscii.includes('ftyp') || headAscii.includes('moov');
   }
   if (mime === 'audio/aac') {
     return (bytes[0] === 0xff && (bytes[1] & 0xf0) === 0xf0) || (bytes[0] === 0x49 && bytes[1] === 0x44 && bytes[2] === 0x33);
@@ -559,13 +581,31 @@ async function uploadMediaViaFirestoreChunks(params: {
   }
 }
 
+async function waitForAuthenticatedCloudUser(auth: ReturnType<typeof getFirebaseAuth>): Promise<User | null> {
+  if (!auth) return null;
+  if (auth.currentUser) return auth.currentUser;
+  try {
+    const authWithReady = auth as Auth & { authStateReady?: () => Promise<void> };
+    if (typeof authWithReady.authStateReady === 'function') {
+      await Promise.race([
+        authWithReady.authStateReady(),
+        new Promise<void>((resolve) => setTimeout(resolve, 2500)),
+      ]);
+    }
+  } catch {
+    // ignore authStateReady errors
+  }
+  return auth.currentUser;
+}
+
 export async function fetchAndCacheCloudChunkedMediaUrl(
   assetId: string,
   canonicalUrl?: string
 ): Promise<string | null> {
   const db = getFirestoreDb();
   const auth = getFirebaseAuth();
-  if (!db || !auth?.currentUser) return null;
+  const user = await waitForAuthenticatedCloudUser(auth);
+  if (!db || !user) return null;
 
   const cleanId = safeId(assetId);
   const virtualUrl = canonicalUrl || `${CLOUD_CHUNKED_MEDIA_PREFIX}${cleanId}`;
@@ -573,7 +613,7 @@ export async function fetchAndCacheCloudChunkedMediaUrl(
   try {
     const [assetSnap, chunksSnap] = await Promise.all([
       getDoc(doc(db, 'mediaAssets', cleanId)),
-      getDocs(query(collection(db, 'mediaAssets', cleanId, 'chunks'), limit(100))),
+      getDocs(query(collection(db, 'mediaAssets', cleanId, 'chunks'), limit(120))),
     ]);
 
     if (chunksSnap.empty) return null;
@@ -594,8 +634,18 @@ export async function fetchAndCacheCloudChunkedMediaUrl(
     }
     if (parts.length === 0) return null;
 
-    const meta = assetSnap.exists() ? (assetSnap.data() as { mimeType?: unknown; durationSec?: unknown }) : null;
-    const mimeType = String(meta?.mimeType || 'application/octet-stream');
+    const meta = assetSnap.exists()
+      ? (assetSnap.data() as { mimeType?: unknown; durationSec?: unknown; mediaType?: unknown })
+      : null;
+    const rawMetaMime = String(meta?.mimeType || '').split(';')[0].trim().toLowerCase();
+    const fallbackMime =
+      meta?.mediaType === 'video'
+        ? 'video/mp4'
+        : meta?.mediaType === 'audio'
+        ? 'audio/mpeg'
+        : 'application/octet-stream';
+    const mimeType =
+      rawMetaMime && rawMetaMime !== 'application/octet-stream' ? rawMetaMime : fallbackMime;
     const durationSec = Number(meta?.durationSec || 0);
     const blob = new Blob(parts, { type: mimeType });
 
@@ -619,7 +669,7 @@ export async function uploadCloudMediaWithProgress(
   const auth = getFirebaseAuth();
   const db = getFirestoreDb();
   const storage = getFirebaseStorage();
-  const currentUser = auth?.currentUser;
+  const currentUser = await waitForAuthenticatedCloudUser(auth);
 
   if (!db || !currentUser) {
     throw new ApiError('Inicia sesión con tu cuenta Google autorizada para subir archivos a la nube.', 401);
@@ -630,8 +680,7 @@ export async function uploadCloudMediaWithProgress(
     throw new ApiError('No se recibió ningún archivo.', 400);
   }
 
-  const rawMime = String(file.type || '').toLowerCase().trim();
-  const mime = CLOUD_ALLOWED_MEDIA_MIME.has(rawMime) ? rawMime : inferMimeFromFileName(file.name);
+  const mime = normalizeCloudMediaMime(file.type, file.name);
   if (!mime || !CLOUD_ALLOWED_MEDIA_MIME.has(mime)) {
     throw new ApiError(
       'Formato no compatible. Usa PNG, JPG, WebP, GIF, MP3, WAV, M4A, AAC, OGG, FLAC, MP4, WebM o MOV.',

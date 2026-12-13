@@ -25,6 +25,11 @@ describe('shared/mediaSanitizers & liveSanitizers', () => {
     expect(sanitizeAssetUrl('/uploads/bg-loop.mp4')).toBe('/uploads/bg-loop.mp4');
     expect(sanitizeAssetUrl('https://cdn.example.com/worship.jpg')).toBe('https://cdn.example.com/worship.jpg');
     expect(sanitizeAssetUrl('data:image/png;base64,iVBORw0KGgo=', true)).toContain('data:image/png;base64,');
+    expect(sanitizeAssetUrl('data:video/mp4;codecs="avc1.42E01E";base64,AAAA', true)).toBe(
+      'data:video/mp4;codecs="avc1.42E01E";base64,AAAA'
+    );
+    expect(sanitizeAssetUrl('/cdc-cloud-media/media_123')).toBe('/cdc-cloud-media/media_123');
+    expect(sanitizeAssetUrl('/cdc-local-media/media_456')).toBe('/cdc-local-media/media_456');
     expect(sanitizeAssetUrl('data:image/svg+xml;base64,PHN2Zz4=', true)).toBe('');
   });
 
@@ -49,10 +54,13 @@ describe('shared/mediaSanitizers & liveSanitizers', () => {
   });
 
   it('sanitizes projection patches including mode, video background type, clamps, and YouTube IDs', () => {
+    const longDataVideo = `data:video/mp4;base64,${'A'.repeat(750000)}`;
     const patch = sanitizeProjectionPatch({
       mode: 'clear-text',
       backgroundUrl: '/uploads/clouds.mp4',
       backgroundMediaType: 'video',
+      mediaType: 'video',
+      mediaUrl: longDataVideo,
       bgDarkness: 140,
       bgBrightness: 3,
       fontSize: 400,
@@ -63,6 +71,7 @@ describe('shared/mediaSanitizers & liveSanitizers', () => {
     expect(patch.mode).toBe('clear_text');
     expect(patch.backgroundUrl).toBe('/uploads/clouds.mp4');
     expect(patch.backgroundMediaType).toBe('video');
+    expect(patch.mediaUrl).toBe(longDataVideo);
     expect(patch.bgDarkness).toBe(100);
     expect(patch.bgBrightness).toBe(10);
     expect(patch.fontSize).toBe(200);

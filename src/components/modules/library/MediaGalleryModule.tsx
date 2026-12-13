@@ -15,7 +15,7 @@ import {
   downloadAndCacheMediaOffline,
   formatBytesCompact,
   listOfflineMediaStatus,
-  useResolvedOfflineMediaUrl,
+  useResolvedOfflineMediaInfo,
   type MediaTransferProgress,
 } from '../../../services/mediaOfflineCache';
 import {
@@ -29,15 +29,43 @@ const GalleryMediaPreview: React.FC<{
   mediaType: 'image' | 'video';
 }> = ({ item, mediaType }) => {
   const rawResolved = resolveAssetUrl(item.url);
-  const playableUrl = useResolvedOfflineMediaUrl(rawResolved, item.id);
+  const [retryNonce, setRetryNonce] = useState(0);
+  const { url: playableUrl, loading, unavailable } = useResolvedOfflineMediaInfo(rawResolved, item.id, retryNonce);
+  const [decodeError, setDecodeError] = useState(false);
   const isLocalOnly = String(item.url || '').startsWith(LOCAL_ONLY_MEDIA_PREFIX);
 
-  if (!playableUrl) {
+  useEffect(() => {
+    setDecodeError(false);
+  }, [playableUrl, item.id]);
+
+  if (loading && !playableUrl) {
     return (
       <div className="w-full h-full flex items-center justify-center bg-[#070B12] px-3 text-center">
-        <span className="text-[11px] text-slate-400">
-          {isLocalOnly ? 'Guardado solo en el navegador origen' : 'Cargando vista previa...'}
+        <span className="text-[11px] text-cyan-300">Cargando vista previa...</span>
+      </div>
+    );
+  }
+
+  if (unavailable || decodeError || !playableUrl) {
+    return (
+      <div className="w-full h-full flex flex-col items-center justify-center gap-2 bg-[#070B12] px-3 text-center">
+        <span className="text-[11px] text-slate-300">
+          {decodeError
+            ? 'No se pudo reproducir la vista previa (verifica formato MP4 H.264/WebM o enlace).'
+            : isLocalOnly
+            ? 'Guardado solo en el navegador origen'
+            : 'No se pudo cargar la vista previa'}
         </span>
+        <button
+          type="button"
+          onClick={() => {
+            setDecodeError(false);
+            setRetryNonce((n) => n + 1);
+          }}
+          className="rounded-md border border-[#1E2942] bg-[#0E1420] px-2.5 py-1 text-[10px] font-medium text-cyan-300 hover:border-cyan-500/40"
+        >
+          Reintentar
+        </button>
       </div>
     );
   }
@@ -48,6 +76,7 @@ const GalleryMediaPreview: React.FC<{
         src={playableUrl}
         alt={item.title}
         referrerPolicy="no-referrer"
+        onError={() => setDecodeError(true)}
         className="w-full h-full object-cover"
       />
     );
@@ -59,6 +88,17 @@ const GalleryMediaPreview: React.FC<{
       muted
       playsInline
       preload="metadata"
+      onLoadedMetadata={(e) => {
+        const v = e.currentTarget;
+        if (v.currentTime === 0 && Number.isFinite(v.duration) && v.duration > 0.3) {
+          try {
+            v.currentTime = 0.1;
+          } catch {
+            // ignore seek error
+          }
+        }
+      }}
+      onError={() => setDecodeError(true)}
     />
   );
 };

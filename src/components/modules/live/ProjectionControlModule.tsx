@@ -1964,6 +1964,7 @@ export const ProjectionControlModule: React.FC<{
                 ) : proj?.mode !== 'logo' && proj?.mediaType === 'video' && proj?.mediaUrl ? (
                   <PreviewVideoMonitor
                     src={resolveAssetUrl(proj.mediaUrl)}
+                    assetId={proj.itemId}
                     playing={proj.videoPlaying !== false}
                     loop={Boolean(proj.videoLoop)}
                     brightness={proj?.bgBrightness ?? 100}
@@ -1972,6 +1973,7 @@ export const ProjectionControlModule: React.FC<{
                 ) : proj?.backgroundUrl ? (
                   <ResolvedMediaBackdrop
                     src={resolveAssetUrl(proj.backgroundUrl)}
+                    assetId={proj.itemId}
                     mediaType={proj.backgroundMediaType}
                     alt="Salida actual"
                     style={{ filter: `brightness(${(proj?.bgBrightness ?? 100) / 100})` }}

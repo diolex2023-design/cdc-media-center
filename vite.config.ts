@@ -69,7 +69,11 @@ export default defineConfig(() => {
               },
             },
             {
-              urlPattern: /^https:\/\/firebasestorage\.googleapis\.com\/.*/i,
+              urlPattern: ({ url, request }) =>
+                url.origin === 'https://firebasestorage.googleapis.com' &&
+                request.destination !== 'video' &&
+                request.destination !== 'audio' &&
+                !request.headers.has('range'),
               handler: 'CacheFirst',
               options: {
                 cacheName: 'cdc-firebase-storage-media',
@@ -78,7 +82,7 @@ export default defineConfig(() => {
                   maxAgeSeconds: 60 * 60 * 24 * 90,
                 },
                 cacheableResponse: {
-                  statuses: [0, 200],
+                  statuses: [200],
                 },
               },
             },
