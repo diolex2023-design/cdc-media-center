@@ -15,7 +15,7 @@ import {
 import { YouTubeSearchPanel } from './YouTubeSearchPanel';
 import type { YouTubeSearchResult } from '../../shared/types';
 
-export type ResourceTabId = 'songs' | 'bibles' | 'presentations' | 'images' | 'videos' | 'youtube';
+export type ResourceTabId = 'songs' | 'bibles' | 'presentations' | 'images' | 'videos' | 'announcements' | 'youtube';
 
 interface EventResourcePickerProps {
   songs: any[];
@@ -189,7 +189,7 @@ export const EventResourcePicker: React.FC<EventResourcePickerProps> = ({
 
   const handleUploadMedia = async (
     e: React.ChangeEvent<HTMLInputElement>,
-    mediaType: 'image' | 'video'
+    mediaType: 'image' | 'video' | 'announcement'
   ) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -201,10 +201,10 @@ export const EventResourcePicker: React.FC<EventResourcePickerProps> = ({
     setUploadProgress({ percent: 2, loadedBytes: 0, totalBytes: file.size, phase: 'preparing' });
     try {
       const fd = new FormData();
-      fd.append('file', file);
       const cleanTitle = file.name.replace(/\.[^.]+$/, '');
       fd.append('title', cleanTitle);
       fd.append('category', mediaType);
+      fd.append('file', file);
       const res = await uploadMediaWithProgress(fd, (p) => setUploadProgress(p));
       if (res?.cloud_fallback_mode === 'local_only') {
         setLocalOnlyNotice(
@@ -212,13 +212,26 @@ export const EventResourcePicker: React.FC<EventResourcePickerProps> = ({
         );
       }
       await onRefreshLibrary();
-      await onAddResource(
-        mediaType,
-        String(res.id || ''),
-        res.title || cleanTitle,
-        mediaType === 'image' ? 'Imagen' : 'Video'
-      );
-      notifyCreated(`${mediaType === 'image' ? 'Imagen' : 'Video'} "${res.title || cleanTitle}" subido y agregado al guion`);
+      const actualKind: 'image' | 'video' =
+        res?.media_type === 'video' || file.type.startsWith('video/') ? 'video' : 'image';
+      if (mediaType === 'announcement') {
+        await onAddResource(
+          'announcement',
+          String(res.id || ''),
+          res.title || cleanTitle,
+          actualKind === 'video' ? 'Anuncio · Video' : 'Anuncio · Imagen',
+          { category: 'announcement', media_type: actualKind, url: res.url || '' }
+        );
+        notifyCreated(`Anuncio "${res.title || cleanTitle}" subido y agregado a la lista`);
+      } else {
+        await onAddResource(
+          mediaType,
+          String(res.id || ''),
+          res.title || cleanTitle,
+          mediaType === 'image' ? 'Imagen' : 'Video'
+        );
+        notifyCreated(`${mediaType === 'image' ? 'Imagen' : 'Video'} "${res.title || cleanTitle}" subido y agregado a la lista`);
+      }
     } catch (err: any) {
       setErrorMsg(err?.message || 'No se pudo subir el archivo.');
       setStorageGuideRequired(Boolean(err?.storageSetupRequired));
@@ -295,6 +308,7 @@ export const EventResourcePicker: React.FC<EventResourcePickerProps> = ({
               { id: 'presentations', label: 'Presentaciones' },
               { id: 'images', label: 'Imágenes' },
               { id: 'videos', label: 'Videos' },
+              { id: 'announcements', label: 'Anuncios' },
               { id: 'youtube', label: 'YouTube' },
             ] as const
           ).map((t) => (
@@ -360,6 +374,20 @@ export const EventResourcePicker: React.FC<EventResourcePickerProps> = ({
               disabled={busy}
               className="hidden"
               onChange={(e) => handleUploadMedia(e, 'video')}
+            />
+          </label>
+        )}
+
+        {resourceTab === 'announcements' && (
+          <label className="inline-flex items-center gap-1.5 rounded-md border border-cyan-500/40 bg-cyan-500/15 px-2.5 py-1.5 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/25 cursor-pointer whitespace-nowrap">
+            <Upload className="w-3.5 h-3.5" />
+            {busy ? 'Subiendo...' : 'Subir Anuncio (Imagen/Video)'}
+            <input
+              type="file"
+              accept="image/*,video/*"
+              disabled={busy}
+              className="hidden"
+              onChange={(e) => handleUploadMedia(e, 'announcement')}
             />
           </label>
         )}
@@ -827,6 +855,61 @@ export const EventResourcePicker: React.FC<EventResourcePickerProps> = ({
                   </div>
                 </button>
               ))}
+
+          {resourceTab === 'announcements' &&
+            media
+              .filter((m) => m.category === 'announcement' && (m.media_type === 'image' || m.media_type === 'video'))
+              .map((m) => {
+                const isVideo = m.media_type === 'video';
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() =>
+                      onAddResource(
+                        'announcement',
+                        m.id,
+                        m.title,
+                        isVideo ? 'Anuncio · Video' : 'Anuncio · Imagen',
+                        { category: 'announcement', media_type: m.media_type, url: m.url }
+                      )
+                    }
+                    className="group text-left rounded-xl border border-[#1E2942] bg-[#070B12] overflow-hidden flex flex-col hover:border-cyan-500/60 transition-all shadow-lg"
+                  >
+                    <div className="aspect-video w-full bg-slate-950 overflow-hidden relative">
+                      {isVideo ? (
+                        <ResolvedMediaVideo
+                          src={resolveAssetUrl(m.url)}
+                          assetId={m.id}
+                          muted
+                          loop
+                          playsInline
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <ResolvedMediaImg
+                          src={resolveAssetUrl(m.url)}
+                          assetId={m.id}
+                          alt={m.title}
+                          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                        />
+                      )}
+                      <div className="absolute top-1 right-1 rounded bg-black/70 px-1.5 py-0.5 text-[9px] font-semibold text-cyan-300">
+                        Anuncio · {isVideo ? 'Video' : 'Imagen'}
+                      </div>
+                    </div>
+                    <div className="p-2.5 flex items-center justify-between bg-[#0E1420] border-t border-[#1E2942]">
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold text-white truncate">{m.title}</div>
+                        <div className="text-[10px] text-slate-400 truncate">
+                          {isVideo ? 'Video de anuncio' : 'Imagen de anuncio'}
+                        </div>
+                      </div>
+                      <Plus className="w-4 h-4 text-cyan-400 shrink-0" />
+                    </div>
+                  </button>
+                );
+              })}
 
           {resourceTab === 'youtube' &&
             media

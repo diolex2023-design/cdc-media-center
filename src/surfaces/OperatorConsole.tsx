@@ -11,6 +11,7 @@ import {
   Image as ImageIcon,
   LogOut,
   Maximize2,
+  Megaphone,
   Menu,
   Minimize2,
   Monitor,
@@ -118,6 +119,7 @@ const SUB_TABS: SubTabDef[] = [
   { id: 'bibles', label: 'Biblias', permModule: 'bibles', section: 'multimedia', icon: BookOpen },
   { id: 'images', label: 'Imágenes y Fondos', permModule: 'images', section: 'multimedia', icon: ImageIcon },
   { id: 'videos', label: 'Videos', permModule: 'videos', section: 'multimedia', icon: Video },
+  { id: 'announcements', label: 'Anuncios', permModule: 'announcements', section: 'multimedia', icon: Megaphone },
   { id: 'youtube', label: 'YouTube', permModule: 'youtube', section: 'multimedia', icon: Youtube },
   { id: 'drive', label: 'Google Drive', permModule: 'drive', section: 'multimedia', icon: FolderSync },
   { id: 'events', label: 'Eventos y Servicios', permModule: 'events', section: 'planning', icon: Calendar },
@@ -423,6 +425,8 @@ const AuthenticatedConsole: React.FC<{
         return <MediaGalleryModule mediaType="image" onProject={sendProjection} />;
       case 'videos':
         return <MediaGalleryModule mediaType="video" onProject={sendProjection} />;
+      case 'announcements':
+        return <MediaGalleryModule mediaType="announcement" onProject={sendProjection} />;
       case 'youtube':
         return <YouTubeModule onProject={sendProjection} />;
       case 'drive':
@@ -629,7 +633,7 @@ const AuthenticatedConsole: React.FC<{
                 CDC Media Center
               </span>
               <span className="text-slate-600 lg:hidden">/</span>
-              <span className="font-display font-semibold text-white truncate">{sectionMeta.label}</span>
+              <span className="font-display font-bold text-base md:text-lg text-white truncate">{sectionMeta.label}</span>
               {sectionTabs.length > 1 && (
                 <>
                   <span className="text-slate-600 hidden sm:inline">/</span>

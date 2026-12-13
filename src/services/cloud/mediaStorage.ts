@@ -29,7 +29,7 @@ import {
   saveMediaBlobOffline,
   type MediaTransferProgress,
 } from '../mediaOfflineCache';
-import { assertCloudPermission } from './authBootstrap';
+import { assertCloudPermission, ensureCloudSessionUser, hasCloudPermission } from './authBootstrap';
 import { appendAuditLog, getDbOrThrow, safeId, uuid } from './types';
 
 export const CLOUD_ALLOWED_MEDIA_MIME = new Set([
@@ -397,6 +397,7 @@ async function saveLargeMediaLocalFallback(params: {
     id,
     title,
     media_type: mediaType,
+    category,
     source_type: 'local',
     url: virtualUrl,
     storage_path: '',
@@ -542,6 +543,7 @@ async function uploadMediaViaFirestoreChunks(params: {
       id,
       title,
       media_type: mediaType,
+      category,
       source_type: 'firebase',
       url: virtualUrl,
       storage_path: '',
@@ -654,8 +656,15 @@ export async function uploadCloudMediaWithProgress(
     throw new ApiError(`El archivo supera el límite permitido de ${maxMb} MB para ${mediaType}.`, 400);
   }
 
+  const category = String(fd.get('category') || mediaType).trim().slice(0, 60);
   const permMod: AppModule = mediaType === 'video' ? 'videos' : mediaType === 'audio' ? 'audio' : 'images';
-  await assertCloudPermission(currentUser, permMod, 'create');
+  const session = await ensureCloudSessionUser(currentUser);
+  if (
+    !hasCloudPermission(session, permMod, 'create') &&
+    !(category === 'announcement' && (mediaType === 'image' || mediaType === 'video') && hasCloudPermission(session, 'announcements', 'create'))
+  ) {
+    await assertCloudPermission(currentUser, permMod, 'create');
+  }
 
   const headerBytes = new Uint8Array(await file.slice(0, 64).arrayBuffer());
   if (!fileBytesMatchCloudMedia(headerBytes, mime)) {
@@ -673,7 +682,6 @@ export async function uploadCloudMediaWithProgress(
   const id = `media_${uuid().replace(/-/g, '').slice(0, 16)}`;
   const ext = fileExtensionForMime(file.name, mime);
   const title = String(fd.get('title') || file.name.replace(/\.[^.]+$/, '')).slice(0, 180) || 'Archivo multimedia';
-  const category = String(fd.get('category') || mediaType).slice(0, 60);
 
   const bucketReachable = await isFirebaseStorageBucketReachable(storage);
   if (storage && bucketReachable) {
@@ -756,6 +764,7 @@ export async function uploadCloudMediaWithProgress(
         id,
         title,
         media_type: mediaType,
+        category,
         source_type: 'firebase',
         url: downloadUrl,
         storage_path: storagePath,

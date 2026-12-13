@@ -586,12 +586,20 @@ export async function handleStandaloneContentRoute<T>(
     await saveDb(db);
     return {
       handled: true,
-      data: { id, title, media_type: mediaType, url: dataUrl, mime_type: mime, file_size: file.size, duration_sec: durationSec } as unknown as T,
+      data: { id, title, media_type: mediaType, category, url: dataUrl, mime_type: mime, file_size: file.size, duration_sec: durationSec } as unknown as T,
     };
   }
 
   if (pathname === '/api/media' && method === 'GET') {
     const typeFilter = query.get('type');
+    if (typeFilter === 'announcement') {
+      return {
+        handled: true,
+        data: db.mediaAssets.filter(
+          (m) => m.category === 'announcement' && (m.media_type === 'image' || m.media_type === 'video')
+        ) as unknown as T,
+      };
+    }
     if (typeFilter) {
       return { handled: true, data: db.mediaAssets.filter((m) => m.media_type === typeFilter) as unknown as T };
     }

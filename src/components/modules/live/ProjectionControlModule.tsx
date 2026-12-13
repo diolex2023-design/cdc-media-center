@@ -40,7 +40,7 @@ import {
   parseSlideCanvasJson,
 } from '../../../../shared/types';
 import { apiFetch, loadOfflineSnapshot, resolveAssetUrl, saveOfflineSnapshot } from '../../../services/api';
-import { ResolvedMediaBackdrop, ResolvedMediaImg } from '../../MediaUploadFeedback';
+import { ResolvedMediaBackdrop, ResolvedMediaImg, ResolvedMediaVideo } from '../../MediaUploadFeedback';
 import { getSurfaceHref } from '../../../utils/surfaceRoute';
 import { chunkSongSections } from '../../../utils/songLyrics';
 import { EventResourcePicker } from '../../EventResourcePicker';
@@ -465,7 +465,7 @@ export const ProjectionControlModule: React.FC<{
       content: '',
       chords: '',
       reference: '',
-      sectionLabel: ITEM_TYPE_LABELS_ES[asset.media_type] || asset.media_type,
+      sectionLabel: asset.category === 'announcement' ? 'Anuncio' : ITEM_TYPE_LABELS_ES[asset.media_type] || asset.media_type,
       slideIndex: 0,
       totalSlides: 1,
       nextLabel: '',
@@ -523,19 +523,30 @@ export const ProjectionControlModule: React.FC<{
   const itemSlides = resolveItemSlides(selectedItem);
   const selectedItemIdx = currentEvent?.items?.findIndex((i: any) => i.id === selectedItem?.id) ?? 0;
   const selectedMediaAsset =
-    selectedItem && ['image', 'video', 'youtube'].includes(selectedItem.item_type)
+    selectedItem && ['image', 'video', 'youtube', 'announcement'].includes(selectedItem.item_type)
       ? (() => {
           const found = media.find((m) => m.id === selectedItem.reference_id);
           if (found) {
-            return { ...found, title: selectedItem.title || found.title };
+            return {
+              ...found,
+              title: selectedItem.title || found.title,
+              category: found.category || (selectedItem.item_type === 'announcement' ? 'announcement' : ''),
+            };
           }
           try {
             const p = JSON.parse(selectedItem.payload_json || '{}');
             if (p.url || p.youtube_id || p.youtubeId) {
+              const resolvedType =
+                selectedItem.item_type === 'announcement'
+                  ? p.media_type === 'video' || isVideoAssetUrl(p.url || '')
+                    ? 'video'
+                    : 'image'
+                  : selectedItem.item_type;
               return {
                 id: selectedItem.reference_id || selectedItem.id,
                 title: selectedItem.title,
-                media_type: selectedItem.item_type,
+                media_type: resolvedType,
+                category: p.category || (selectedItem.item_type === 'announcement' ? 'announcement' : ''),
                 url: p.url || '',
                 youtube_id: p.youtube_id || p.youtubeId || '',
               };
@@ -1133,7 +1144,7 @@ export const ProjectionControlModule: React.FC<{
           >
             <div className="flex items-center justify-between gap-2">
               <h3 className="font-display text-sm font-semibold text-white">
-                Escaleta ({currentEvent?.items?.length || 0})
+                Lista ({currentEvent?.items?.length || 0})
               </h3>
               {currentEvent && (
                 <button
@@ -1754,17 +1765,18 @@ export const ProjectionControlModule: React.FC<{
                       )}
                     </div>
                     {selectedMediaAsset.media_type === 'image' && (
-                      <img
-                        src={selectedMediaAsset.url}
+                      <ResolvedMediaImg
+                        src={resolveAssetUrl(selectedMediaAsset.url)}
+                        assetId={selectedMediaAsset.id}
                         alt={selectedMediaAsset.title}
-                        referrerPolicy="no-referrer"
                         className="w-full aspect-video object-cover rounded-lg border border-[#1E2942]"
                       />
                     )}
                     {selectedMediaAsset.media_type === 'video' && (
                       <div className="space-y-1.5">
-                        <video
-                          src={selectedMediaAsset.url}
+                        <ResolvedMediaVideo
+                          src={resolveAssetUrl(selectedMediaAsset.url)}
+                          assetId={selectedMediaAsset.id}
                           controls
                           muted
                           preload="metadata"

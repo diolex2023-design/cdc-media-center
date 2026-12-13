@@ -14,6 +14,7 @@ export type AppModule =
   | 'presentations'
   | 'images'
   | 'videos'
+  | 'announcements'
   | 'audio'
   | 'youtube'
   | 'drive'
@@ -383,6 +384,7 @@ export const MODULE_LABELS_ES: Record<string, string> = {
   presentations: 'Presentaciones',
   images: 'Imágenes',
   videos: 'Videos',
+  announcements: 'Anuncios',
   audio: 'Audio',
   youtube: 'YouTube',
   drive: 'Google Drive',
@@ -421,6 +423,7 @@ export const ITEM_TYPE_LABELS_ES: Record<string, string> = {
   bible: 'Biblia',
   image: 'Imagen',
   video: 'Video',
+  announcement: 'Anuncio',
   youtube: 'YouTube',
   welcome: 'Bienvenida',
 };

@@ -1163,11 +1163,25 @@ export async function registerApiRoutes(app: FastifyInstance) {
     return { ok: true };
   });
 
-  // ---------------- MEDIA (IMAGES, VIDEOS, AUDIO, YOUTUBE) ----------------
+  // ---------------- MEDIA (IMAGES, VIDEOS, ANNOUNCEMENTS, AUDIO, YOUTUBE) ----------------
   app.get('/api/media', async (req: AuthenticatedRequest, reply) => {
     const user = requireAuth(req, reply);
     if (!user) return;
     const mediaType = String((req.query as any)?.type || '').trim();
+    if (mediaType === 'announcement') {
+      if (
+        !userHasPermission(user, 'announcements', 'view') &&
+        !userHasPermission(user, 'images', 'view') &&
+        !userHasPermission(user, 'videos', 'view')
+      ) {
+        return reply.code(403).send({ error: 'Sin privilegios para ver anuncios multimedia.' });
+      }
+      return db
+        .prepare(
+          `SELECT * FROM MediaAssets WHERE category = 'announcement' AND media_type IN ('image', 'video') AND deleted_at IS NULL ORDER BY created_at DESC`
+        )
+        .all();
+    }
     if (mediaType) {
       const permMap: Record<string, 'images' | 'videos' | 'audio' | 'youtube'> = {
         image: 'images',
@@ -1192,10 +1206,25 @@ export async function registerApiRoutes(app: FastifyInstance) {
     if (userHasPermission(user, 'videos', 'view')) allowedTypes.push('video');
     if (userHasPermission(user, 'audio', 'view')) allowedTypes.push('audio');
     if (userHasPermission(user, 'youtube', 'view')) allowedTypes.push('youtube');
-    if (allowedTypes.length === 0) {
+    const allowAnnouncements = userHasPermission(user, 'announcements', 'view');
+    if (allowedTypes.length === 0 && !allowAnnouncements) {
       return reply.code(403).send({ error: 'Sin privilegios para ver recursos multimedia.' });
     }
+    if (allowedTypes.length === 0 && allowAnnouncements) {
+      return db
+        .prepare(
+          `SELECT * FROM MediaAssets WHERE deleted_at IS NULL AND category = 'announcement' AND media_type IN ('image', 'video') ORDER BY created_at DESC`
+        )
+        .all();
+    }
     const placeholders = allowedTypes.map(() => '?').join(', ');
+    if (allowAnnouncements) {
+      return db
+        .prepare(
+          `SELECT * FROM MediaAssets WHERE deleted_at IS NULL AND (media_type IN (${placeholders}) OR (category = 'announcement' AND media_type IN ('image', 'video'))) ORDER BY created_at DESC`
+        )
+        .all(...allowedTypes);
+    }
     return db
       .prepare(`SELECT * FROM MediaAssets WHERE deleted_at IS NULL AND media_type IN (${placeholders}) ORDER BY created_at DESC`)
       .all(...allowedTypes);
@@ -1217,7 +1246,18 @@ export async function registerApiRoutes(app: FastifyInstance) {
       });
     }
 
-    if (!userHasPermission(user, resolved.permModule, 'create')) {
+    const preCategory = String((data.fields?.category as any)?.value || (req.query as any)?.category || '')
+      .trim()
+      .toLowerCase();
+    const hasUploadPermission =
+      userHasPermission(user, resolved.permModule, 'create') ||
+      (preCategory === 'announcement' &&
+        (resolved.mediaType === 'image' || resolved.mediaType === 'video') &&
+        userHasPermission(user, 'announcements', 'create')) ||
+      (!preCategory &&
+        (resolved.mediaType === 'image' || resolved.mediaType === 'video') &&
+        userHasPermission(user, 'announcements', 'create'));
+    if (!hasUploadPermission) {
       data.file.resume();
       return reply.code(403).send({ error: 'Sin privilegios para subir archivos en esta categoría.' });
     }
@@ -1277,6 +1317,17 @@ export async function registerApiRoutes(app: FastifyInstance) {
     const rawTitle = String((data.fields?.title as any)?.value || data.filename.replace(/\.[^.]+$/, '') || 'Archivo').trim();
     const title = rawTitle.slice(0, 200) || 'Archivo';
     const category = String((data.fields?.category as any)?.value || 'general').trim().slice(0, 80) || 'general';
+    if (
+      !userHasPermission(user, resolved.permModule, 'create') &&
+      !(category === 'announcement' && userHasPermission(user, 'announcements', 'create'))
+    ) {
+      try {
+        if (fs.existsSync(destPath)) fs.unlinkSync(destPath);
+      } catch {
+        // ignore cleanup
+      }
+      return reply.code(403).send({ error: 'Sin privilegios para subir archivos en esta categoría.' });
+    }
     const url = `/uploads/${storedName}`;
 
     try {
@@ -1293,9 +1344,9 @@ export async function registerApiRoutes(app: FastifyInstance) {
       throw err;
     }
 
-    enqueueSync('MediaAssets', id, 'create', { id, title, mediaType, url }, 1);
-    writeAuditLog(user.id, user.email, 'UPLOAD_MEDIA', 'MediaAssets', id, { title, mime, size: stat.size }, req.ip);
-    return { id, title, media_type: mediaType, url, mime_type: mime, file_size: stat.size };
+    enqueueSync('MediaAssets', id, 'create', { id, title, mediaType, category, url }, 1);
+    writeAuditLog(user.id, user.email, 'UPLOAD_MEDIA', 'MediaAssets', id, { title, mime, category, size: stat.size }, req.ip);
+    return { id, title, media_type: mediaType, category, url, mime_type: mime, file_size: stat.size };
   });
 
   app.get('/api/media/youtube/search', async (req: AuthenticatedRequest, reply) => {
@@ -1478,8 +1529,15 @@ export async function registerApiRoutes(app: FastifyInstance) {
     const rawType = String(body.media_type || body.mediaType || body.category || 'image').toLowerCase();
     const mediaType = rawType === 'video' ? 'video' : rawType === 'audio' ? 'audio' : 'image';
     const permModule = mediaType === 'video' ? 'videos' : mediaType === 'audio' ? 'audio' : 'images';
-    const user = requirePermission(req, reply, permModule, 'create');
+    const isAnnouncementUrl = String(body.category || '').trim().toLowerCase() === 'announcement';
+    const user = requireAuth(req, reply);
     if (!user) return;
+    if (
+      !userHasPermission(user, permModule, 'create') &&
+      !(isAnnouncementUrl && (mediaType === 'image' || mediaType === 'video') && userHasPermission(user, 'announcements', 'create'))
+    ) {
+      return reply.code(403).send({ error: 'Sin privilegios para agregar multimedia en esta categoría.' });
+    }
 
     const rawUrl = body.url;
     if (!isSafeAssetUrl(rawUrl)) {
@@ -1506,16 +1564,16 @@ export async function registerApiRoutes(app: FastifyInstance) {
        VALUES (?, ?, ?, 'remote', ?, ?, ?, 0, ?, ?)`
     ).run(id, title, mediaType, parsedUrl.toString(), mime, category, ts, ts);
 
-    enqueueSync('MediaAssets', id, 'create', { id, title, mediaType, url: parsedUrl.toString() }, 1);
-    writeAuditLog(user.id, user.email, 'ADD_MEDIA_URL', 'MediaAssets', id, { title, mediaType }, req.ip);
-    return { id, title, media_type: mediaType, url: parsedUrl.toString() };
+    enqueueSync('MediaAssets', id, 'create', { id, title, mediaType, category, url: parsedUrl.toString() }, 1);
+    writeAuditLog(user.id, user.email, 'ADD_MEDIA_URL', 'MediaAssets', id, { title, mediaType, category }, req.ip);
+    return { id, title, media_type: mediaType, category, url: parsedUrl.toString() };
   });
 
   app.delete('/api/media/:id', async (req: AuthenticatedRequest, reply) => {
     const { id } = req.params as { id: string };
     const existing = db
-      .prepare(`SELECT media_type FROM MediaAssets WHERE id = ? AND deleted_at IS NULL`)
-      .get(id) as { media_type?: string } | undefined;
+      .prepare(`SELECT media_type, category FROM MediaAssets WHERE id = ? AND deleted_at IS NULL`)
+      .get(id) as { media_type?: string; category?: string } | undefined;
     const permModule =
       existing?.media_type === 'youtube'
         ? 'youtube'
@@ -1524,8 +1582,14 @@ export async function registerApiRoutes(app: FastifyInstance) {
         : existing?.media_type === 'audio'
         ? 'audio'
         : 'images';
-    const user = requirePermission(req, reply, permModule, 'delete');
+    const user = requireAuth(req, reply);
     if (!user) return;
+    if (
+      !userHasPermission(user, permModule, 'delete') &&
+      !(existing?.category === 'announcement' && userHasPermission(user, 'announcements', 'delete'))
+    ) {
+      return reply.code(403).send({ error: 'Sin privilegios para eliminar este recurso multimedia.' });
+    }
     if (!existing) return reply.code(404).send({ error: 'Recurso multimedia no encontrado.' });
     const ts = nowIso();
     db.prepare(`UPDATE MediaAssets SET deleted_at = ?, updated_at = ? WHERE id = ?`).run(ts, ts, id);

@@ -504,8 +504,15 @@ export async function handleCloudContentRoute<T>(ctx: CloudRouteContext): Promis
         : jsonBody.media_type === 'audio' || jsonBody.mediaType === 'audio'
         ? 'audio'
         : 'image';
+    const category = String(jsonBody.category || mediaType).trim().slice(0, 60);
     const permMod: AppModule = mediaType === 'video' ? 'videos' : mediaType === 'audio' ? 'audio' : 'images';
-    await assertCloudPermission(currentUser, permMod, 'create');
+    const session = await ensureCloudSessionUser(currentUser);
+    if (
+      !hasCloudPermission(session, permMod, 'create') &&
+      !(category === 'announcement' && (mediaType === 'image' || mediaType === 'video') && hasCloudPermission(session, 'announcements', 'create'))
+    ) {
+      throw new ApiError('No tienes permiso para agregar recursos en esta categoría.', 403);
+    }
     const id = `media_${uuid().replace(/-/g, '').slice(0, 16)}`;
     const title = String(jsonBody.title || (mediaType === 'video' ? 'Video en la nube' : 'Imagen en la nube')).slice(0, 180);
     const mime =
@@ -519,7 +526,7 @@ export async function handleCloudContentRoute<T>(ctx: CloudRouteContext): Promis
         mimeType: mime,
         fileSize: 0,
         durationSec: 0,
-        category: String(jsonBody.category || mediaType).slice(0, 60),
+        category,
         tags: 'cloud-url',
         driveFileId: '',
         youtubeId: '',
@@ -528,8 +535,8 @@ export async function handleCloudContentRoute<T>(ctx: CloudRouteContext): Promis
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
-      await appendAuditLog(currentUser, 'ADD_MEDIA_URL', 'MediaAssets', id, { title, mediaType });
-      return { handled: true, data: { id, title, media_type: mediaType, url: safeRemoteUrl } as unknown as T };
+      await appendAuditLog(currentUser, 'ADD_MEDIA_URL', 'MediaAssets', id, { title, mediaType, category });
+      return { handled: true, data: { id, title, media_type: mediaType, category, url: safeRemoteUrl } as unknown as T };
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, `mediaAssets/${id}`);
     }
@@ -572,7 +579,15 @@ export async function handleCloudContentRoute<T>(ctx: CloudRouteContext): Promis
             _isLegacyNonPreset: !isFactoryPreset && isLegacyFactoryBackdropUrl(rawUrl),
           };
         })
-        .filter((m) => !m._isLegacyNonPreset && (!typeFilter ? true : m.media_type === typeFilter))
+        .filter(
+          (m) =>
+            !m._isLegacyNonPreset &&
+            (!typeFilter
+              ? true
+              : typeFilter === 'announcement'
+              ? m.category === 'announcement' && (m.media_type === 'image' || m.media_type === 'video')
+              : m.media_type === typeFilter)
+        )
         .map(({ _isLegacyNonPreset: _drop, ...rest }) => rest);
       list.sort((a, b) => b.created_at.localeCompare(a.created_at));
       return { handled: true, data: list as unknown as T };
@@ -586,6 +601,7 @@ export async function handleCloudContentRoute<T>(ctx: CloudRouteContext): Promis
     if (
       !hasCloudPermission(session, 'images', 'delete') &&
       !hasCloudPermission(session, 'videos', 'delete') &&
+      !hasCloudPermission(session, 'announcements', 'delete') &&
       !hasCloudPermission(session, 'audio', 'delete')
     ) {
       throw new ApiError('No tienes permiso para eliminar archivos multimedia.', 403);

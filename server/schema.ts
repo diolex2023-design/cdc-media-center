@@ -33,6 +33,7 @@ export const AppModuleEnum = z.enum([
   'presentations',
   'images',
   'videos',
+  'announcements',
   'audio',
   'youtube',
   'drive',

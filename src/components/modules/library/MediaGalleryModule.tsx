@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { CheckCircle2, Image as ImageIcon, Plus, Trash2, Upload, Video, X } from 'lucide-react';
+import { CheckCircle2, Image as ImageIcon, Megaphone, Plus, Trash2, Upload, Video, X } from 'lucide-react';
 import {
   apiFetch,
   isCloudModeEnabled,
@@ -64,10 +64,11 @@ const GalleryMediaPreview: React.FC<{
 };
 
 export const MediaGalleryModule: React.FC<{
-  mediaType: 'image' | 'video';
+  mediaType: 'image' | 'video' | 'announcement';
   onProject: (patch: Record<string, unknown>) => void;
 }> = ({ mediaType, onProject }) => {
   const [items, setItems] = useState<any[]>([]);
+  const [announcementFilter, setAnnouncementFilter] = useState<'all' | 'image' | 'video'>('all');
   const [uploading, setUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState<MediaTransferProgress | null>(null);
   const [uploadFileName, setUploadFileName] = useState('');
@@ -81,8 +82,10 @@ export const MediaGalleryModule: React.FC<{
   const [showUrlForm, setShowUrlForm] = useState(false);
   const [urlTitle, setUrlTitle] = useState('');
   const [urlValue, setUrlValue] = useState('');
+  const [urlMediaKind, setUrlMediaKind] = useState<'image' | 'video'>('image');
   const [savingUrl, setSavingUrl] = useState(false);
   const cloudMode = isCloudModeEnabled();
+  const isAnnouncement = mediaType === 'announcement';
 
   const refreshOfflineStatus = useCallback(async () => {
     const status = await listOfflineMediaStatus();
@@ -104,6 +107,9 @@ export const MediaGalleryModule: React.FC<{
   };
 
   useEffect(() => {
+    setAnnouncementFilter('all');
+    setShowUrlForm(false);
+    setUrlMediaKind(mediaType === 'video' ? 'video' : 'image');
     void load();
   }, [mediaType]);
 
@@ -118,9 +124,9 @@ export const MediaGalleryModule: React.FC<{
     setUploadProgress({ percent: 2, loadedBytes: 0, totalBytes: file.size, phase: 'preparing' });
     try {
       const fd = new FormData();
-      fd.append('file', file);
       fd.append('title', file.name.replace(/\.[^.]+$/, ''));
       fd.append('category', mediaType);
+      fd.append('file', file);
       const created = await uploadMediaWithProgress(fd, (p) => setUploadProgress(p));
       if (created?.cloud_fallback_mode === 'local_only') {
         setLocalOnlyNotice(
@@ -168,13 +174,22 @@ export const MediaGalleryModule: React.FC<{
     setSavingUrl(true);
     setMediaError('');
     setStorageGuideRequired(false);
+    const resolvedType: 'image' | 'video' = isAnnouncement ? urlMediaKind : mediaType === 'video' ? 'video' : 'image';
     try {
       await apiFetch('/api/media/url', {
         method: 'POST',
         body: JSON.stringify({
-          title: urlTitle.trim() || (mediaType === 'image' ? 'Imagen en la nube' : 'Video en la nube'),
+          title:
+            urlTitle.trim() ||
+            (isAnnouncement
+              ? resolvedType === 'video'
+                ? 'Anuncio en video'
+                : 'Anuncio en imagen'
+              : resolvedType === 'image'
+              ? 'Imagen en la nube'
+              : 'Video en la nube'),
           url: urlValue.trim(),
-          media_type: mediaType,
+          media_type: resolvedType,
           category: mediaType,
         }),
       });
@@ -188,6 +203,13 @@ export const MediaGalleryModule: React.FC<{
       setSavingUrl(false);
     }
   };
+
+  const visibleItems =
+    isAnnouncement && announcementFilter !== 'all'
+      ? items.filter((item) => item.media_type === announcementFilter)
+      : items;
+  const announcementImageCount = isAnnouncement ? items.filter((item) => item.media_type === 'image').length : 0;
+  const announcementVideoCount = isAnnouncement ? items.filter((item) => item.media_type === 'video').length : 0;
 
   return (
     <div className="space-y-3">
@@ -229,15 +251,23 @@ export const MediaGalleryModule: React.FC<{
           <div className="flex items-center gap-2.5">
             {mediaType === 'image' ? (
               <ImageIcon className="w-5 h-5 text-cyan-400" />
-            ) : (
+            ) : mediaType === 'video' ? (
               <Video className="w-5 h-5 text-cyan-400" />
+            ) : (
+              <Megaphone className="w-5 h-5 text-cyan-400" />
             )}
             <div>
               <h2 className="font-display text-base font-bold text-white">
-                {mediaType === 'image' ? 'Biblioteca de Imágenes y Fondos' : 'Biblioteca de Videos'}
+                {mediaType === 'image'
+                  ? 'Biblioteca de Imágenes y Fondos'
+                  : mediaType === 'video'
+                  ? 'Biblioteca de Videos'
+                  : 'Biblioteca de Anuncios'}
               </h2>
               <p className="text-xs text-slate-400">
-                {cloudMode
+                {isAnnouncement
+                  ? 'Imágenes y videos de anuncios listos para proyectar y programar en eventos.'
+                  : cloudMode
                   ? 'Nube Firebase + copia local offline · Listo en cualquier equipo y sin internet.'
                   : 'Almacenamiento local seguro · Disponible sin conexión para proyección inmediata.'}
               </p>
@@ -247,17 +277,23 @@ export const MediaGalleryModule: React.FC<{
             <button
               type="button"
               onClick={() => setShowUrlForm((v) => !v)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[#1E2942] bg-[#151D2E] px-3.5 py-2 text-xs font-medium text-slate-200 hover:border-cyan-500/40"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#1E2942] bg-[#151D2E] px-3.5 py-2 text-xs font-medium text-slate-200 hover:border-cyan-500/40 whitespace-nowrap"
             >
               <Plus className="w-3.5 h-3.5 text-cyan-400" />
               Agregar por URL
             </button>
-            <label className="inline-flex items-center gap-2 rounded-lg bg-cyan-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-cyan-400 cursor-pointer">
+            <label className="inline-flex items-center gap-2 rounded-lg bg-cyan-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-cyan-400 cursor-pointer whitespace-nowrap">
               <Upload className="w-4 h-4" />
-              {uploading ? 'Subiendo...' : mediaType === 'image' ? 'Subir Imagen' : 'Subir Video (MP4/WebM)'}
+              {uploading
+                ? 'Subiendo...'
+                : isAnnouncement
+                ? 'Subir Imagen o Video'
+                : mediaType === 'image'
+                ? 'Subir Imagen'
+                : 'Subir Video (MP4/WebM)'}
               <input
                 type="file"
-                accept={mediaType === 'image' ? 'image/*' : 'video/*'}
+                accept={isAnnouncement ? 'image/*,video/*' : mediaType === 'image' ? 'image/*' : 'video/*'}
                 className="hidden"
                 onChange={handleUpload}
               />
@@ -265,30 +301,98 @@ export const MediaGalleryModule: React.FC<{
           </div>
         </div>
 
+        {isAnnouncement && items.length > 0 && (
+          <div className="pt-2 border-t border-[#1E2942] flex flex-wrap items-center justify-between gap-2">
+            <div className="inline-flex items-center gap-1 rounded-lg border border-[#1E2942] bg-[#070B12] p-1">
+              {(
+                [
+                  { id: 'all', label: `Todos (${items.length})` },
+                  { id: 'image', label: `Imágenes (${announcementImageCount})` },
+                  { id: 'video', label: `Videos (${announcementVideoCount})` },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setAnnouncementFilter(tab.id)}
+                  className={`px-3 py-1 rounded-md text-xs font-medium tabular-nums whitespace-nowrap transition-colors ${
+                    announcementFilter === tab.id
+                      ? 'bg-cyan-500 text-slate-950 font-semibold'
+                      : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+            <span className="text-xs text-slate-400 tabular-nums">
+              Mostrando {visibleItems.length} de {items.length}
+            </span>
+          </div>
+        )}
+
         {uploading && uploadProgress && (
           <MediaUploadProgressBar progress={uploadProgress} fileName={uploadFileName} />
         )}
 
         {showUrlForm && (
           <form onSubmit={handleSaveUrl} className="pt-3 border-t border-[#1E2942] grid grid-cols-1 md:grid-cols-12 gap-2.5 items-center">
+            {isAnnouncement && (
+              <div className="md:col-span-2 inline-flex rounded-lg border border-[#1E2942] bg-[#070B12] p-0.5">
+                <button
+                  type="button"
+                  onClick={() => setUrlMediaKind('image')}
+                  className={`flex-1 rounded-md px-2.5 py-1.5 text-xs font-semibold whitespace-nowrap ${
+                    urlMediaKind === 'image' ? 'bg-cyan-500 text-slate-950' : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  Imagen
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setUrlMediaKind('video')}
+                  className={`flex-1 rounded-md px-2.5 py-1.5 text-xs font-semibold whitespace-nowrap ${
+                    urlMediaKind === 'video' ? 'bg-cyan-500 text-slate-950' : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  Video
+                </button>
+              </div>
+            )}
             <input
               type="text"
               value={urlTitle}
               onChange={(e) => setUrlTitle(e.target.value)}
-              placeholder={mediaType === 'image' ? 'Título de la imagen...' : 'Título del video...'}
-              className="md:col-span-4 rounded-lg border border-[#1E2942] bg-[#070B12] px-3 py-2 text-xs text-white"
+              placeholder={
+                isAnnouncement
+                  ? 'Título del anuncio...'
+                  : mediaType === 'image'
+                  ? 'Título de la imagen...'
+                  : 'Título del video...'
+              }
+              className={`${isAnnouncement ? 'md:col-span-3' : 'md:col-span-4'} rounded-lg border border-[#1E2942] bg-[#070B12] px-3 py-2 text-xs text-white`}
             />
             <input
               type="url"
               required
               value={urlValue}
-              onChange={(e) => setUrlValue(e.target.value)}
+              onChange={(e) => {
+                const nextVal = e.target.value;
+                setUrlValue(nextVal);
+                if (isAnnouncement && /\.(mp4|webm|mov|m4v|mkv|ogg)(\?|$)/i.test(nextVal.trim())) {
+                  setUrlMediaKind('video');
+                }
+              }}
               placeholder={
-                mediaType === 'image'
+                isAnnouncement
+                  ? urlMediaKind === 'video'
+                    ? 'https://... (URL directa MP4/WebM)'
+                    : 'https://... (URL directa PNG/JPG/WebP)'
+                  : mediaType === 'image'
                   ? 'https://... (URL directa PNG/JPG/WebP)'
                   : 'https://... (URL directa MP4/WebM)'
               }
-              className="md:col-span-6 rounded-lg border border-[#1E2942] bg-[#070B12] px-3 py-2 text-xs text-white"
+              className={`${isAnnouncement ? 'md:col-span-5' : 'md:col-span-6'} rounded-lg border border-[#1E2942] bg-[#070B12] px-3 py-2 text-xs text-white`}
             />
             <div className="md:col-span-2 flex gap-1.5">
               <button
@@ -310,18 +414,23 @@ export const MediaGalleryModule: React.FC<{
         )}
       </div>
 
-      {items.length === 0 ? (
+      {visibleItems.length === 0 ? (
         <div className="rounded-xl border border-[#1E2942] bg-[#0E1420] p-10 text-center space-y-2">
           <p className="text-sm text-slate-300">
-            No hay {mediaType === 'image' ? 'imágenes' : 'videos'} cargados en esta categoría aún.
+            {isAnnouncement
+              ? 'No hay anuncios cargados en esta vista aún.'
+              : `No hay ${mediaType === 'image' ? 'imágenes' : 'videos'} cargados en esta categoría aún.`}
           </p>
           <p className="text-xs text-slate-400">
-            Sube un archivo a Firebase Storage o impórtalo desde el módulo de Google Drive.
+            {isAnnouncement
+              ? 'Sube una imagen o un video de anuncio, o agrega uno mediante URL directa.'
+              : 'Sube un archivo a Firebase Storage o impórtalo desde el módulo de Google Drive.'}
           </p>
         </div>
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-          {items.map((item) => {
+          {visibleItems.map((item) => {
+            const itemKind: 'image' | 'video' = item.media_type === 'video' ? 'video' : 'image';
             const isOfflineReady = offlineIds.has(item.id) || (item.url ? offlineUrls.has(item.url) : false);
             const isCachingThis = cachingItemId === item.id;
             const isLocalOnlyItem = Boolean(item.url?.startsWith(LOCAL_ONLY_MEDIA_PREFIX));
@@ -340,13 +449,14 @@ export const MediaGalleryModule: React.FC<{
             return (
               <div key={item.id} className="rounded-xl border border-[#1E2942] bg-[#0E1420] overflow-hidden flex flex-col">
                 <div className="aspect-video bg-black relative">
-                  <GalleryMediaPreview item={item} mediaType={mediaType} />
+                  <GalleryMediaPreview item={item} mediaType={itemKind} />
                 </div>
                 <div className="p-3.5 space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
                     <div className="min-w-0">
                       <div className="text-sm font-semibold text-white truncate">{item.title}</div>
                       <div className="text-xs text-slate-400 font-mono-tabular truncate">
+                        {isAnnouncement ? `${itemKind === 'video' ? 'Video' : 'Imagen'} · ` : ''}
                         {sourceLabel}
                         {item.file_size > 0 ? ` · ${formatBytesCompact(item.file_size)}` : ''}
                         {item.duration_sec > 0
@@ -358,7 +468,7 @@ export const MediaGalleryModule: React.FC<{
                       <button
                         onClick={() =>
                           onProject(
-                            mediaType === 'image'
+                            itemKind === 'image'
                               ? {
                                   mode: 'live',
                                   itemType: 'image',
@@ -367,7 +477,7 @@ export const MediaGalleryModule: React.FC<{
                                   content: '',
                                   chords: '',
                                   reference: '',
-                                  sectionLabel: 'Imagen',
+                                  sectionLabel: isAnnouncement ? 'Anuncio' : 'Imagen',
                                   backgroundUrl: item.url,
                                   backgroundMediaType: 'image',
                                   mediaUrl: item.url,
@@ -382,7 +492,7 @@ export const MediaGalleryModule: React.FC<{
                                   content: '',
                                   chords: '',
                                   reference: '',
-                                  sectionLabel: 'Video',
+                                  sectionLabel: isAnnouncement ? 'Anuncio' : 'Video',
                                   backgroundUrl: '',
                                   mediaUrl: item.url,
                                   youtubeId: '',

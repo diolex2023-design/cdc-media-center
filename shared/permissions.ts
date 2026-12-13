@@ -12,6 +12,7 @@ export const ALL_MODULES: AppModule[] = [
   'presentations',
   'images',
   'videos',
+  'announcements',
   'audio',
   'youtube',
   'drive',
@@ -108,6 +109,7 @@ export function buildDefaultPermissionsForRole(slug: RoleSlug): Record<string, P
       'presentations',
       'images',
       'videos',
+      'announcements',
       'audio',
       'youtube',
       'drive',
@@ -125,6 +127,7 @@ export function buildDefaultPermissionsForRole(slug: RoleSlug): Record<string, P
     map.songs = ['view'];
     map.bibles = ['view', 'operate'];
     map.presentations = ['view', 'create', 'edit'];
+    map.announcements = ['view'];
     map.events = ['view', 'approve'];
     map.ministries = ['view'];
     map.stage = ['view', 'operate'];
@@ -132,7 +135,16 @@ export function buildDefaultPermissionsForRole(slug: RoleSlug): Record<string, P
   }
 
   if (slug === 'lider_ministerio') {
-    for (const mod of ['dashboard', 'songs', 'presentations', 'events', 'ministries', 'images', 'videos'] as AppModule[]) {
+    for (const mod of [
+      'dashboard',
+      'songs',
+      'presentations',
+      'events',
+      'ministries',
+      'images',
+      'videos',
+      'announcements',
+    ] as AppModule[]) {
       map[mod] = ['view', 'create', 'edit'];
     }
     map.bibles = ['view'];
@@ -150,6 +162,7 @@ export function buildDefaultPermissionsForRole(slug: RoleSlug): Record<string, P
       'presentations',
       'images',
       'videos',
+      'announcements',
       'audio',
       'youtube',
       'drive',
@@ -164,7 +177,7 @@ export function buildDefaultPermissionsForRole(slug: RoleSlug): Record<string, P
   }
 
   // colaborador
-  for (const mod of ['dashboard', 'songs', 'bibles', 'events'] as AppModule[]) {
+  for (const mod of ['dashboard', 'songs', 'bibles', 'announcements', 'events'] as AppModule[]) {
     map[mod] = ['view'];
   }
   return map;
@@ -197,6 +210,15 @@ export function userHasPermission(
 ): boolean {
   if (!user) return false;
   if (user.roles.some((r) => r.slug === 'admin_total')) return true;
-  const actions = user.permissions[module] || [];
-  return actions.includes(action);
+  const actions = user.permissions[module];
+  if (Array.isArray(actions)) {
+    return actions.includes(action);
+  }
+  if (module === 'announcements') {
+    return (
+      (user.permissions.images || []).includes(action) ||
+      (user.permissions.videos || []).includes(action)
+    );
+  }
+  return false;
 }

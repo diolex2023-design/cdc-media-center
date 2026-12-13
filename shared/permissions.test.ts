@@ -77,5 +77,16 @@ describe('shared/permissions RBAC model', () => {
     const adminSpec = specs.find((s) => s.slug === 'admin_total');
     expect(adminSpec?.grants).toContain('projection:operate');
     expect(adminSpec?.grants).toContain('users:delete');
+    expect(adminSpec?.grants).toContain('announcements:create');
+  });
+
+  it('supports announcements module permissions and falls back to images/videos for legacy roles', () => {
+    const operator = makeUser('operador_audiovisual');
+    expect(userHasPermission(operator, 'announcements', 'view')).toBe(true);
+    expect(userHasPermission(operator, 'announcements', 'create')).toBe(true);
+
+    const legacyOperator = makeUser('operador_audiovisual');
+    delete legacyOperator.permissions.announcements;
+    expect(userHasPermission(legacyOperator, 'announcements', 'create')).toBe(true);
   });
 });
