@@ -48,6 +48,7 @@ import { SlideCanvasRenderer } from '../../presentations/SlideCanvasRenderer';
 import { PreviewVideoMonitor, formatVideoTime } from './shared';
 import { LiveBibleQuickPanel } from './LiveBibleQuickPanel';
 import { LiveBroadcastQuickPanel, LiveStylePanel } from './LiveRightStyleAndBroadcastPanel';
+import { LiveAnnouncementsQuickPanel } from './LiveAnnouncementsQuickPanel';
 
 export const ProjectionControlModule: React.FC<{
   liveState: LiveBroadcastState | null;
@@ -72,6 +73,9 @@ export const ProjectionControlModule: React.FC<{
   onClearStageMessage?: (id: string) => void;
   onTimerAction?: (action: 'start' | 'pause' | 'reset' | 'create' | 'delete', data: Record<string, unknown>) => void;
   onNavigate?: (mod: string) => void;
+  canViewAnnouncements?: boolean;
+  canCreateAnnouncements?: boolean;
+  canDeleteAnnouncements?: boolean;
 }> = ({
   liveState,
   initialEventId,
@@ -84,6 +88,9 @@ export const ProjectionControlModule: React.FC<{
   onClearStageMessage,
   onTimerAction,
   onNavigate,
+  canViewAnnouncements = true,
+  canCreateAnnouncements = true,
+  canDeleteAnnouncements = true,
 }) => {
   const [events, setEvents] = useState<any[]>([]);
   const [ministries, setMinistries] = useState<any[]>([]);
@@ -140,7 +147,7 @@ export const ProjectionControlModule: React.FC<{
 
   const [rightTab, setRightTab] = useState<'style' | 'bible' | 'broadcast'>('style');
   const [showTransitionSettings, setShowTransitionSettings] = useState(false);
-  const [mobilePane, setMobilePane] = useState<'script' | 'cues' | 'output'>('cues');
+  const [mobilePane, setMobilePane] = useState<'script' | 'announcements' | 'cues' | 'output'>('cues');
   const [quickStageMsg, setQuickStageMsg] = useState('');
   const [seekingSec, setSeekingSec] = useState<number | null>(null);
   const [draggingVolume, setDraggingVolume] = useState<number | null>(null);
@@ -454,18 +461,19 @@ export const ProjectionControlModule: React.FC<{
   };
 
   const projectMediaAsset = (asset: any, itemIndex = 0) => {
-    const nextItem = currentEvent?.items?.[itemIndex + 1];
+    const nextItem = itemIndex >= 0 ? currentEvent?.items?.[itemIndex + 1] : currentEvent?.items?.[0];
     const isVideoOrYt = asset.media_type === 'video' || asset.media_type === 'youtube';
+    const isAnnouncement = asset.category === 'announcement';
     onSendProjection({
       mode: 'live',
       itemType: asset.media_type,
       itemId: asset.id,
       title: asset.title,
-      subtitle: asset.media_type === 'youtube' ? 'YouTube' : 'Multimedia Local',
+      subtitle: isAnnouncement ? 'Anuncio' : asset.media_type === 'youtube' ? 'YouTube' : 'Multimedia Local',
       content: '',
       chords: '',
       reference: '',
-      sectionLabel: asset.category === 'announcement' ? 'Anuncio' : ITEM_TYPE_LABELS_ES[asset.media_type] || asset.media_type,
+      sectionLabel: isAnnouncement ? 'Anuncio' : ITEM_TYPE_LABELS_ES[asset.media_type] || asset.media_type,
       slideIndex: 0,
       totalSlides: 1,
       nextLabel: '',
@@ -479,8 +487,9 @@ export const ProjectionControlModule: React.FC<{
         ? {
             videoPlaying: true,
             videoMuted: false,
+            videoLoop: false,
             videoPositionSec: 0,
-            videoDurationSec: 0,
+            videoDurationSec: Number(asset.duration_sec || 0),
             videoAutoplayMuted: false,
             videoCommand: { seq: Date.now(), action: 'restart', timeSec: 0 },
           }
@@ -490,6 +499,10 @@ export const ProjectionControlModule: React.FC<{
       activeEventItemIndex: itemIndex,
     });
   };
+
+  const announcementMedia = media.filter(
+    (m) => m.category === 'announcement' && (m.media_type === 'image' || m.media_type === 'video')
+  );
 
   const resolveItemSlides = (evItem: any) => {
     if (!evItem) return [];
@@ -1116,17 +1129,24 @@ export const ProjectionControlModule: React.FC<{
           </div>
         )}
 
-        <div className="grid grid-cols-3 gap-1.5 rounded-xl border border-[#1E2942] bg-[#0E1420] p-1 lg:hidden">
+        <div
+          className={`grid gap-1.5 rounded-xl border border-[#1E2942] bg-[#0E1420] p-1 lg:hidden ${
+            canViewAnnouncements ? 'grid-cols-4' : 'grid-cols-3'
+          }`}
+        >
           {[
-            { id: 'script', label: `Guion (${currentEvent?.items?.length || 0})` },
+            { id: 'script', label: `Lista (${currentEvent?.items?.length || 0})` },
+            ...(canViewAnnouncements
+              ? [{ id: 'announcements', label: `Anuncios (${announcementMedia.length})` }]
+              : []),
             { id: 'cues', label: 'Diapositivas' },
-            { id: 'output', label: 'Salida y Ajustes' },
+            { id: 'output', label: 'Salida' },
           ].map((pane) => (
             <button
               key={pane.id}
               type="button"
               onClick={() => setMobilePane(pane.id as any)}
-              className={`py-2 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors ${
+              className={`py-2 px-1 rounded-lg text-[11px] sm:text-xs font-semibold whitespace-nowrap truncate transition-colors ${
                 mobilePane === pane.id ? 'bg-cyan-500 text-slate-950' : 'text-slate-300 hover:text-white'
               }`}
             >
@@ -1136,138 +1156,158 @@ export const ProjectionControlModule: React.FC<{
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-[225px_minmax(0,1fr)] xl:grid-cols-[248px_minmax(0,1fr)] gap-3 items-start">
-          {/* Escaleta */}
+          {/* Columna izquierda: Lista del evento + Anuncios rápidos */}
           <div
-            className={`rounded-xl border border-[#1E2942] bg-[#0E1420] p-3 space-y-2.5 ${
-              mobilePane === 'script' ? 'block' : 'hidden lg:block'
+            className={`space-y-2.5 ${
+              mobilePane === 'script' || mobilePane === 'announcements' ? 'block' : 'hidden lg:block'
             }`}
           >
-            <div className="flex items-center justify-between gap-2">
-              <h3 className="font-display text-sm font-semibold text-white">
-                Lista ({currentEvent?.items?.length || 0})
-              </h3>
-              {currentEvent && (
-                <button
-                  type="button"
-                  onClick={() => setShowResourcePicker(true)}
-                  className="text-xs font-medium text-cyan-300 hover:underline whitespace-nowrap"
-                >
-                  + Añadir
-                </button>
+            {/* Lista */}
+            <div
+              className={`rounded-xl border border-[#1E2942] bg-[#0E1420] p-3 space-y-2.5 ${
+                mobilePane === 'script' ? 'block' : 'hidden lg:block'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="font-display text-sm font-semibold text-white">
+                  Lista (<span className="font-mono-tabular">{currentEvent?.items?.length || 0}</span>)
+                </h3>
+                {currentEvent && (
+                  <button
+                    type="button"
+                    onClick={() => setShowResourcePicker(true)}
+                    className="text-xs font-medium text-cyan-300 hover:underline whitespace-nowrap"
+                  >
+                    + Añadir
+                  </button>
+                )}
+              </div>
+
+              {(currentEvent?.items || []).length === 0 ? (
+                <div className="rounded-lg border border-dashed border-[#1E2942] bg-[#070B12] p-4 text-center space-y-2.5">
+                  <p className="text-xs text-slate-400">Este evento aún no tiene elementos en su lista.</p>
+                  <button
+                    type="button"
+                    onClick={() => setShowResourcePicker(true)}
+                    className="inline-flex items-center gap-1 rounded-lg bg-cyan-500 px-3 py-1.5 text-xs font-semibold text-slate-950"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Agregar recursos
+                  </button>
+                </div>
+              ) : (
+                <div className="space-y-1.5 max-h-[340px] overflow-y-auto pr-1">
+                  {(currentEvent?.items || []).map((it: any, idx: number) => {
+                    const isSelected = selectedItem?.id === it.id;
+                    const isItemOnAir =
+                      proj?.mode === 'live' &&
+                      proj?.activeEventId === currentEvent?.id &&
+                      proj?.activeEventItemIndex === idx;
+
+                    return (
+                      <div
+                        key={it.id}
+                        onClick={() => {
+                          setSelectedItem(it);
+                          setMobilePane('cues');
+                        }}
+                        role="button"
+                        tabIndex={0}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            setSelectedItem(it);
+                            setMobilePane('cues');
+                          }
+                        }}
+                        className={`w-full text-left rounded-lg px-3 py-2.5 border transition-colors flex items-center justify-between gap-2 cursor-pointer ${
+                          isItemOnAir && isSelected
+                            ? 'border-emerald-500 bg-emerald-500/12 text-white ring-1 ring-cyan-400/70'
+                            : isItemOnAir
+                            ? 'border-emerald-500/75 bg-emerald-500/10 text-white'
+                            : isSelected
+                            ? 'border-cyan-500/70 bg-cyan-500/15 text-white'
+                            : 'border-[#1E2942] bg-[#070B12] text-slate-300 hover:border-slate-600'
+                        }`}
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center justify-between gap-1.5">
+                            <div className="text-[11px] text-cyan-400 font-medium font-mono-tabular truncate">
+                              {String(idx + 1).padStart(2, '0')} · {ITEM_TYPE_LABELS_ES[it.item_type] || it.item_type}
+                            </div>
+                            <div className="flex items-center gap-1 shrink-0">
+                              {isItemOnAir && (
+                                <span className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-bold bg-emerald-500/20 border border-emerald-500/50 text-emerald-300">
+                                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                                  AL AIRE
+                                </span>
+                              )}
+                              {isSelected && !isItemOnAir && (
+                                <span className="rounded px-1.5 py-0.5 text-[10px] font-semibold bg-cyan-500/20 border border-cyan-500/40 text-cyan-200">
+                                  Vista
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                          <div className="text-xs sm:text-sm font-semibold truncate mt-0.5">{it.title}</div>
+                          {it.subtitle && <div className="text-[11px] text-slate-400 truncate">{it.subtitle}</div>}
+                        </div>
+                        <div className="flex items-center gap-0.5 shrink-0">
+                          <button
+                            type="button"
+                            disabled={idx === 0 || reorderingItems}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void moveItemInEvent(idx, -1);
+                            }}
+                            className="p-1 rounded text-slate-400 hover:text-cyan-300 disabled:opacity-25 disabled:pointer-events-none"
+                            title="Subir posición"
+                            aria-label={`Subir ${it.title}`}
+                          >
+                            <ArrowUp className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={idx === (currentEvent?.items?.length || 1) - 1 || reorderingItems}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void moveItemInEvent(idx, 1);
+                            }}
+                            className="p-1 rounded text-slate-400 hover:text-cyan-300 disabled:opacity-25 disabled:pointer-events-none"
+                            title="Bajar posición"
+                            aria-label={`Bajar ${it.title}`}
+                          >
+                            <ArrowDown className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void removeItemFromEvent(it.id);
+                            }}
+                            className="p-1 rounded text-slate-500 hover:text-red-300"
+                            title="Quitar de la lista"
+                            aria-label={`Quitar ${it.title}`}
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
               )}
             </div>
 
-            {(currentEvent?.items || []).length === 0 ? (
-              <div className="rounded-lg border border-dashed border-[#1E2942] bg-[#070B12] p-4 text-center space-y-2.5">
-                <p className="text-xs text-slate-400">Este evento aún no tiene elementos en su escaleta.</p>
-                <button
-                  type="button"
-                  onClick={() => setShowResourcePicker(true)}
-                  className="inline-flex items-center gap-1 rounded-lg bg-cyan-500 px-3 py-1.5 text-xs font-semibold text-slate-950"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  Agregar recursos
-                </button>
-              </div>
-            ) : (
-              <div className="space-y-1.5 max-h-[520px] overflow-y-auto pr-1">
-                {(currentEvent?.items || []).map((it: any, idx: number) => {
-                  const isSelected = selectedItem?.id === it.id;
-                  const isItemOnAir =
-                    proj?.mode === 'live' &&
-                    proj?.activeEventId === currentEvent?.id &&
-                    proj?.activeEventItemIndex === idx;
-
-                  return (
-                    <div
-                      key={it.id}
-                      onClick={() => {
-                        setSelectedItem(it);
-                        setMobilePane('cues');
-                      }}
-                      role="button"
-                      tabIndex={0}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' || e.key === ' ') {
-                          setSelectedItem(it);
-                          setMobilePane('cues');
-                        }
-                      }}
-                      className={`w-full text-left rounded-lg px-3 py-2.5 border transition-colors flex items-center justify-between gap-2 cursor-pointer ${
-                        isItemOnAir && isSelected
-                          ? 'border-emerald-500 bg-emerald-500/12 text-white ring-1 ring-cyan-400/70'
-                          : isItemOnAir
-                          ? 'border-emerald-500/75 bg-emerald-500/10 text-white'
-                          : isSelected
-                          ? 'border-cyan-500/70 bg-cyan-500/15 text-white'
-                          : 'border-[#1E2942] bg-[#070B12] text-slate-300 hover:border-slate-600'
-                      }`}
-                    >
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center justify-between gap-1.5">
-                          <div className="text-[11px] text-cyan-400 font-medium font-mono-tabular truncate">
-                            {String(idx + 1).padStart(2, '0')} · {ITEM_TYPE_LABELS_ES[it.item_type] || it.item_type}
-                          </div>
-                          <div className="flex items-center gap-1 shrink-0">
-                            {isItemOnAir && (
-                              <span className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-bold bg-emerald-500/20 border border-emerald-500/50 text-emerald-300">
-                                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-                                AL AIRE
-                              </span>
-                            )}
-                            {isSelected && !isItemOnAir && (
-                              <span className="rounded px-1.5 py-0.5 text-[10px] font-semibold bg-cyan-500/20 border border-cyan-500/40 text-cyan-200">
-                                Vista
-                              </span>
-                            )}
-                          </div>
-                        </div>
-                        <div className="text-xs sm:text-sm font-semibold truncate mt-0.5">{it.title}</div>
-                        {it.subtitle && <div className="text-[11px] text-slate-400 truncate">{it.subtitle}</div>}
-                      </div>
-                      <div className="flex items-center gap-0.5 shrink-0">
-                        <button
-                          type="button"
-                          disabled={idx === 0 || reorderingItems}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            void moveItemInEvent(idx, -1);
-                          }}
-                          className="p-1 rounded text-slate-400 hover:text-cyan-300 disabled:opacity-25 disabled:pointer-events-none"
-                          title="Subir posición"
-                          aria-label={`Subir ${it.title}`}
-                        >
-                          <ArrowUp className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          disabled={idx === (currentEvent?.items?.length || 1) - 1 || reorderingItems}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            void moveItemInEvent(idx, 1);
-                          }}
-                          className="p-1 rounded text-slate-400 hover:text-cyan-300 disabled:opacity-25 disabled:pointer-events-none"
-                          title="Bajar posición"
-                          aria-label={`Bajar ${it.title}`}
-                        >
-                          <ArrowDown className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            void removeItemFromEvent(it.id);
-                          }}
-                          className="p-1 rounded text-slate-500 hover:text-red-300"
-                          title="Quitar de la escaleta"
-                          aria-label={`Quitar ${it.title}`}
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
+            {canViewAnnouncements && (
+              <div className={mobilePane === 'announcements' ? 'block' : 'hidden lg:block'}>
+                <LiveAnnouncementsQuickPanel
+                  announcements={announcementMedia}
+                  proj={proj}
+                  canCreate={canCreateAnnouncements}
+                  canDelete={canDeleteAnnouncements}
+                  onProjectAnnouncement={(asset) => projectMediaAsset(asset, -1)}
+                  onRefreshMedia={() => loadData(currentEvent?.id)}
+                />
               </div>
             )}
           </div>

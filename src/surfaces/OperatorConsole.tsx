@@ -11,7 +11,6 @@ import {
   Image as ImageIcon,
   LogOut,
   Maximize2,
-  Megaphone,
   Menu,
   Minimize2,
   Monitor,
@@ -37,6 +36,7 @@ import { AuthGate } from '../components/AuthGate';
 import { DualAudioMixer } from '../components/DualAudioMixer';
 import { PWAInstallButton } from '../components/PWAInstallButton';
 import { HomeSurface } from './HomeSurface';
+import { userHasPermission } from '../../shared/permissions';
 import type { AppModule, UserSessionInfo } from '../../shared/types';
 
 const DashboardModule = lazy(() =>
@@ -119,7 +119,6 @@ const SUB_TABS: SubTabDef[] = [
   { id: 'bibles', label: 'Biblias', permModule: 'bibles', section: 'multimedia', icon: BookOpen },
   { id: 'images', label: 'Imágenes y Fondos', permModule: 'images', section: 'multimedia', icon: ImageIcon },
   { id: 'videos', label: 'Videos', permModule: 'videos', section: 'multimedia', icon: Video },
-  { id: 'announcements', label: 'Anuncios', permModule: 'announcements', section: 'multimedia', icon: Megaphone },
   { id: 'youtube', label: 'YouTube', permModule: 'youtube', section: 'multimedia', icon: Youtube },
   { id: 'drive', label: 'Google Drive', permModule: 'drive', section: 'multimedia', icon: FolderSync },
   { id: 'events', label: 'Eventos y Servicios', permModule: 'events', section: 'planning', icon: Calendar },
@@ -396,6 +395,9 @@ const AuthenticatedConsole: React.FC<{
             onClearStageMessage={clearStageMessage}
             onTimerAction={sendTimerAction}
             onNavigate={navigateTo}
+            canViewAnnouncements={userHasPermission(user, 'announcements', 'view')}
+            canCreateAnnouncements={userHasPermission(user, 'announcements', 'create')}
+            canDeleteAnnouncements={userHasPermission(user, 'announcements', 'delete')}
           />
         );
       case 'obs':
@@ -425,8 +427,6 @@ const AuthenticatedConsole: React.FC<{
         return <MediaGalleryModule mediaType="image" onProject={sendProjection} />;
       case 'videos':
         return <MediaGalleryModule mediaType="video" onProject={sendProjection} />;
-      case 'announcements':
-        return <MediaGalleryModule mediaType="announcement" onProject={sendProjection} />;
       case 'youtube':
         return <YouTubeModule onProject={sendProjection} />;
       case 'drive':

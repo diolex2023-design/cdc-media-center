@@ -78,7 +78,7 @@ export interface BackdropPoolItem {
 export function buildBackdropPool(mediaAssets: Array<Record<string, unknown>>): BackdropPoolItem[] {
   const combined: BackdropPoolItem[] = [
     ...mediaAssets
-      .filter((m) => m.media_type === 'image' || m.media_type === 'video')
+      .filter((m) => m.category !== 'announcement' && (m.media_type === 'image' || m.media_type === 'video'))
       .map((m) => {
         const url = String(m.url || '');
         const mediaType: 'image' | 'video' =
