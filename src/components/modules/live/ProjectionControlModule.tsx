@@ -49,6 +49,16 @@ import { PreviewVideoMonitor, formatVideoTime } from './shared';
 import { LiveBibleQuickPanel } from './LiveBibleQuickPanel';
 import { LiveBroadcastQuickPanel, LiveStylePanel } from './LiveRightStyleAndBroadcastPanel';
 import { LiveAnnouncementsQuickPanel } from './LiveAnnouncementsQuickPanel';
+import { LivePanelSplitter } from './LivePanelSplitter';
+import {
+  type LivePanelLayout,
+  clampLivePanelLayout,
+  clearLivePanelLayout,
+  getLivePanelEffectiveLimits,
+  isLivePanelLayoutModified,
+  loadLivePanelLayout,
+  saveLivePanelLayout,
+} from './livePanelLayout';
 
 export const ProjectionControlModule: React.FC<{
   liveState: LiveBroadcastState | null;
@@ -156,6 +166,64 @@ export const ProjectionControlModule: React.FC<{
   const [deletingEvent, setDeletingEvent] = useState(false);
   const [reorderingItems, setReorderingItems] = useState(false);
   const [eventActionError, setEventActionError] = useState('');
+
+  const outerWorkspaceRef = useRef<HTMLDivElement | null>(null);
+  const [workspaceWidth, setWorkspaceWidth] = useState<number>(0);
+  const [panelLayout, setPanelLayout] = useState<LivePanelLayout>(() => loadLivePanelLayout());
+
+  useEffect(() => {
+    const el = outerWorkspaceRef.current;
+    if (!el) return;
+    const updateWidth = () => {
+      const next = Math.round(el.getBoundingClientRect().width);
+      if (next > 0) setWorkspaceWidth(next);
+    };
+    updateWidth();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver((entries) => {
+      const w = entries[0]?.contentRect?.width;
+      if (typeof w === 'number' && w > 0) {
+        setWorkspaceWidth(Math.round(w));
+      } else {
+        updateWidth();
+      }
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const resolvedPanelLayout = clampLivePanelLayout(panelLayout, workspaceWidth, 'balanced');
+  const panelLimits = getLivePanelEffectiveLimits(resolvedPanelLayout, workspaceWidth);
+  const panelLayoutModified = isLivePanelLayoutModified(panelLayout);
+
+  const handleResizeLeftPanel = (nextLeftWidth: number, commit: boolean) => {
+    const clamped = clampLivePanelLayout(
+      { leftWidth: nextLeftWidth, rightWidth: resolvedPanelLayout.rightWidth },
+      workspaceWidth,
+      'left'
+    );
+    setPanelLayout(clamped);
+    if (commit) {
+      saveLivePanelLayout(clamped);
+    }
+  };
+
+  const handleResizeRightPanel = (nextRightWidth: number, commit: boolean) => {
+    const clamped = clampLivePanelLayout(
+      { leftWidth: resolvedPanelLayout.leftWidth, rightWidth: nextRightWidth },
+      workspaceWidth,
+      'right'
+    );
+    setPanelLayout(clamped);
+    if (commit) {
+      saveLivePanelLayout(clamped);
+    }
+  };
+
+  const handleResetPanelLayout = () => {
+    const reset = clearLivePanelLayout();
+    setPanelLayout(reset);
+  };
 
   const loadData = async (preferEventId?: string) => {
     try {
@@ -855,69 +923,98 @@ export const ProjectionControlModule: React.FC<{
   };
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-start">
-      <div className="lg:col-span-8 space-y-2.5 min-w-0">
+    <div
+      ref={outerWorkspaceRef}
+      style={
+        {
+          '--live-left-width': `${resolvedPanelLayout.leftWidth}px`,
+          '--live-right-width': `${resolvedPanelLayout.rightWidth}px`,
+        } as React.CSSProperties
+      }
+      className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_12px_var(--live-right-width)] gap-3 lg:gap-0 items-start"
+    >
+      <div className="space-y-2.5 min-w-0">
         {/* Top Broadcast Toolbar */}
         <div className="rounded-xl border border-[#1E2942] bg-[#0E1420] p-2.5 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-            <select
-              value={selectedEventId}
-              onChange={(e) => {
-                setSelectedEventId(e.target.value);
-                const ev = events.find((x) => x.id === e.target.value);
-                setSelectedItem(ev?.items?.[0] || null);
-              }}
-              aria-label="Evento activo"
-              className="rounded-lg border border-[#1E2942] bg-[#070B12] px-2.5 py-1.5 text-xs text-white max-w-[210px] sm:max-w-[240px]"
-            >
-              {events.length === 0 ? (
-                <option value="">Sin eventos creados</option>
-              ) : (
-                events.map((ev) => (
-                  <option key={ev.id} value={ev.id}>
-                    {ev.name} ({ev.event_date}
-                    {ev.event_time ? ` · ${formatTime12h(ev.event_time)}` : ''})
-                  </option>
-                ))
-              )}
-            </select>
-            <button
-              type="button"
-              onClick={() => {
-                setShowNewEventForm((v) => !v);
-                setShowResourcePicker(false);
-              }}
-              className="inline-flex items-center gap-1 rounded-lg border border-[#1E2942] bg-[#151D2E] px-2.5 py-1.5 text-xs font-semibold text-slate-100 hover:border-cyan-500/40 whitespace-nowrap"
-            >
-              <Plus className="w-3.5 h-3.5 text-cyan-400" />
-              Evento
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setShowResourcePicker((v) => !v);
-                setShowNewEventForm(false);
-              }}
-              disabled={!currentEvent}
-              className="inline-flex items-center gap-1 rounded-lg bg-cyan-500 px-2.5 py-1.5 text-xs font-semibold text-slate-950 hover:bg-cyan-400 disabled:opacity-40 whitespace-nowrap"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              Agregar Recursos
-            </button>
-            {currentEvent && (
+          <div className="flex flex-wrap items-center justify-between gap-1.5 min-w-0 w-full">
+            <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+              <select
+                value={selectedEventId}
+                onChange={(e) => {
+                  setSelectedEventId(e.target.value);
+                  const ev = events.find((x) => x.id === e.target.value);
+                  setSelectedItem(ev?.items?.[0] || null);
+                }}
+                aria-label="Evento activo"
+                className="rounded-lg border border-[#1E2942] bg-[#070B12] px-2.5 py-1.5 text-xs text-white max-w-[210px] sm:max-w-[240px]"
+              >
+                {events.length === 0 ? (
+                  <option value="">Sin eventos creados</option>
+                ) : (
+                  events.map((ev) => (
+                    <option key={ev.id} value={ev.id}>
+                      {ev.name} ({ev.event_date}
+                      {ev.event_time ? ` · ${formatTime12h(ev.event_time)}` : ''})
+                    </option>
+                  ))
+                )}
+              </select>
               <button
                 type="button"
                 onClick={() => {
-                  setEventActionError('');
-                  setConfirmDeleteEvent({ id: currentEvent.id, name: currentEvent.name });
+                  setShowNewEventForm((v) => !v);
+                  setShowResourcePicker(false);
                 }}
-                title="Quitar evento seleccionado"
-                className="inline-flex items-center gap-1 rounded-lg border border-[#1E2942] bg-[#151D2E] px-2.5 py-1.5 text-xs font-medium text-slate-300 hover:border-red-500/40 hover:text-red-300 whitespace-nowrap"
+                className="inline-flex items-center gap-1 rounded-lg border border-[#1E2942] bg-[#151D2E] px-2.5 py-1.5 text-xs font-semibold text-slate-100 hover:border-cyan-500/40 whitespace-nowrap"
               >
-                <Trash2 className="w-3.5 h-3.5" />
-                Quitar evento
+                <Plus className="w-3.5 h-3.5 text-cyan-400" />
+                Evento
               </button>
-            )}
+              <button
+                type="button"
+                onClick={() => {
+                  setShowResourcePicker((v) => !v);
+                  setShowNewEventForm(false);
+                }}
+                disabled={!currentEvent}
+                className="inline-flex items-center gap-1 rounded-lg bg-cyan-500 px-2.5 py-1.5 text-xs font-semibold text-slate-950 hover:bg-cyan-400 disabled:opacity-40 whitespace-nowrap"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Agregar Recursos
+              </button>
+              {currentEvent && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEventActionError('');
+                    setConfirmDeleteEvent({ id: currentEvent.id, name: currentEvent.name });
+                  }}
+                  title="Quitar evento seleccionado"
+                  className="inline-flex items-center gap-1 rounded-lg border border-[#1E2942] bg-[#151D2E] px-2.5 py-1.5 text-xs font-medium text-slate-300 hover:border-red-500/40 hover:text-red-300 whitespace-nowrap"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  Quitar evento
+                </button>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={handleResetPanelLayout}
+              disabled={!panelLayoutModified}
+              title={
+                panelLayoutModified
+                  ? 'Restablecer el tamaño predeterminado de Lista, Diapositivas y Salida'
+                  : 'Los paneles ya están en su tamaño predeterminado'
+              }
+              className={`hidden lg:inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium whitespace-nowrap transition-colors shrink-0 ${
+                panelLayoutModified
+                  ? 'border-cyan-500/40 bg-cyan-500/15 text-cyan-200 hover:bg-cyan-500/25'
+                  : 'border-[#1E2942] bg-[#151D2E] text-slate-400 opacity-55 cursor-default'
+              }`}
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              Restablecer paneles
+            </button>
           </div>
 
           <div className="flex flex-col items-start gap-1 w-full">
@@ -1164,10 +1261,10 @@ export const ProjectionControlModule: React.FC<{
           ))}
         </div>
 
-        <div className="grid grid-cols-1 lg:grid-cols-[225px_minmax(0,1fr)] xl:grid-cols-[248px_minmax(0,1fr)] gap-3 items-start">
+        <div className="grid grid-cols-1 lg:grid-cols-[var(--live-left-width)_12px_minmax(0,1fr)] gap-3 lg:gap-0 items-start">
           {/* Columna izquierda: Lista del evento + Anuncios rápidos */}
           <div
-            className={`space-y-2.5 ${
+            className={`min-w-0 space-y-2.5 ${
               mobilePane === 'script' || mobilePane === 'announcements' ? 'block' : 'hidden lg:block'
             }`}
           >
@@ -1320,6 +1417,16 @@ export const ProjectionControlModule: React.FC<{
               </div>
             )}
           </div>
+
+          <LivePanelSplitter
+            label="Ajustar ancho entre Lista y Diapositivas"
+            currentValue={resolvedPanelLayout.leftWidth}
+            minValue={panelLimits.leftMin}
+            maxValue={panelLimits.leftMax}
+            deltaSign={1}
+            onResize={handleResizeLeftPanel}
+            onReset={handleResetPanelLayout}
+          />
 
           {/* Cues / Slides */}
           <div
@@ -1902,9 +2009,19 @@ export const ProjectionControlModule: React.FC<{
         </div>
       </div>
 
+      <LivePanelSplitter
+        label="Ajustar ancho entre Diapositivas y Salida"
+        currentValue={resolvedPanelLayout.rightWidth}
+        minValue={panelLimits.rightMin}
+        maxValue={panelLimits.rightMax}
+        deltaSign={-1}
+        onResize={handleResizeRightPanel}
+        onReset={handleResetPanelLayout}
+      />
+
       {/* Right Column: Program Monitor + Quick Controls */}
       <div
-        className={`lg:col-span-4 space-y-2.5 lg:sticky lg:top-14 lg:h-[calc(100vh-7.25rem)] lg:overflow-y-auto lg:overscroll-contain lg:pr-1 ${
+        className={`min-w-0 space-y-2.5 lg:sticky lg:top-14 lg:h-[calc(100vh-7.25rem)] lg:overflow-y-auto lg:overscroll-contain lg:pr-1 ${
           mobilePane === 'output' ? 'block' : 'hidden lg:block'
         }`}
       >
@@ -2236,7 +2353,7 @@ export const ProjectionControlModule: React.FC<{
             <button
               type="button"
               onClick={() => setRightTab('style')}
-              className={`py-1.5 rounded-md text-xs font-semibold whitespace-nowrap transition-colors ${
+              className={`py-1.5 px-1 rounded-md text-[11px] sm:text-xs font-semibold whitespace-nowrap truncate transition-colors ${
                 rightTab === 'style' ? 'bg-cyan-500 text-slate-950' : 'text-slate-300 hover:text-white'
               }`}
             >
@@ -2245,7 +2362,7 @@ export const ProjectionControlModule: React.FC<{
             <button
               type="button"
               onClick={() => setRightTab('bible')}
-              className={`py-1.5 rounded-md text-xs font-semibold whitespace-nowrap transition-colors ${
+              className={`py-1.5 px-1 rounded-md text-[11px] sm:text-xs font-semibold whitespace-nowrap truncate transition-colors ${
                 rightTab === 'bible' ? 'bg-cyan-500 text-slate-950' : 'text-slate-300 hover:text-white'
               }`}
             >
@@ -2254,7 +2371,7 @@ export const ProjectionControlModule: React.FC<{
             <button
               type="button"
               onClick={() => setRightTab('broadcast')}
-              className={`py-1.5 rounded-md text-xs font-semibold whitespace-nowrap transition-colors ${
+              className={`py-1.5 px-1 rounded-md text-[11px] sm:text-xs font-semibold whitespace-nowrap truncate transition-colors ${
                 rightTab === 'broadcast' ? 'bg-cyan-500 text-slate-950' : 'text-slate-300 hover:text-white'
               }`}
             >

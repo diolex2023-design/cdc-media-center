@@ -143,7 +143,7 @@ export const LiveAnnouncementsQuickPanel: React.FC<LiveAnnouncementsQuickPanelPr
 
   return (
     <div className="rounded-xl border border-[#1E2942] bg-[#0E1420] p-3 space-y-2.5">
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 min-w-0">
           <Megaphone className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
           <h3 className="font-display text-sm font-semibold text-white truncate">
