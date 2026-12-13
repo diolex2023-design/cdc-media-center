@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useEffect, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   BookOpen,
@@ -15,6 +15,8 @@ import {
   Minimize2,
   Monitor,
   Music,
+  Pin,
+  PinOff,
   Radio,
   Settings,
   Shield,
@@ -37,6 +39,7 @@ import { AuthGate } from '../components/AuthGate';
 import { DualAudioMixer } from '../components/DualAudioMixer';
 import { PWAInstallButton } from '../components/PWAInstallButton';
 import { HomeSurface } from './HomeSurface';
+import { loadSidebarPinnedPreference, saveSidebarPinnedPreference } from './sidebarPreferences';
 import { userHasPermission } from '../../shared/permissions';
 import type { AppModule, UserSessionInfo } from '../../shared/types';
 
@@ -310,6 +313,65 @@ const AuthenticatedConsole: React.FC<{
   const [events, setEvents] = useState<any[]>([]);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [presentationStudioActive, setPresentationStudioActive] = useState(false);
+  const [sidebarPinned, setSidebarPinned] = useState<boolean>(() => loadSidebarPinnedPreference());
+  const [sidebarHovered, setSidebarHovered] = useState<boolean>(false);
+  const [sidebarFocused, setSidebarFocused] = useState<boolean>(false);
+  const sidebarCloseTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (sidebarCloseTimerRef.current !== null) {
+        window.clearTimeout(sidebarCloseTimerRef.current);
+      }
+    };
+  }, []);
+
+  const isDesktopExpanded = sidebarPinned || sidebarHovered || sidebarFocused;
+  const isCollapsedDesktopRail = !isDesktopExpanded;
+
+  const handleSidebarMouseEnter = () => {
+    if (sidebarCloseTimerRef.current !== null) {
+      window.clearTimeout(sidebarCloseTimerRef.current);
+      sidebarCloseTimerRef.current = null;
+    }
+    setSidebarHovered(true);
+  };
+
+  const handleSidebarMouseLeave = () => {
+    if (sidebarCloseTimerRef.current !== null) {
+      window.clearTimeout(sidebarCloseTimerRef.current);
+    }
+    sidebarCloseTimerRef.current = window.setTimeout(() => {
+      sidebarCloseTimerRef.current = null;
+      setSidebarHovered(false);
+    }, 150);
+  };
+
+  const handleSidebarFocusCapture = (e: React.FocusEvent<HTMLElement>) => {
+    try {
+      if (e.target instanceof HTMLElement && e.target.matches(':focus-visible')) {
+        setSidebarFocused(true);
+      }
+    } catch {
+      // ignore selector errors on unsupported environments
+    }
+  };
+
+  const handleSidebarBlurCapture = (e: React.FocusEvent<HTMLElement>) => {
+    const nextTarget = e.relatedTarget as Node | null;
+    if (nextTarget && e.currentTarget.contains(nextTarget)) return;
+    setSidebarFocused(false);
+  };
+
+  const toggleSidebarPin = () => {
+    setSidebarPinned((prev) => {
+      const next = saveSidebarPinnedPreference(!prev);
+      if (!next) {
+        setSidebarFocused(false);
+      }
+      return next;
+    });
+  };
 
   const isAdmin = user.roles.some((r) => r.slug === 'admin_total');
   const hasPerm = (mod: AppModule) => isAdmin || (user.permissions[mod] || []).includes('view');
@@ -507,6 +569,9 @@ const AuthenticatedConsole: React.FC<{
       ? 'Solo Fondo'
       : 'En Espera';
 
+  const expandedWidthClass = isColorful ? 'w-60' : isMinimalist ? 'w-56' : 'w-52';
+  const lgExpandedWidthClass = isColorful ? 'lg:w-60' : isMinimalist ? 'lg:w-56' : 'lg:w-52';
+
   return (
     <div className="min-h-screen bg-[#070B12] text-slate-100 flex flex-col lg:flex-row">
       {/* Mobile Sidebar Backdrop */}
@@ -517,40 +582,92 @@ const AuthenticatedConsole: React.FC<{
         />
       )}
 
-      {/* Left Sidebar (256px Colorida, 240px Minimalista, 224px Original) */}
+      {/* Desktop layout spacer in auto-hide mode so hover expansion overlays without shifting content */}
+      {!sidebarPinned && <div aria-hidden="true" className="hidden lg:block w-14 shrink-0" />}
+
+      {/* Left Sidebar (240px Colorida, 224px Minimalista, 208px Original; 56px rail when auto-hidden) */}
       <aside
-        className={`fixed lg:sticky top-0 left-0 z-50 h-screen shrink-0 border-r border-[#1E2942] bg-[#0E1420] flex flex-col transition-transform duration-200 lg:translate-x-0 ${
-          isColorful ? 'w-60' : isMinimalist ? 'w-56' : 'w-52'
+        onMouseEnter={handleSidebarMouseEnter}
+        onMouseLeave={handleSidebarMouseLeave}
+        onFocusCapture={handleSidebarFocusCapture}
+        onBlurCapture={handleSidebarBlurCapture}
+        aria-label="Navegación principal"
+        className={`${
+          sidebarPinned ? 'fixed lg:sticky' : 'fixed'
+        } top-0 left-0 z-50 h-screen shrink-0 border-r border-[#1E2942] bg-[#0E1420] flex flex-col transition-transform duration-200 lg:translate-x-0 ${expandedWidthClass} ${
+          isDesktopExpanded ? lgExpandedWidthClass : 'lg:w-14'
+        } ${
+          !sidebarPinned && isDesktopExpanded && !isMinimalist ? 'lg:shadow-2xl lg:shadow-black/70' : ''
         } ${mobileMenuOpen ? 'translate-x-0' : '-translate-x-full'}`}
       >
-        <div className="px-3 h-12 border-b border-[#1E2942] flex items-center justify-between gap-2">
-          <div className="min-w-0">
+        <div
+          className={`h-12 border-b border-[#1E2942] flex items-center justify-between gap-2 ${
+            isCollapsedDesktopRail ? 'px-3 lg:px-2 lg:justify-center' : 'px-3'
+          }`}
+        >
+          <div
+            className={`w-8 h-8 rounded-lg border border-[#1E2942] bg-[#151D2E] items-center justify-center font-display text-[11px] font-bold text-cyan-300 shrink-0 ${
+              isCollapsedDesktopRail ? 'hidden lg:flex' : 'hidden'
+            }`}
+            title="CDC Media Center"
+          >
+            CDC
+          </div>
+          <div className={`min-w-0 ${isCollapsedDesktopRail ? 'lg:hidden' : ''}`}>
             <div className="font-display text-sm font-bold text-white whitespace-nowrap truncate">
               CDC Media Center
             </div>
             <div className="text-[11px] text-slate-400 truncate">{churchName}</div>
           </div>
-          <button
-            type="button"
-            onClick={() => setMobileMenuOpen(false)}
-            className="lg:hidden p-1.5 text-slate-400 hover:text-white"
-            aria-label="Cerrar menú"
-          >
-            <X className="w-4 h-4" />
-          </button>
+          <div className={`flex items-center gap-1 shrink-0 ${isCollapsedDesktopRail ? 'lg:hidden' : ''}`}>
+            <button
+              type="button"
+              onClick={toggleSidebarPin}
+              aria-pressed={sidebarPinned}
+              aria-label={
+                sidebarPinned
+                  ? 'Cambiar menú lateral a modo automático'
+                  : 'Fijar menú lateral permanentemente'
+              }
+              title={
+                sidebarPinned
+                  ? 'Modo automático: ocultar al quitar el mouse'
+                  : 'Fijar menú lateral permanentemente'
+              }
+              className={`hidden lg:inline-flex items-center justify-center p-1.5 rounded-md border transition-colors ${
+                sidebarPinned
+                  ? 'border-cyan-500/40 bg-cyan-500/15 text-cyan-300 hover:bg-cyan-500/25'
+                  : 'border-[#1E2942] bg-[#151D2E] text-slate-300 hover:text-white hover:border-cyan-500/40'
+              }`}
+            >
+              {sidebarPinned ? <PinOff className="w-3.5 h-3.5" /> : <Pin className="w-3.5 h-3.5" />}
+            </button>
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(false)}
+              className="lg:hidden p-1.5 text-slate-400 hover:text-white"
+              aria-label="Cerrar menú"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
-        <nav className="flex-1 overflow-y-auto px-2 py-2 space-y-0.5">
+        <nav className="flex-1 overflow-y-auto overflow-x-hidden px-2 py-2 space-y-0.5">
           <button
             type="button"
             onClick={() => {
               setShowHome(true);
               setMobileMenuOpen(false);
             }}
-            className="w-full flex items-center gap-2 px-2.5 py-1.5 mb-1.5 rounded-lg text-xs font-medium text-slate-300 hover:bg-[#151D2E] hover:text-white border border-[#1E2942]/80 transition-colors whitespace-nowrap"
+            title="Inicio · Eventos"
+            aria-label="Inicio · Eventos"
+            className={`w-full flex items-center gap-2 py-1.5 mb-1.5 rounded-lg text-xs font-medium text-slate-300 hover:bg-[#151D2E] hover:text-white border border-[#1E2942]/80 transition-colors whitespace-nowrap ${
+              isCollapsedDesktopRail ? 'px-2.5 lg:px-0 lg:justify-center' : 'px-2.5'
+            }`}
           >
             <ArrowLeft className="w-3.5 h-3.5 shrink-0 text-cyan-400" />
-            <span className="truncate">Inicio · Eventos</span>
+            <span className={`truncate ${isCollapsedDesktopRail ? 'lg:hidden' : ''}`}>Inicio · Eventos</span>
           </button>
 
           {SIDEBAR_ITEMS.map((item) => {
@@ -589,7 +706,11 @@ const AuthenticatedConsole: React.FC<{
                   setActiveNav(firstAllowedTab.id);
                   setMobileMenuOpen(false);
                 }}
-                className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
+                title={item.label}
+                aria-label={item.label}
+                className={`w-full flex items-center gap-2 py-2 lg:py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
+                  isCollapsedDesktopRail ? 'px-2.5 lg:px-0 lg:justify-center' : 'px-2.5'
+                } ${
                   active
                     ? isMinimalist
                       ? 'bg-[#181C24] text-[#F4F6FA] border border-[#323A4A] font-semibold'
@@ -610,15 +731,15 @@ const AuthenticatedConsole: React.FC<{
                       : 'text-slate-400'
                   }`}
                 />
-                <span className="truncate">{item.label}</span>
+                <span className={`truncate ${isCollapsedDesktopRail ? 'lg:hidden' : ''}`}>{item.label}</span>
               </button>
             );
           })}
         </nav>
 
         <div className="px-3 py-2 border-t border-[#1E2942] text-[11px] text-slate-500 flex items-center justify-between">
-          <span className="truncate">{churchName}</span>
-          <span className="font-mono-tabular shrink-0">v2.2</span>
+          <span className={`truncate ${isCollapsedDesktopRail ? 'lg:hidden' : ''}`}>{churchName}</span>
+          <span className={`font-mono-tabular shrink-0 ${isCollapsedDesktopRail ? 'lg:mx-auto' : ''}`}>v2.2</span>
         </div>
       </aside>
 
