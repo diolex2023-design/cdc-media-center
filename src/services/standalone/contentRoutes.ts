@@ -2,7 +2,9 @@ import JSZip from 'jszip';
 import {
   DEFAULT_SANCTUARY_BACKDROP_URL,
   PRESENTATION_SANCTUARY_BACKDROP_URL,
+  extractGoogleDriveFileId,
   extractYouTubeVideoId,
+  normalizeCloudMediaShareUrl,
   sanitizeAssetUrl,
 } from '../../../shared/mediaSanitizers';
 import { ApiError } from '../api';
@@ -543,6 +545,45 @@ export async function handleStandaloneContentRoute<T>(
     return { handled: true, data: { id, youtube_id: ytId, url: `https://www.youtube.com/watch?v=${ytId}` } as unknown as T };
   }
 
+  if (pathname === '/api/media/url' && method === 'POST') {
+    const rawUrl = String(jsonBody.url || '').trim();
+    const safeRemoteUrl = normalizeCloudMediaShareUrl(rawUrl);
+    if (!safeRemoteUrl || !/^https?:\/\//i.test(safeRemoteUrl)) {
+      throw new ApiError('Ingresa una URL pública válida que empiece con https:// o http://.', 400);
+    }
+    const mediaType: 'image' | 'video' | 'audio' =
+      jsonBody.media_type === 'video' || jsonBody.mediaType === 'video'
+        ? 'video'
+        : jsonBody.media_type === 'audio' || jsonBody.mediaType === 'audio'
+        ? 'audio'
+        : 'image';
+    const category = String(jsonBody.category || mediaType).trim().slice(0, 60);
+    const id = uuid();
+    const ts = nowIso();
+    const title = String(jsonBody.title || (mediaType === 'video' ? 'Video en la nube' : 'Imagen en la nube')).slice(0, 180);
+    const driveId = extractGoogleDriveFileId(rawUrl) || extractGoogleDriveFileId(safeRemoteUrl);
+    db.mediaAssets.unshift({
+      id,
+      title,
+      media_type: mediaType,
+      source_type: driveId ? 'drive' : 'url',
+      url: safeRemoteUrl,
+      mime_type: mediaType === 'video' ? 'video/mp4' : mediaType === 'audio' ? 'audio/mpeg' : 'image/jpeg',
+      file_size: 0,
+      duration_sec: 0,
+      category,
+      tags: driveId ? 'google-drive' : 'cloud-url',
+      drive_file_id: driveId,
+      youtube_id: '',
+      offline_cached: 0,
+      created_at: ts,
+      updated_at: ts,
+    });
+    addAudit(db, user, 'ADD_MEDIA_URL', 'MediaAssets', id, { title });
+    await saveDb(db);
+    return { handled: true, data: { id, title, media_type: mediaType, category, url: safeRemoteUrl } as unknown as T };
+  }
+
   if (pathname === '/api/media/upload' && method === 'POST') {
     const fd = options.body instanceof FormData ? options.body : null;
     const file = fd?.get('file') as File | null;
@@ -694,15 +735,21 @@ export async function handleStandaloneContentRoute<T>(
     if (!driveToken) throw new ApiError('Token de Google Drive requerido.', 401);
     const fileId = String(jsonBody.fileId || '');
     const fileName = String(jsonBody.name || 'archivo-drive');
-    const mime = String(jsonBody.mimeType || 'application/octet-stream');
+    const declaredMime = String(jsonBody.mimeType || 'application/octet-stream').split(';')[0].trim().toLowerCase();
 
     const res = await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media`, {
       headers: { Authorization: `Bearer ${driveToken}` },
     });
+    if (res.status === 401) throw new ApiError('La sesión de Google Drive expiró. Vuelve a conectar tu cuenta.', 401);
     if (!res.ok) throw new ApiError(`Error descargando de Google Drive (${res.status})`, 502);
     const blob = await res.blob();
-    if (blob.size > 40 * 1024 * 1024) throw new ApiError('El archivo supera el límite de 40 MB del navegador.', 400);
-    const dataUrl = await fileToDataUrl(new File([blob], fileName, { type: mime }));
+    if (blob.size > 150 * 1024 * 1024) {
+      throw new ApiError('El archivo supera el límite de 150 MB del navegador.', 400);
+    }
+    const headerMime = String(res.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+    const mime = headerMime && !headerMime.startsWith('text/html') && headerMime !== 'application/octet-stream'
+      ? headerMime
+      : declaredMime;
     const mediaType: 'image' | 'video' | 'audio' = mime.startsWith('video/')
       ? 'video'
       : mime.startsWith('audio/')
@@ -710,16 +757,35 @@ export async function handleStandaloneContentRoute<T>(
       : 'image';
     const id = uuid();
     const ts = nowIso();
+    const title = fileName.replace(/\.[^.]+$/, '') || fileName;
+    const category = String(jsonBody.category || mediaType);
+    const {
+      LOCAL_ONLY_MEDIA_PREFIX,
+      extractMediaDurationSec,
+      saveMediaBlobOffline,
+    } = await import('../mediaOfflineCache');
+    const useVirtualBlobUrl = mediaType === 'video' || mediaType === 'audio' || blob.size > 512 * 1024;
+    const storedUrl = useVirtualBlobUrl
+      ? `${LOCAL_ONLY_MEDIA_PREFIX}${id}`
+      : await fileToDataUrl(new File([blob], fileName, { type: mime }));
+    const durationSec = await extractMediaDurationSec(blob, mediaType);
+    await saveMediaBlobOffline({
+      id,
+      url: storedUrl,
+      blob,
+      mimeType: mime,
+      durationSec,
+    });
     db.mediaAssets.unshift({
       id,
-      title: fileName,
+      title,
       media_type: mediaType,
       source_type: 'drive',
-      url: dataUrl,
+      url: storedUrl,
       mime_type: mime,
       file_size: blob.size,
-      duration_sec: 0,
-      category: 'drive',
+      duration_sec: durationSec,
+      category,
       tags: 'drive',
       drive_file_id: fileId,
       youtube_id: '',
@@ -729,7 +795,18 @@ export async function handleStandaloneContentRoute<T>(
     });
     addAudit(db, user, 'IMPORT_DRIVE_MEDIA', 'MediaAssets', id, { name: fileName });
     await saveDb(db);
-    return { handled: true, data: { id, url: dataUrl, title: fileName, media_type: mediaType } as unknown as T };
+    return {
+      handled: true,
+      data: {
+        id,
+        url: storedUrl,
+        title,
+        media_type: mediaType,
+        file_size: blob.size,
+        duration_sec: durationSec,
+        cloud_fallback_mode: 'local_only',
+      } as unknown as T,
+    };
   }
 
   return { handled: false };

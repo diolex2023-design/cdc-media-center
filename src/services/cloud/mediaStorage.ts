@@ -1,4 +1,4 @@
-import type { Auth, User } from 'firebase/auth';
+import { onAuthStateChanged, type Auth, type User } from 'firebase/auth';
 import {
   collection,
   doc,
@@ -9,6 +9,7 @@ import {
   serverTimestamp,
   setDoc,
   updateDoc,
+  where,
   writeBatch,
 } from 'firebase/firestore';
 import { getDownloadURL, ref as storageRef, uploadBytesResumable } from 'firebase/storage';
@@ -350,6 +351,12 @@ async function compressImageForFirestoreFallback(
   };
 }
 
+export interface CloudMediaUploadMeta {
+  sourceType?: 'firebase' | 'drive';
+  driveFileId?: string;
+  tags?: string;
+}
+
 async function saveLargeMediaLocalFallback(params: {
   db: ReturnType<typeof getDbOrThrow>;
   currentUser: User;
@@ -360,9 +367,11 @@ async function saveLargeMediaLocalFallback(params: {
   durationSec: number;
   title: string;
   category: string;
+  driveFileId?: string;
+  tags?: string;
   onProgress?: (progress: MediaTransferProgress) => void;
 }) {
-  const { db, currentUser, id, file, mediaType, mime, durationSec, title, category, onProgress } = params;
+  const { db, currentUser, id, file, mediaType, mime, durationSec, title, category, driveFileId, tags, onProgress } = params;
   const virtualUrl = `${LOCAL_ONLY_MEDIA_PREFIX}${id}`;
 
   onProgress?.({
@@ -392,8 +401,8 @@ async function saveLargeMediaLocalFallback(params: {
       fileSize: file.size,
       durationSec,
       category,
-      tags: 'local-browser-only',
-      driveFileId: '',
+      tags: tags ? `${tags},local-browser-only`.slice(0, 240) : 'local-browser-only',
+      driveFileId: (driveFileId || '').slice(0, 180),
       youtubeId: '',
       ownerId: currentUser.uid,
       isActive: true,
@@ -442,9 +451,12 @@ async function uploadMediaViaFirestoreChunks(params: {
   durationSec: number;
   title: string;
   category: string;
+  sourceType?: 'firebase' | 'drive';
+  driveFileId?: string;
+  tags?: string;
   onProgress?: (progress: MediaTransferProgress) => void;
 }) {
-  const { db, currentUser, id, file, mediaType, mime, durationSec, title, category, onProgress } = params;
+  const { db, currentUser, id, file, mediaType, mime, durationSec, title, category, sourceType, driveFileId, tags, onProgress } = params;
 
   onProgress?.({
     percent: 6,
@@ -474,12 +486,16 @@ async function uploadMediaViaFirestoreChunks(params: {
       durationSec,
       title,
       category,
+      driveFileId,
+      tags,
       onProgress,
     });
   }
 
   const totalChunks = Math.max(1, Math.ceil(cloudBytes.length / FIRESTORE_CHUNK_RAW_BYTES));
   const virtualUrl = `${CLOUD_CHUNKED_MEDIA_PREFIX}${id}`;
+  const effectiveSource = sourceType || 'firebase';
+  const effectiveTags = (tags || 'firestore-sync').slice(0, 240);
 
   await saveMediaBlobOffline({
     id,
@@ -493,7 +509,7 @@ async function uploadMediaViaFirestoreChunks(params: {
     await setDoc(doc(db, 'mediaAssets', id), {
       title,
       mediaType,
-      sourceType: 'firebase',
+      sourceType: effectiveSource,
       url: virtualUrl,
       storagePath: '',
       chunkCount: totalChunks,
@@ -501,8 +517,8 @@ async function uploadMediaViaFirestoreChunks(params: {
       fileSize: cloudBytes.length,
       durationSec,
       category,
-      tags: 'firestore-sync',
-      driveFileId: '',
+      tags: effectiveTags,
+      driveFileId: (driveFileId || '').slice(0, 180),
       youtubeId: '',
       ownerId: currentUser.uid,
       isActive: false,
@@ -566,7 +582,7 @@ async function uploadMediaViaFirestoreChunks(params: {
       title,
       media_type: mediaType,
       category,
-      source_type: 'firebase',
+      source_type: effectiveSource,
       url: virtualUrl,
       storage_path: '',
       chunk_count: totalChunks,
@@ -595,7 +611,29 @@ async function waitForAuthenticatedCloudUser(auth: ReturnType<typeof getFirebase
   } catch {
     // ignore authStateReady errors
   }
-  return auth.currentUser;
+  if (auth.currentUser) return auth.currentUser;
+  return await new Promise<User | null>((resolve) => {
+    let settled = false;
+    let unsub = () => {};
+    const finish = (u: User | null) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      try {
+        unsub();
+      } catch {
+        // ignore
+      }
+      resolve(u);
+    };
+    const timer =
+      typeof window !== 'undefined'
+        ? window.setTimeout(() => finish(auth.currentUser), 2000)
+        : (setTimeout(() => finish(auth.currentUser), 2000) as unknown as number);
+    unsub = onAuthStateChanged(auth, (u) => {
+      if (u) finish(u);
+    });
+  });
 }
 
 export async function fetchAndCacheCloudChunkedMediaUrl(
@@ -611,18 +649,22 @@ export async function fetchAndCacheCloudChunkedMediaUrl(
   const virtualUrl = canonicalUrl || `${CLOUD_CHUNKED_MEDIA_PREFIX}${cleanId}`;
 
   try {
-    const [assetSnap, chunksSnap] = await Promise.all([
-      getDoc(doc(db, 'mediaAssets', cleanId)),
-      getDocs(query(collection(db, 'mediaAssets', cleanId, 'chunks'), limit(120))),
-    ]);
+    const assetSnap = await getDoc(doc(db, 'mediaAssets', cleanId));
+    if (!assetSnap.exists() || assetSnap.data()?.isActive !== true) {
+      return null;
+    }
+    const chunksSnap = await getDocs(
+      query(collection(db, 'mediaAssets', cleanId, 'chunks'), where('assetId', '==', cleanId), limit(120))
+    );
 
     if (chunksSnap.empty) return null;
 
     const sortedDocs = [...chunksSnap.docs].sort(
       (a, b) => Number(a.data()?.chunkIndex ?? 0) - Number(b.data()?.chunkIndex ?? 0)
     );
-    const expectedChunks = assetSnap.exists() ? Number(assetSnap.data()?.chunkCount || 0) : 0;
+    const expectedChunks = Number(assetSnap.data()?.chunkCount || 0);
     if (expectedChunks > 0 && sortedDocs.length < expectedChunks) {
+      console.warn('[CDC Cloud] Incomplete cloud media chunks:', cleanId, sortedDocs.length, '/', expectedChunks);
       return null;
     }
     const parts: BlobPart[] = [];
@@ -634,9 +676,7 @@ export async function fetchAndCacheCloudChunkedMediaUrl(
     }
     if (parts.length === 0) return null;
 
-    const meta = assetSnap.exists()
-      ? (assetSnap.data() as { mimeType?: unknown; durationSec?: unknown; mediaType?: unknown })
-      : null;
+    const meta = assetSnap.data() as { mimeType?: unknown; durationSec?: unknown; mediaType?: unknown };
     const rawMetaMime = String(meta?.mimeType || '').split(';')[0].trim().toLowerCase();
     const fallbackMime =
       meta?.mediaType === 'video'
@@ -664,7 +704,8 @@ export async function fetchAndCacheCloudChunkedMediaUrl(
 
 export async function uploadCloudMediaWithProgress(
   fd: FormData,
-  onProgress?: (progress: MediaTransferProgress) => void
+  onProgress?: (progress: MediaTransferProgress) => void,
+  extraMeta?: CloudMediaUploadMeta
 ) {
   const auth = getFirebaseAuth();
   const db = getFirestoreDb();
@@ -715,7 +756,7 @@ export async function uploadCloudMediaWithProgress(
     await assertCloudPermission(currentUser, permMod, 'create');
   }
 
-  const headerBytes = new Uint8Array(await file.slice(0, 64).arrayBuffer());
+  const headerBytes = new Uint8Array(await file.slice(0, 256).arrayBuffer());
   if (!fileBytesMatchCloudMedia(headerBytes, mime)) {
     throw new ApiError('El contenido del archivo no coincide con su formato multimedia.', 400);
   }
@@ -731,6 +772,9 @@ export async function uploadCloudMediaWithProgress(
   const id = `media_${uuid().replace(/-/g, '').slice(0, 16)}`;
   const ext = fileExtensionForMime(file.name, mime);
   const title = String(fd.get('title') || file.name.replace(/\.[^.]+$/, '')).slice(0, 180) || 'Archivo multimedia';
+  const effectiveSource = extraMeta?.sourceType || 'firebase';
+  const effectiveDriveId = (extraMeta?.driveFileId || '').slice(0, 180);
+  const effectiveTags = (extraMeta?.tags || '').slice(0, 240);
 
   const bucketReachable = await isFirebaseStorageBucketReachable(storage);
   if (storage && bucketReachable) {
@@ -786,7 +830,7 @@ export async function uploadCloudMediaWithProgress(
       await setDoc(doc(db, 'mediaAssets', id), {
         title,
         mediaType,
-        sourceType: 'firebase',
+        sourceType: effectiveSource,
         url: downloadUrl,
         storagePath,
         chunkCount: 0,
@@ -794,8 +838,8 @@ export async function uploadCloudMediaWithProgress(
         fileSize: file.size,
         durationSec,
         category,
-        tags: '',
-        driveFileId: '',
+        tags: effectiveTags,
+        driveFileId: effectiveDriveId,
         youtubeId: '',
         ownerId: currentUser.uid,
         isActive: true,
@@ -814,7 +858,7 @@ export async function uploadCloudMediaWithProgress(
         title,
         media_type: mediaType,
         category,
-        source_type: 'firebase',
+        source_type: effectiveSource,
         url: downloadUrl,
         storage_path: storagePath,
         chunk_count: 0,
@@ -847,6 +891,9 @@ export async function uploadCloudMediaWithProgress(
       durationSec,
       title,
       category,
+      sourceType: effectiveSource,
+      driveFileId: effectiveDriveId,
+      tags: effectiveTags || 'firestore-sync',
       onProgress,
     });
   }
@@ -861,6 +908,8 @@ export async function uploadCloudMediaWithProgress(
     durationSec,
     title,
     category,
+    driveFileId: effectiveDriveId,
+    tags: effectiveTags,
     onProgress,
   });
 }

@@ -99,7 +99,7 @@ export interface StandaloneMediaAssetRow {
   id: string;
   title: string;
   media_type: 'image' | 'video' | 'audio' | 'youtube';
-  source_type: 'local' | 'youtube' | 'drive';
+  source_type: 'local' | 'youtube' | 'drive' | 'url';
   url: string;
   mime_type: string;
   file_size: number;

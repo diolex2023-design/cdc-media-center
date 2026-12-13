@@ -4,7 +4,8 @@ import { AnimatePresence, motion } from 'motion/react';
 import { SlideCanvasRenderer } from '../components/presentations/SlideCanvasRenderer';
 import { useMediaSocket } from '../hooks/useMediaSocket';
 import { resolveAssetUrl } from '../services/api';
-import { isVideoAssetUrl } from '../../shared/mediaSanitizers';
+import { extractGoogleDriveFileId, isVideoAssetUrl } from '../../shared/mediaSanitizers';
+import { getFirebaseAuth } from '../services/firebaseClient';
 import { useResolvedOfflineMediaInfo, useResolvedOfflineMediaUrl } from '../services/mediaOfflineCache';
 import { ResolvedMediaImg } from '../components/MediaUploadFeedback';
 import type { ProjectionTransition, VideoTransportCommand } from '../../shared/types';
@@ -111,6 +112,8 @@ const VideoProjectionPlayer: React.FC<{
   const [autoplayMuted, setAutoplayMuted] = useState(false);
   const [needsManualPlay, setNeedsManualPlay] = useState(false);
   const [loadError, setLoadError] = useState('');
+  const [drivePreviewFallback, setDrivePreviewFallback] = useState(false);
+  const driveFileId = extractGoogleDriveFileId(mediaUrl);
   const autoplayMutedRef = useRef(false);
   const playInFlightRef = useRef(false);
   const mountedRef = useRef(false);
@@ -210,6 +213,7 @@ const VideoProjectionPlayer: React.FC<{
     setAutoplayMuted(false);
     setNeedsManualPlay(false);
     setLoadError('');
+    setDrivePreviewFallback(false);
     lastCmdSeqRef.current = videoCommand?.seq ?? 0;
     const v = videoRef.current;
     if (!v) return;
@@ -304,11 +308,29 @@ const VideoProjectionPlayer: React.FC<{
     };
   }, [autoplayMuted, needsManualPlay, handleUnmuteGesture]);
 
+  const hasCloudAuth = Boolean(getFirebaseAuth()?.currentUser);
   const unavailableMessage = mediaUnavailable
     ? mediaUrl.startsWith('/cdc-local-media/')
       ? `El video "${title || 'seleccionado'}" está guardado solo en el navegador donde se subió.`
+      : mediaUrl.startsWith('/cdc-cloud-media/') && !hasCloudAuth
+      ? `Inicia sesión con Google en este navegador (o guarda todo offline en Configuración) para reproducir "${title || 'este video'}".`
       : `No se pudo descargar "${title || 'este video'}" desde la nube.`
     : '';
+
+  if (drivePreviewFallback && driveFileId) {
+    return (
+      <div className="absolute inset-0 w-full h-full bg-black">
+        <iframe
+          src={`https://drive.google.com/file/d/${encodeURIComponent(driveFileId)}/preview?autoplay=1`}
+          title={title || 'Video de Google Drive'}
+          allow="autoplay; fullscreen"
+          allowFullScreen
+          style={{ filter: `brightness(${brightness / 100})` }}
+          className="w-full h-full border-0 bg-black"
+        />
+      </div>
+    );
+  }
 
   return (
     <div className="absolute inset-0 w-full h-full bg-black">
@@ -383,6 +405,12 @@ const VideoProjectionPlayer: React.FC<{
           });
         }}
         onError={(e) => {
+          if (driveFileId && !playableUrl.startsWith('blob:')) {
+            setLoadError('');
+            setDrivePreviewFallback(true);
+            onTelemetryRef.current({ playing: true });
+            return;
+          }
           const errCode = e.currentTarget.error?.code;
           const detail =
             errCode === 2

@@ -18,6 +18,8 @@ import {
   useResolvedOfflineMediaInfo,
   type MediaTransferProgress,
 } from '../../../services/mediaOfflineCache';
+import { extractGoogleDriveFileId } from '../../../../shared/mediaSanitizers';
+import { getFirebaseAuth } from '../../../services/firebaseClient';
 import {
   FirebaseStorageGuidePanel,
   LocalLargeMediaNoticePanel,
@@ -33,6 +35,9 @@ const GalleryMediaPreview: React.FC<{
   const { url: playableUrl, loading, unavailable } = useResolvedOfflineMediaInfo(rawResolved, item.id, retryNonce);
   const [decodeError, setDecodeError] = useState(false);
   const isLocalOnly = String(item.url || '').startsWith(LOCAL_ONLY_MEDIA_PREFIX);
+  const isCloudChunked = String(item.url || '').startsWith(CLOUD_CHUNKED_MEDIA_PREFIX);
+  const isDriveUrl = Boolean(extractGoogleDriveFileId(item.url));
+  const hasCloudAuth = Boolean(getFirebaseAuth()?.currentUser);
 
   useEffect(() => {
     setDecodeError(false);
@@ -51,9 +56,13 @@ const GalleryMediaPreview: React.FC<{
       <div className="w-full h-full flex flex-col items-center justify-center gap-2 bg-[#070B12] px-3 text-center">
         <span className="text-[11px] text-slate-300">
           {decodeError
-            ? 'No se pudo reproducir la vista previa (verifica formato MP4 H.264/WebM o enlace).'
+            ? isDriveUrl
+              ? 'Enlace antiguo de Google Drive: reimpórtalo desde Google Drive para carga directa y sin conexión.'
+              : 'No se pudo reproducir la vista previa (verifica formato MP4 H.264/WebM o enlace).'
             : isLocalOnly
             ? 'Guardado solo en el navegador origen'
+            : isCloudChunked && !hasCloudAuth
+            ? 'Inicia sesión con Google para descargar desde la nube'
             : 'No se pudo cargar la vista previa'}
         </span>
         <button

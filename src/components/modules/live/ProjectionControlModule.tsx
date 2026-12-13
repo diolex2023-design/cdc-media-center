@@ -375,6 +375,15 @@ export const ProjectionControlModule: React.FC<{
     }
   };
 
+  const resolveBackdropMediaType = (url?: string | null): 'image' | 'video' => {
+    const clean = String(url || '').trim();
+    if (!clean) return 'image';
+    if (isVideoAssetUrl(clean)) return 'video';
+    const matched = media.find((m) => m.url === clean);
+    if (matched?.media_type === 'video') return 'video';
+    return 'image';
+  };
+
   const projectSongSection = (song: any, idx: number, itemIndex = 0) => {
     const chunked = chunkSongSections(song.sections || [], activeSplitMode);
     const sec = chunked[idx];
@@ -398,7 +407,7 @@ export const ProjectionControlModule: React.FC<{
       nextContent: nextSec ? nextSec.lyrics : '',
       nextItemTitle: nextItem ? nextItem.title : 'Fin del servicio',
       backgroundUrl: resolvedBg,
-      backgroundMediaType: isVideoAssetUrl(resolvedBg) ? 'video' : 'image',
+      backgroundMediaType: resolveBackdropMediaType(resolvedBg),
       mediaType: 'image',
       mediaUrl: '',
       youtubeId: '',
@@ -447,7 +456,7 @@ export const ProjectionControlModule: React.FC<{
       nextContent: nextSl && !isNextVisual ? nextSl.body || '' : '',
       nextItemTitle: nextItem ? nextItem.title : 'Fin del servicio',
       backgroundUrl: nextSlideBg,
-      backgroundMediaType: isVideoAssetUrl(nextSlideBg) ? 'video' : 'image',
+      backgroundMediaType: resolveBackdropMediaType(nextSlideBg),
       slideRenderMode: renderMode,
       slideImageUrl: renderMode === 'image_slide' ? sl.slide_image_url || '' : '',
       slideCanvas: renderMode === 'canvas' ? canvasData : null,
@@ -602,7 +611,7 @@ export const ProjectionControlModule: React.FC<{
       nextContent: '',
       nextItemTitle: currentEvent?.items?.[selectedItemIdx + 1]?.title || 'Fin del servicio',
       backgroundUrl: quickBibleBgUrl,
-      backgroundMediaType: isVideoAssetUrl(quickBibleBgUrl) ? 'video' : 'image',
+      backgroundMediaType: resolveBackdropMediaType(quickBibleBgUrl),
       mediaType: 'image',
       mediaUrl: '',
       youtubeId: '',
@@ -745,7 +754,7 @@ export const ProjectionControlModule: React.FC<{
             nextContent: nextV ? nextV.text : '',
             nextItemTitle: nextItem ? nextItem.title : 'Fin del servicio',
             backgroundUrl: bgUrl,
-            backgroundMediaType: isVideoAssetUrl(bgUrl) ? 'video' : 'image',
+            backgroundMediaType: resolveBackdropMediaType(bgUrl),
             mediaType: 'image',
             activeEventId: currentEvent?.id || null,
             activeEventName: currentEvent?.name || 'Casa de Campeones',

@@ -15,7 +15,9 @@ import {
 import { deleteObject, ref as storageRef } from 'firebase/storage';
 import {
   PRESENTATION_SANCTUARY_BACKDROP_URL,
+  extractGoogleDriveFileId,
   extractYouTubeVideoId,
+  normalizeCloudMediaShareUrl,
   sanitizeAssetUrl,
 } from '../../../shared/mediaSanitizers';
 import { parseSlideCanvasJson, type AppModule } from '../../../shared/types';
@@ -494,7 +496,7 @@ export async function handleCloudContentRoute<T>(ctx: CloudRouteContext): Promis
 
   if (pathname === '/api/media/url' && method === 'POST') {
     const rawUrl = String(jsonBody.url || '').trim();
-    const safeRemoteUrl = sanitizeAssetUrl(rawUrl, false);
+    const safeRemoteUrl = normalizeCloudMediaShareUrl(rawUrl);
     if (!safeRemoteUrl || !/^https?:\/\//i.test(safeRemoteUrl)) {
       throw new ApiError('Ingresa una URL pública válida que empiece con https:// o http://.', 400);
     }
@@ -515,20 +517,32 @@ export async function handleCloudContentRoute<T>(ctx: CloudRouteContext): Promis
     }
     const id = `media_${uuid().replace(/-/g, '').slice(0, 16)}`;
     const title = String(jsonBody.title || (mediaType === 'video' ? 'Video en la nube' : 'Imagen en la nube')).slice(0, 180);
+    const urlPath = safeRemoteUrl.split(/[?#]/)[0].toLowerCase();
     const mime =
-      mediaType === 'video' ? 'video/mp4' : mediaType === 'audio' ? 'audio/mpeg' : 'image/jpeg';
+      mediaType === 'video'
+        ? urlPath.endsWith('.webm')
+          ? 'video/webm'
+          : urlPath.endsWith('.mov')
+          ? 'video/quicktime'
+          : urlPath.endsWith('.m4v')
+          ? 'video/x-m4v'
+          : 'video/mp4'
+        : mediaType === 'audio'
+        ? 'audio/mpeg'
+        : 'image/jpeg';
+    const driveId = extractGoogleDriveFileId(rawUrl) || extractGoogleDriveFileId(safeRemoteUrl);
     try {
       await setDoc(doc(db, 'mediaAssets', id), {
         title,
         mediaType,
-        sourceType: 'url',
+        sourceType: driveId ? 'drive' : 'url',
         url: safeRemoteUrl.slice(0, 2000),
         mimeType: mime,
         fileSize: 0,
         durationSec: 0,
         category,
-        tags: 'cloud-url',
-        driveFileId: '',
+        tags: driveId ? 'google-drive' : 'cloud-url',
+        driveFileId: driveId.slice(0, 180),
         youtubeId: '',
         ownerId: currentUser.uid,
         isActive: true,
@@ -618,7 +632,9 @@ export async function handleCloudContentRoute<T>(ctx: CloudRouteContext): Promis
         }
       }
       if (Number(existingData?.chunkCount || 0) > 0 || String(existingData?.url || '').startsWith(CLOUD_CHUNKED_MEDIA_PREFIX)) {
-        const chunksSnap = await getDocs(query(collection(db, 'mediaAssets', id, 'chunks'), limit(100))).catch(() => null);
+        const chunksSnap = await getDocs(
+          query(collection(db, 'mediaAssets', id, 'chunks'), where('assetId', '==', id), limit(100))
+        ).catch(() => null);
         if (chunksSnap && !chunksSnap.empty) {
           const batch = writeBatch(db);
           chunksSnap.docs.forEach((cDoc) => batch.delete(cDoc.ref));
@@ -646,45 +662,80 @@ export async function handleCloudContentRoute<T>(ctx: CloudRouteContext): Promis
 
   if (pathname === '/api/drive/cache' && method === 'POST') {
     await assertCloudPermission(currentUser, 'drive', 'operate');
-    const id = `media_${uuid().replace(/-/g, '').slice(0, 16)}`;
     const fileId = String(jsonBody.fileId || '').trim();
     if (!/^[A-Za-z0-9_-]{4,180}$/.test(fileId)) {
       throw new ApiError('Identificador de Google Drive inválido.', 400);
     }
-    const title = String(jsonBody.name || jsonBody.fileName || 'Archivo de Google Drive').slice(0, 180);
-    const mime = String(jsonBody.mimeType || 'image/jpeg').toLowerCase().slice(0, 120);
-    if (!CLOUD_ALLOWED_MEDIA_MIME.has(mime)) {
-      throw new ApiError('Tipo MIME de Google Drive no permitido para caché multimedia.', 400);
+    const reqHeaders = new Headers(options.headers || {});
+    const driveToken = reqHeaders.get('x-drive-token') || '';
+    if (!driveToken) {
+      throw new ApiError('La sesión de Google Drive expiró. Vuelve a conectar tu cuenta.', 401);
     }
-    const mediaType: 'image' | 'video' | 'audio' = mime.startsWith('video/')
+
+    const rawName = String(jsonBody.name || jsonBody.fileName || 'Archivo de Google Drive').trim();
+    const title = rawName.replace(/\.[^.]+$/, '').slice(0, 180) || 'Archivo de Google Drive';
+    const declaredMime = String(jsonBody.mimeType || '').split(';')[0].trim().toLowerCase();
+
+    const driveRes = await fetch(
+      `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media`,
+      {
+        headers: { Authorization: `Bearer ${driveToken}` },
+      }
+    );
+    if (driveRes.status === 401) {
+      throw new ApiError('La sesión de Google Drive expiró. Vuelve a conectar tu cuenta.', 401);
+    }
+    if (!driveRes.ok) {
+      throw new ApiError(`No se pudo descargar el archivo desde Google Drive (HTTP ${driveRes.status}).`, 502);
+    }
+
+    const blob = await driveRes.blob();
+    const headerMime = String(driveRes.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+    const effectiveMime =
+      CLOUD_ALLOWED_MEDIA_MIME.has(headerMime)
+        ? headerMime
+        : CLOUD_ALLOWED_MEDIA_MIME.has(declaredMime)
+        ? declaredMime
+        : blob.type || declaredMime || 'application/octet-stream';
+
+    if (effectiveMime.startsWith('text/html')) {
+      throw new ApiError('Google Drive devolvió una página HTML en lugar del archivo multimedia.', 502);
+    }
+
+    const extFromMime =
+      effectiveMime === 'video/webm'
+        ? '.webm'
+        : effectiveMime === 'video/quicktime'
+        ? '.mov'
+        : effectiveMime === 'video/x-m4v'
+        ? '.m4v'
+        : effectiveMime.startsWith('video/')
+        ? '.mp4'
+        : effectiveMime.startsWith('audio/')
+        ? '.mp3'
+        : effectiveMime === 'image/png'
+        ? '.png'
+        : '.jpg';
+    const safeFileName = /\.[a-z0-9]{2,5}$/i.test(rawName) ? rawName : `${rawName}${extFromMime}`;
+    const fileObj = new File([blob], safeFileName, { type: effectiveMime });
+    const mediaType: 'image' | 'video' | 'audio' = effectiveMime.startsWith('video/')
       ? 'video'
-      : mime.startsWith('audio/')
+      : effectiveMime.startsWith('audio/')
       ? 'audio'
       : 'image';
-    const driveUrl = `https://drive.google.com/uc?export=view&id=${encodeURIComponent(fileId)}`;
-    try {
-      await setDoc(doc(db, 'mediaAssets', id), {
-        title,
-        mediaType,
-        sourceType: 'drive',
-        url: driveUrl,
-        mimeType: mime,
-        fileSize: 0,
-        durationSec: 0,
-        category: mediaType,
-        tags: 'google-drive',
-        driveFileId: fileId,
-        youtubeId: '',
-        ownerId: currentUser.uid,
-        isActive: true,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-      await appendAuditLog(currentUser, 'IMPORT_DRIVE_MEDIA', 'MediaAssets', id, { title });
-      return { handled: true, data: { id, url: driveUrl } as unknown as T };
-    } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, `mediaAssets/${id}`);
-    }
+    const category = String(jsonBody.category || mediaType).trim().slice(0, 60);
+
+    const fd = new FormData();
+    fd.append('title', title);
+    fd.append('category', category);
+    fd.append('file', fileObj);
+
+    const created = await uploadCloudMediaWithProgress(fd, undefined, {
+      sourceType: 'drive',
+      driveFileId: fileId,
+      tags: 'google-drive',
+    });
+    return { handled: true, data: created as unknown as T };
   }
 
   return { handled: false };

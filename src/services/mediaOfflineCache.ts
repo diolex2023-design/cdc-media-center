@@ -1,4 +1,7 @@
 import { useEffect, useState } from 'react';
+import { extractGoogleDriveFileId } from '../../shared/mediaSanitizers';
+import { subscribeFirebaseAuthState } from './firebaseClient';
+import { getDriveAccessToken } from './googleDrive';
 
 export const CLOUD_CHUNKED_MEDIA_PREFIX = '/cdc-cloud-media/';
 export const LOCAL_ONLY_MEDIA_PREFIX = '/cdc-local-media/';
@@ -282,6 +285,41 @@ export async function resolveCloudOrOfflineMediaUrl(
     return null;
   }
 
+  const driveId = extractGoogleDriveFileId(cleanUrl);
+  if (driveId) {
+    const driveToken = getDriveAccessToken();
+    if (driveToken) {
+      const flightKey = `drive:${driveId}`;
+      let promise = inFlightCloudHydrations.get(flightKey);
+      if (!promise) {
+        promise = (async () => {
+          try {
+            const res = await fetch(
+              `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(driveId)}?alt=media`,
+              { headers: { Authorization: `Bearer ${driveToken}` } }
+            );
+            if (!res.ok) return cleanUrl;
+            const ct = String(res.headers.get('content-type') || '').toLowerCase();
+            if (ct.startsWith('text/html')) return cleanUrl;
+            const blob = await res.blob();
+            return await saveMediaBlobOffline({
+              id: cleanId || driveId,
+              url: cleanUrl,
+              blob,
+              mimeType: blob.type || ct || 'video/mp4',
+            });
+          } catch {
+            return cleanUrl;
+          } finally {
+            inFlightCloudHydrations.delete(flightKey);
+          }
+        })();
+        inFlightCloudHydrations.set(flightKey, promise);
+      }
+      return promise;
+    }
+  }
+
   return cleanUrl || null;
 }
 
@@ -407,13 +445,30 @@ export async function downloadAndCacheMediaOffline(
     return hydrated;
   }
 
-  const res = await fetch(networkUrl, { signal: options?.signal });
+  const driveId = extractGoogleDriveFileId(cleanUrl);
+  const driveToken = driveId ? getDriveAccessToken() : null;
+  const effectiveFetchUrl =
+    driveId && driveToken
+      ? `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(driveId)}?alt=media`
+      : networkUrl;
+  const fetchHeaders: HeadersInit | undefined =
+    driveId && driveToken ? { Authorization: `Bearer ${driveToken}` } : undefined;
+
+  const res = await fetch(effectiveFetchUrl, {
+    signal: options?.signal,
+    headers: fetchHeaders,
+  });
   if (!res.ok) {
     throw new Error(`No se pudo descargar la copia local (HTTP ${res.status}).`);
   }
 
   const totalBytes = Number(res.headers.get('content-length') || 0);
   const mimeType = res.headers.get('content-type') || 'application/octet-stream';
+  if (mimeType.toLowerCase().startsWith('text/html')) {
+    throw new Error(
+      'El enlace devolvió una página web en lugar de un archivo multimedia directo. Usa una URL MP4/JPG directa o reimporta desde Google Drive.'
+    );
+  }
 
   let blob: Blob;
   if (res.body && typeof res.body.getReader === 'function') {
@@ -585,6 +640,33 @@ export function useResolvedOfflineMediaInfo(
     window.addEventListener('cdc-media-cache-updated', onUpdated);
     return () => window.removeEventListener('cdc-media-cache-updated', onUpdated);
   }, [cleanUrl, cleanId]);
+
+  useEffect(() => {
+    if (!cleanUrl.startsWith(CLOUD_CHUNKED_MEDIA_PREFIX)) return;
+    if (info.url) return;
+    let firstAuthCheck = true;
+    const unsubAuth = subscribeFirebaseAuthState((user) => {
+      if (firstAuthCheck) {
+        firstAuthCheck = false;
+        if (!user) return;
+      }
+      if (user) {
+        setCacheVersion((v) => v + 1);
+      }
+    });
+    const onOnline = () => {
+      setCacheVersion((v) => v + 1);
+    };
+    if (typeof window !== 'undefined') {
+      window.addEventListener('online', onOnline);
+    }
+    return () => {
+      unsubAuth();
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('online', onOnline);
+      }
+    };
+  }, [cleanUrl, info.url, info.unavailable]);
 
   useEffect(() => {
     if (!cleanUrl && !cleanId) {

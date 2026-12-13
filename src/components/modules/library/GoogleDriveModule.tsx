@@ -19,6 +19,7 @@ export const GoogleDriveModule: React.FC = () => {
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
+  const [importingFileId, setImportingFileId] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<DriveFileItem | null>(null);
 
   useEffect(() => {
@@ -69,9 +70,10 @@ export const GoogleDriveModule: React.FC = () => {
       setNeedsAuth(true);
       return;
     }
-    setStatusMsg(`Descargando "${file.name}" al almacenamiento local...`);
+    setImportingFileId(file.id);
+    setStatusMsg(`Descargando y guardando "${file.name}"...`);
     try {
-      await apiFetch('/api/drive/cache', {
+      const created = await apiFetch<{ cloud_fallback_mode?: string }>('/api/drive/cache', {
         method: 'POST',
         headers: { 'x-drive-token': token },
         body: JSON.stringify({
@@ -80,9 +82,18 @@ export const GoogleDriveModule: React.FC = () => {
           mimeType: file.mimeType,
         }),
       });
-      setStatusMsg(`"${file.name}" descargado y listo para usar sin conexión.`);
+      if (created?.cloud_fallback_mode === 'local_only') {
+        setStatusMsg(`"${file.name}" supera 50 MB y quedó guardado listo en este navegador.`);
+      } else {
+        setStatusMsg(`"${file.name}" importado en la biblioteca y listo para usar sin conexión.`);
+      }
     } catch (err: any) {
+      if (err?.status === 401) {
+        setNeedsAuth(true);
+      }
       setStatusMsg(err.message || 'Error al importar archivo.');
+    } finally {
+      setImportingFileId(null);
     }
   };
 
@@ -108,7 +119,7 @@ export const GoogleDriveModule: React.FC = () => {
             <h2 className="font-display text-base font-bold text-white">Google Drive — Sincronización de Medios</h2>
             <p className="text-xs text-slate-400">
               {driveUser && !needsAuth
-                ? `Conectado como ${driveUser} · Importa imágenes, audios y videos al servidor local para operar sin conexión.`
+                ? `Conectado como ${driveUser} · Importa imágenes, audios y videos para proyectar desde la nube y sin conexión.`
                 : 'Conecta tu cuenta de Google Drive para explorar e importar archivos multimedia de Casa de Campeones.'}
             </p>
           </div>
@@ -200,6 +211,7 @@ export const GoogleDriveModule: React.FC = () => {
                     f.mimeType.startsWith('image/') ||
                     f.mimeType.startsWith('audio/') ||
                     f.mimeType.startsWith('video/');
+                  const isImportingThis = importingFileId === f.id;
                   return (
                     <tr key={f.id} className="hover:bg-[#151D2E]/50">
                       <td className="py-2.5 px-4 font-medium text-slate-100">{f.name}</td>
@@ -207,11 +219,13 @@ export const GoogleDriveModule: React.FC = () => {
                       <td className="py-2.5 px-4 text-right space-x-2">
                         {isMedia && (
                           <button
+                            type="button"
+                            disabled={importingFileId !== null}
                             onClick={() => void importToLocal(f)}
-                            className="inline-flex items-center gap-1 rounded bg-cyan-500/15 border border-cyan-500/40 px-2.5 py-1 text-cyan-200 hover:bg-cyan-500/25"
+                            className="inline-flex items-center gap-1 rounded bg-cyan-500/15 border border-cyan-500/40 px-2.5 py-1 text-cyan-200 hover:bg-cyan-500/25 disabled:opacity-50"
                           >
                             <CloudDownload className="w-3.5 h-3.5" />
-                            Guardar Sin Conexión
+                            {isImportingThis ? 'Importando...' : 'Guardar en Biblioteca'}
                           </button>
                         )}
                         {f.webViewLink && (

@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_SANCTUARY_BACKDROP_URL,
   PRESENTATION_SANCTUARY_BACKDROP_URL,
+  extractGoogleDriveFileId,
   isVideoAssetUrl,
+  normalizeCloudMediaShareUrl,
   normalizeFactoryBackdropUrl,
   sanitizeAssetUrl,
 } from './mediaSanitizers';
@@ -51,6 +53,26 @@ describe('shared/mediaSanitizers & liveSanitizers', () => {
     expect(isVideoAssetUrl('https://firebasestorage.googleapis.com/v0/b/x/o/loop.webm?alt=media')).toBe(true);
     expect(isVideoAssetUrl('data:video/mp4;base64,AAAA')).toBe(true);
     expect(isVideoAssetUrl('/assets/backdrops/sanctuary-1.jpg')).toBe(false);
+  });
+
+  it('extracts Google Drive file IDs and normalizes cloud video share URLs', () => {
+    expect(
+      extractGoogleDriveFileId('https://drive.google.com/file/d/1AbCDefGhIjkLmNoPqRsTuVwXyZ_0123/view?usp=sharing')
+    ).toBe('1AbCDefGhIjkLmNoPqRsTuVwXyZ_0123');
+    expect(
+      extractGoogleDriveFileId('https://drive.google.com/uc?export=view&id=1AbCDefGhIjkLmNoPqRsTuVwXyZ_0123')
+    ).toBe('1AbCDefGhIjkLmNoPqRsTuVwXyZ_0123');
+    expect(
+      extractGoogleDriveFileId('https://drive.google.com/open?id=1AbCDefGhIjkLmNoPqRsTuVwXyZ_0123')
+    ).toBe('1AbCDefGhIjkLmNoPqRsTuVwXyZ_0123');
+    expect(extractGoogleDriveFileId('https://cdn.example.com/video.mp4')).toBe('');
+
+    expect(
+      normalizeCloudMediaShareUrl('https://www.dropbox.com/s/abcdef12345/anuncio.mp4?dl=0')
+    ).toBe('https://www.dropbox.com/s/abcdef12345/anuncio.mp4?raw=1');
+    expect(
+      normalizeCloudMediaShareUrl('https://drive.google.com/file/d/1AbCDefGhIjkLmNoPqRsTuVwXyZ_0123/view?usp=sharing')
+    ).toBe('https://drive.google.com/uc?export=download&id=1AbCDefGhIjkLmNoPqRsTuVwXyZ_0123');
   });
 
   it('sanitizes projection patches including mode, video background type, clamps, and YouTube IDs', () => {

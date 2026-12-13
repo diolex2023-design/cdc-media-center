@@ -133,3 +133,48 @@ export function extractYouTubeVideoId(input: string): string {
   const rx = s.match(/(?:v=|youtu\.be\/|\/embed\/|\/shorts\/|\/live\/)([a-zA-Z0-9_-]{11})/);
   return rx?.[1] || '';
 }
+
+export function extractGoogleDriveFileId(input?: string | null): string {
+  const s = String(input || '').trim();
+  if (!s) return '';
+  try {
+    const u = new URL(s);
+    const host = u.hostname.toLowerCase();
+    if (host.includes('drive.google.com') || host.includes('docs.google.com') || host.includes('drive.usercontent.google.com')) {
+      const idParam = u.searchParams.get('id');
+      if (idParam && /^[A-Za-z0-9_-]{4,180}$/.test(idParam)) {
+        return idParam;
+      }
+      const pathMatch = u.pathname.match(/\/d\/([A-Za-z0-9_-]{4,180})(?:\/|$)/);
+      if (pathMatch?.[1]) {
+        return pathMatch[1];
+      }
+    }
+  } catch {
+    // fallback regex below
+  }
+  const rx = s.match(/(?:drive\.google\.com|docs\.google\.com)\/(?:file\/d\/|open\?id=|uc\?(?:[^#\s]*&)?id=)([A-Za-z0-9_-]{4,180})/i);
+  return rx?.[1] || '';
+}
+
+export function normalizeCloudMediaShareUrl(rawUrl: string): string {
+  const safe = sanitizeAssetUrl(rawUrl, false);
+  if (!safe || !/^https?:\/\//i.test(safe)) return safe;
+  try {
+    const u = new URL(safe);
+    const host = u.hostname.toLowerCase();
+    if (host === 'www.dropbox.com' || host === 'dropbox.com') {
+      u.searchParams.delete('dl');
+      u.searchParams.set('raw', '1');
+      return u.toString();
+    }
+    const driveId = extractGoogleDriveFileId(safe);
+    if (driveId && host.includes('drive.google.com') && /\/(?:file\/d\/|open)/i.test(u.pathname)) {
+      return `https://drive.google.com/uc?export=download&id=${encodeURIComponent(driveId)}`;
+    }
+    return u.toString();
+  } catch {
+    return safe;
+  }
+}
+

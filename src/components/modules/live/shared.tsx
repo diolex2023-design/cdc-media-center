@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   SANCTUARY_BACKDROP_PRESETS,
+  extractGoogleDriveFileId,
   isVideoAssetUrl,
 } from '../../../../shared/mediaSanitizers';
 import { useResolvedOfflineMediaInfo } from '../../../services/mediaOfflineCache';
@@ -63,10 +64,13 @@ export const PreviewVideoMonitor: React.FC<{
   }
 
   if (unavailable || decodeError) {
+    const isDriveLink = Boolean(extractGoogleDriveFileId(src));
     return (
       <div className="absolute inset-0 flex items-center justify-center bg-[#070B12] text-[11px] text-slate-300 px-3 text-center">
         {decodeError
-          ? 'No se pudo reproducir el video en este navegador.'
+          ? isDriveLink
+            ? 'Video de Google Drive: usa Proyectar o reimpórtalo desde Google Drive.'
+            : 'No se pudo reproducir el video en este navegador.'
           : src.startsWith('/cdc-local-media/')
           ? 'Video guardado solo en el navegador origen.'
           : 'No se pudo cargar la vista previa del video.'}
